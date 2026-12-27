@@ -61,7 +61,7 @@ This repository has the plans, the test harness and the scripts that build Darli
 | [`rust`](https://github.com/SugarplumProject/rust) | The compositor and the rest of our Rust code |
 | [`compat`](https://github.com/SugarplumProject/compat) | The small libraries that get Big Sur's programs running on Darling |
 | [`skylight-protocol`](https://github.com/SugarplumProject/skylight-protocol) | What Mac apps and WindowServer say to each other |
-| [`macos-internals`](https://github.com/SugarplumProject/macos-internals) | A book on how the macOS desktop works, and notes |
+| [`macos-internals`](https://github.com/SugarplumProject/macos-internals) | [A book](https://sugarplumproject.github.io/macos-internals/) on how the macOS desktop works, and notes |
 | [`darling`](https://github.com/SugarplumProject/darling/tree/sugarplum), [`darling-dyld`](https://github.com/SugarplumProject/darling-dyld/tree/cache-probe) | Our forks of Darling and its dyld. Their folders stay empty; the build fetches them. |
 
 All issues are in [this repository](https://github.com/SugarplumProject/sugarplum/issues).
