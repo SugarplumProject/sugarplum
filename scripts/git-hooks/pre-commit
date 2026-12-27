@@ -4,6 +4,7 @@
 # one without hooks of its own uses this folder, and rust's hook calls this one with `lock-only`, because it runs its checks
 # itself. Enable it with `just install-git-hooks`. An agent with its own entry passes the lock; one that is not Claude Code
 # sets SUGARPLUM_AGENT_LOCK_ID to its id for the commit.
+# In this repository itself, it also refuses pins of rust and skylight-protocol that don't go together (check-protocol-pin.sh).
 if ! out=$(bash "$(dirname "$0")/../agent-lock.sh" check 2>&1); then
     cat >&2 <<MESSAGE
 $out
@@ -13,6 +14,16 @@ MESSAGE
     exit 1
 fi
 [[ ${1:-} != lock-only ]] || exit 0
+
+here=$(cd "$(dirname "$0")/../.." && pwd -P)
+if [[ $(cd "$(git rev-parse --show-toplevel)" && pwd -P) == "$here" ]] &&
+    ! out=$(bash "$here/scripts/check-protocol-pin.sh" --staged 2>&1); then
+    cat >&2 <<MESSAGE
+$out
+pre-commit: the pins of rust and skylight-protocol don't go together, so the commit was refused.
+MESSAGE
+    exit 1
+fi
 
 # The checks read the files on disk, so a commit of only some of the changes can slip through. CI catches that.
 root=$(git rev-parse --show-toplevel)

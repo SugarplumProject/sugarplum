@@ -70,7 +70,7 @@ Guidance for coding agents working on Sugarplum.
    ```
    - Runs each submodule's own `just check` and this repository's checks. `just check-quick` leaves out Clippy, the Cargo tests and rustdoc, for changes that touch no Rust code.
    - `rust/`: `cargo fmt --all -- --check`, `cargo clippy` (`-D warnings`), `cargo test` and `cargo doc` (`-D warnings`) for macOS-buildable crates, the Mach relay's `relay` test again as a native build (the run that counts leaked port names), `check-cargo-manifests.py` and `check-mig-docs.py`. `compat/`: shellcheck and a build. All: `just check-links` (local Markdown links and heading anchors, with [lychee](https://github.com/lycheeverse/lychee) from the dev shell).
-   - Here (`just check-here`): the self-tests of the Python tools, and the offline tests of the harness and `scripts/`, four at a time. They need Bash 5.
+   - Here (`just check-here`): the self-tests of the Python tools, and the offline tests of the harness and `scripts/`, four at a time. They need Bash 5. `check-protocol-pin.sh` is one of them: the definitions that the Rust tests use, from `rust/flake.lock`, have to be the ones pinned here.
 
 2. **Mach-O Files (run locally on macOS)**:
    ```bash

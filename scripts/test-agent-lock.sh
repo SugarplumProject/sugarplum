@@ -29,7 +29,7 @@ git init -q "$r"
 cd "$r"
 git config user.name t; git config user.email t@example.invalid; git config commit.gpgsign false
 mkdir -p scripts sub
-cp -R "$here"/agent-lock.sh "$here"/agent-lock-hook.py "$here"/git-hooks scripts/
+cp -R "$here"/agent-lock.sh "$here"/agent-lock-hook.py "$here"/check-protocol-pin.sh "$here"/git-hooks scripts/
 printf '/.agent-lock\n/.agent-lock.busy/\n/ignored/\n' > .gitignore
 git add .; git commit -qm one
 # Two submodules, `bare` without Git hooks of its own and `hooked` with rust's.
