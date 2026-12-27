@@ -11,7 +11,10 @@
 #   20G1443/ui-resources/              AppKit-era resources Calculator needs: SystemAppearance.bundle, framework
 #                                      Resources, ColorSync profiles, keyboard layouts, 20 core fonts, ICU 66
 #   20G1443/finder-icons/              CoreTypes, IconServices/IconFoundation resources, CoreGlyphs (extract-finder-icons.sh)
-#   lsd-probe/out/                     Big Sur lsd and its system job (apple-db)
+#   20G1443/opencl/                    what OpenCL needs beside the cache to compile for the CPU in the app: its compiler plugin,
+#                                      vectorizer, pixel formats, headers and x86_64 runtime, and OpenGL's client without a daemon
+#   lsd-probe/out/                     Big Sur lsd and filecoordinationd with their system jobs (apple-db,
+#                                      apple-filecoordination)
 #   icons/out/                         IconServices jobs and sandbox profiles (apple-icons)
 # ipsw lays each extraction out as <dir>/20G1443__MacOS/<path>. Needs ipsw, python3 and (for a pkg or image) hdiutil/xar.
 set -Eeuo pipefail
@@ -80,6 +83,8 @@ framework_pattern() {
         'PrivateFrameworks/FinderKit.framework|A' \
         'PrivateFrameworks/DesktopServicesPriv.framework|A' \
         'PrivateFrameworks/Sharing.framework|A' \
+        'PrivateFrameworks/GenerationalStorage.framework|A' \
+        'PrivateFrameworks/ChunkingLibrary.framework|A' \
         'Frameworks/CoreFoundation.framework|A' \
         'Frameworks/Foundation.framework|C' \
         'Frameworks/ApplicationServices.framework/Versions/A/Frameworks/ATS.framework|A'; do
@@ -116,12 +121,36 @@ ui_ready() {
         "$r/$lib/PrivateFrameworks/FinderKit.framework/Versions/A/Resources" \
         "$r/$lib/PrivateFrameworks/DesktopServicesPriv.framework/Versions/A/Resources" \
         "$r/$lib/PrivateFrameworks/Sharing.framework/Versions/A/Resources" \
+        "$r/$lib"/PrivateFrameworks/{GenerationalStorage,ChunkingLibrary}.framework/Versions/A/Resources/Info.plist \
         "$r/$lib/Frameworks/CoreFoundation.framework/Versions/A/Resources" \
         "$r/$lib/Frameworks/Foundation.framework/Versions/C/Resources" \
         "$r/$lib/Frameworks/ApplicationServices.framework/Versions/A/Frameworks/ATS.framework/Versions/A/Support" \
         "$r/$lib/Frameworks/ApplicationServices.framework/Versions/A/Frameworks/ATS.framework/Versions/A/Resources" || return 1
-    for fw in "$r/$lib"/Frameworks/{AppKit,CoreText,CoreGraphics,CoreFoundation,Foundation}.framework; do
+    for fw in "$r/$lib"/Frameworks/{AppKit,CoreText,CoreGraphics,CoreFoundation,Foundation}.framework \
+        "$r/$lib"/PrivateFrameworks/{GenerationalStorage,ChunkingLibrary}.framework; do
         [[ -L $fw/Versions/Current && -L $fw/Resources ]] || return 1
+    done
+}
+
+# Only the CPU's part of OpenCL: no openclc, no i386, arm64 or GPU files. CoreImage's CPU renderer runs on it.
+opencl_pattern() {
+    local cl='^System/Library/Frameworks/OpenCL\.framework' gl='^System/Library/Frameworks/OpenGL\.framework'
+    printf '%s' "$cl/(Libraries|Resources|Versions/Current)\$"
+    printf '%s' "|$cl/Versions/A/Libraries/(ImageFormats/[^/]+|libCLVMCPUPlugin|Vectorizer)\.dylib\$"
+    printf '%s' "|$cl/Versions/A/Resources/(Info\.plist|version\.plist|cl_kernel\.x86_64(\.fmath)?\.pch|runtime\.x86_64\.bc)\$"
+    printf '%s' "|$cl/Versions/A/lib(/|\$)"
+    printf '%s' "|$gl/(Libraries|Resources|Versions/Current)\$"
+    printf '%s' "|$gl/Versions/A/(Resources/cvmsConfig\.plist|Libraries/3425AMD/libCoreVMClient\.mono\.dylib)\$"
+}
+
+opencl_ready() {
+    local r=$media/$build/opencl/${build}__MacOS/System/Library/Frameworks fw
+    have "$r"/OpenCL.framework/Versions/A/Libraries/{ImageFormats/unorm8_bgra,libCLVMCPUPlugin,Vectorizer}.dylib \
+        "$r"/OpenCL.framework/Versions/A/Resources/{Info.plist,version.plist,cl_kernel.x86_64.pch,cl_kernel.x86_64.fmath.pch,runtime.x86_64.bc} \
+        "$r"/OpenCL.framework/Versions/A/lib/clang/3.2/include/cl_kernel.h \
+        "$r"/OpenGL.framework/Versions/A/{Resources/cvmsConfig.plist,Libraries/3425AMD/libCoreVMClient.mono.dylib} || return 1
+    for fw in "$r"/{OpenCL,OpenGL}.framework; do
+        [[ -L $fw/Versions/Current && -L $fw/Resources && -L $fw/Libraries ]] || return 1
     done
 }
 
@@ -149,7 +178,8 @@ fi_glyphs_ready() {
 }
 lsd_ready() {
     local r=$media/lsd-probe/out/${build}__MacOS
-    have "$r/usr/libexec/lsd" "$r/System/Library/LaunchDaemons/com.apple.lsd.plist"
+    have "$r/usr/libexec/lsd" "$r/System/Library/LaunchDaemons/com.apple.lsd.plist" \
+        "$r/usr/sbin/filecoordinationd" "$r/System/Library/LaunchDaemons/com.apple.FileCoordination.plist"
 }
 icons_ready() {
     local r=$media/icons/out/${build}__MacOS/System/Library
@@ -162,10 +192,11 @@ icons_ready() {
 
 pending=()
 if ((force)); then
-    pending=(root ui fi_default fi_glyphs lsd icons)
+    pending=(root ui opencl fi_default fi_glyphs lsd icons)
 else
     root_ready || pending+=(root)
     ui_ready || pending+=(ui)
+    opencl_ready || pending+=(opencl)
     fi_default_ready || pending+=(fi_default)
     fi_glyphs_ready || pending+=(fi_glyphs)
     lsd_ready || pending+=(lsd)
@@ -173,7 +204,7 @@ else
 fi
 
 if ((check)); then
-    for group in root ui fi_default fi_glyphs lsd icons; do
+    for group in root ui opencl fi_default fi_glyphs lsd icons; do
         if [[ " ${pending[*]} " == *" $group "* ]]; then echo "media $group: missing"; else echo "media $group: ok"; fi
     done
     ((${#pending[@]} == 0)) || exit 1
@@ -198,9 +229,10 @@ if ((${#pending[@]})); then
                 if [[ -e $media/$build ]]; then args+=(--force); fi
                 bash scripts/extract-media.sh "${args[@]}" ;;
             ui) extract "$media/$build/ui-resources" "$(ui_pattern)" ;;
+            opencl) extract "$media/$build/opencl" "$(opencl_pattern)" ;;
             fi_default) "$here/extract-finder-icons.sh" ;;
             fi_glyphs) "$here/extract-finder-icons.sh" --glyphs ;;
-            lsd) extract "$media/lsd-probe/out" '^usr/libexec/lsd$|^System/Library/LaunchDaemons/com\.apple\.lsd\.plist$' ;;
+            lsd) extract "$media/lsd-probe/out" '^usr/(libexec/lsd|sbin/filecoordinationd)$|^System/Library/LaunchDaemons/com\.apple\.(lsd|FileCoordination)\.plist$' ;;
             icons)
                 extract "$media/icons/out" '/(com[.]apple[.]iconservices[.])?iconservices[a-z]+([.]plist)?$'
                 extract "$media/icons/out" '/Sandbox/Profiles/(com[.]apple[.]iconservices[a-z]+|system)[.]sb$' ;;
@@ -211,15 +243,16 @@ else
 fi
 
 # ipsw writes every file 0644; the runners need the executable bit on Mach-O binaries.
-for dir in "$media/$build/root" "$media/$build/ui-resources" "$media/$build/finder-icons" "$media/lsd-probe/out" "$media/icons/out"; do
+for dir in "$media/$build/root" "$media/$build/ui-resources" "$media/$build/opencl" "$media/$build/finder-icons" "$media/lsd-probe/out" "$media/icons/out"; do
     if [[ -d $dir ]]; then python3 -I "$here/normalize-media-modes.py" "$dir" >/dev/null; fi
 done
 
 root_ready || die "media/$build is incomplete (dyld, Calculator, TextEdit, Finder, Dock, launchservicesd)"
 ui_ready || die "media/$build/ui-resources is incomplete"
+opencl_ready || die "media/$build/opencl is incomplete"
 fi_default_ready || die "media/$build/finder-icons is missing CoreTypes or the icon frameworks"
 fi_glyphs_ready || die "media/$build/finder-icons is missing CoreGlyphs"
-lsd_ready || die 'media/lsd-probe/out is missing lsd or its job'
+lsd_ready || die 'media/lsd-probe/out is missing lsd, filecoordinationd or one of their jobs'
 icons_ready || die 'media/icons/out is missing the IconServices jobs or sandbox profiles'
 log "media ready under $media"
-du -sh "$media/$build"/{dyld,root,ui-resources,finder-icons} "$media/lsd-probe" "$media/icons" 2>/dev/null || true
+du -sh "$media/$build"/{dyld,root,ui-resources,opencl,finder-icons} "$media/lsd-probe" "$media/icons" 2>/dev/null || true

@@ -5,7 +5,7 @@
 #     announce itself and not crash;
 #  2. sugarplum-vm-dock.sh writes the state of the store that the check reads;
 #  3. sugarplum-vm-icons.sh turns debug-level os_log on for the services in the prefix of the icons mode, and in the others
-#     only for SUGARPLUM_HARNESS_OS_LOG_DEBUG=1.
+#     only for SUGARPLUM_HARNESS_OS_LOG_DEBUG=1. It inserts the software OpenCL library into the agent, which draws, alone.
 # Needs Bash 5.
 # shellcheck disable=SC2016 # literal text of the runners
 set -Eeuo pipefail
@@ -175,6 +175,19 @@ for name in icons dock-launch desktop; do
             [[ $got == "$want" ]] || fail "$job in prefix-apple-$name with the switch at $switch: $got debug lines, not $want"
             [[ $(head -1 "$wrapper") == 'export DYLD_SHARED_REGION=private' && $(tail -1 "$wrapper") == 'exec "$@"' ]] ||
                 fail "$job's wrapper in prefix-apple-$name is not complete"
+            # What the wrapper gives its service, with an exec that only says it.
+            # shellcheck disable=SC1090,SC2030,SC2034,SC2329 # the wrapper calls exec, and sets its variables in this subshell alone
+            inserted=$(
+                exec() { echo "$DYLD_INSERT_LIBRARIES"; }
+                DARLING_DYLD_CACHE_PROBE_IMAGE=/image
+                set -- "/System/Library/CoreServices/$job"
+                source "$wrapper" 2>/dev/null
+            ) || fail "$job's wrapper in prefix-apple-$name does not run"
+            want_libraries=/usr/lib/libdarling_crash_trace.dylib:/usr/local/libexec/libapple-icons-shim.dylib
+            if [[ $job == iconservicesagent ]]; then
+                want_libraries+=:/usr/local/libexec/libapple-icons-cache.dylib:/usr/lib/libsugarplum-software-opencl.dylib
+            fi
+            [[ $inserted == "$want_libraries" ]] || fail "the libraries of $job in prefix-apple-$name: $inserted"
             if grep -qE '/x\.dylib|exec daemon' "$wrapper"; then fail "$job's wrapper has lines of the first wrapper that it must drop"; fi
         done
     done

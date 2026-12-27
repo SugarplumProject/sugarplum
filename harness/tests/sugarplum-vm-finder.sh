@@ -205,7 +205,6 @@ if [[ ${SUGARPLUM_HARNESS_FINDER_DATA_MAPPING:-1} == 1 ]]; then
     aqua_prefix_data_volume "$DPREFIX"
 fi
 timeout -k 2 10 darling shutdown </dev/null >> "$logs/setup.log" 2>&1 || true
-aqua_prefix_progress_plist "$DPREFIX" >> "$logs/setup.log" 2>&1
 apple_skylight_forget_windows com.apple.finder
 apple_skylight_keyboard_layout "$keyboard_layout"
 # The images of launchservicesd, from the same list: the relay tells it which app is in front.
@@ -279,7 +278,7 @@ timeout -k 3 "$finder_timeout" darling shell /usr/bin/env STUB_VERBOSE=1 "SUGARP
     "SUGARPLUM_LAYER_READBACK_LOG_FILE=/Volumes/SystemRoot$logs/layer-readback.log" DYLD_SHARED_REGION=private \
     "DYLD_SHARED_CACHE_DIR=/Volumes/SystemRoot$work/media/dyld" \
     "DARLING_DYLD_CACHE_PROBE_IMAGE=$images" OBJC_DISABLE_PREOPTIMIZATION=YES \
-    DYLD_INSERT_LIBRARIES="$tracer":/usr/lib/libaqua-app-metadata-test.dylib$trace_inserts:/usr/lib/libsugarplum-layer-readback.dylib:/usr/lib/libsugarplum-preference-access.dylib:/usr/lib/libsugarplum-mounted-volumes.dylib \
+    DYLD_INSERT_LIBRARIES="$tracer":/usr/lib/libaqua-app-metadata-test.dylib$trace_inserts:/usr/lib/libsugarplum-layer-readback.dylib:/usr/lib/libsugarplum-preference-access.dylib:/usr/lib/libsugarplum-mounted-volumes.dylib:/usr/lib/libsugarplum-software-opencl.dylib:/usr/lib/libsugarplum-system-gaps.dylib \
     ${trace_env[@]+"${trace_env[@]}"} \
     "DARLING_DSMOS_KEY=$dsmos_key" \
     "$exe" -NSWindowHostsLayersInWindowServer NO -NSUseRemoteSavePanel NO "${finder_args[@]}" "$folder" </dev/null > "$logs/app.log" 2>&1 &

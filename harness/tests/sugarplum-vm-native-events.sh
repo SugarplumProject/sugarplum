@@ -27,13 +27,17 @@
 #     the German layout (the APPLE_SKYLIGHT_LAYOUT line) and shows the text qwertz y" (`PASS|FAIL text layout-de`), by the
 #     pixels of layout-de-typed.png, which is the compositor's own screenshot on either backend. A wrong text does not stop the
 #     run, but it then exits nonzero, also with SUGARPLUM_HARNESS_PIXEL_REPORT=1.
-#   textedit-windows  TextEdit alone, checked through the compositor's window list: Cmd+T shows the Fonts panel (level 3) and a
+#   textedit-windows  TextEdit alone, checked through the compositor's window list: Shift+Cmd+T (Make Plain Text) on the bold
+#     document shows its confirmation alert on it, and Escape closes that (#105). Cmd+T shows the Fonts panel (level 3) and a
 #     second Cmd+T hides it (#99). Then Cmd+W on the edited document shows the save panel on it. The iCloud alert that
 #     may come over it, because Apple's bird does not run, is dismissed with Escape (a KNOWN line); any other window is a FAIL.
-#     Delete closes the panel and the document; Cmd+O shows the open panel, and Escape closes it (#104).
-#     This mode alone also runs Big Sur's lsd: the open panel needs its database. Cmd+M and the alert
-#     sheet are skipped (see the SKIP lines). It prints PASS or FAIL per step and fails on the first FAIL. On winit it stops KDE
-#     from taking the shortcuts meanwhile.
+#     Delete closes the panel and the document; Cmd+O shows the open panel, and Escape closes it (#104). Then Cmd+S saves a new
+#     document through the save panel as $HOME/zsugarplumtest<time>.rtf, and after Cmd+W it is opened through the open panel.
+#     Text added there must reach the same file with another Cmd+S. Cmd+W then shows Apple's notice that the volume does not
+#     support permanent version storage, and a click on OK closes it and the document. The run stops if that file is there
+#     before it saves, and cleanup() moves the one it saved to $logs.
+#     This mode alone also runs Big Sur's lsd: the open panel needs its database. Cmd+M is skipped (see the SKIP line). It
+#     prints PASS or FAIL per step and fails on the first FAIL. On winit it stops KDE from taking the shortcuts meanwhile.
 # The other modes use the keyboard layout of SUGARPLUM_HARNESS_KEYBOARD_LAYOUT (default us). The runner writes it to the
 # prefix's HIToolbox preferences before Darling starts, where the apps get theirs from.
 #
@@ -86,7 +90,9 @@ aqua_prefix_ensure finder "$DPREFIX"
 # The helpers are installed by sugarplum-vm-apple-lsd.sh (just vm-test $mode runs it). Do not launch
 # an app into a prefix that has no launchservicesd job: the app would wait for it forever.
 for f in System/Library/LaunchDaemons/com.apple.coreservices.launchservicesd.plist System/Library/CoreServices/launchservicesd \
-    usr/local/libexec/apple-launchservicesd.sh usr/lib/libsugarplum-{layer-readback,preference-access,mounted-volumes}.dylib; do
+    usr/local/libexec/apple-launchservicesd.sh System/Library/LaunchDaemons/com.apple.FileCoordination.plist usr/sbin/filecoordinationd \
+    usr/local/libexec/{apple-filecoordination.sh,libapple-filecoordination-shim.dylib} \
+    usr/lib/libsugarplum-{layer-readback,preference-access,mounted-volumes,software-opencl,system-gaps}.dylib; do
     [[ -s $DPREFIX/$f ]] || { echo "ERROR: $DPREFIX/$f is missing: run this mode through sugarplum-vm-apple-lsd.sh (just vm-test $mode)" >&2; exit 1; }
 done
 # TextEdit's open panel needs the LaunchServices database.
@@ -127,6 +133,25 @@ done
 stock=/usr/local/libexec/darling/usr/lib/dyld
 prior=$(stat -c '%y' "$stock")
 ws=$logs/wayland.log
+saved_file= # textedit-windows: the file that this run saves, once claim_saved_file has found that it is not there yet
+claim_saved_file() { # PATH
+    if [[ -e $1 || -L $1 ]]; then return 1; fi
+    saved_file=$1
+}
+# Whether the file has all of these texts. A file that is missing or cannot be read has none.
+saved_file_has() { # TEXT...
+    local text
+    [[ -n $saved_file && -f $saved_file ]] || return 1
+    for text in "$@"; do grep -qF -- "$text" "$saved_file" || return 1; done
+}
+# Keep the file as evidence and take it out of the home folder: that one path only, and only if this run claimed it.
+remove_saved_file() {
+    local status=0
+    if [[ -z $saved_file || ! -f $saved_file ]]; then return 0; fi
+    cp -- "$saved_file" "$logs/" || status=1
+    rm -f -- "$saved_file" || status=1
+    return "$status"
+}
 # Whether a menu of Calculator's is on screen in the window list saved under this label.
 apple_skylight_menu_line() {
     python3 -I "$stage/sugarplum-vm-apple-skylight.py" menu "$1" "$logs" --label "$2"
@@ -154,6 +179,8 @@ cleanup() {
         done
     fi
     timeout -k 2 10 darling shutdown </dev/null >> "$logs/setup.log" 2>&1 || true
+    # TextEdit is gone, so it cannot write the file again.
+    remove_saved_file || { echo "could not move $saved_file to $logs"; rc=1; }
     for f in "${lsd_candidates[@]}"; do
         if [[ -f $f ]]; then tail -n "+$((lsd_base[$f] + 1))" "$f" >> "$logs/launchservicesd.log" 2>/dev/null || true; fi
     done
@@ -167,6 +194,10 @@ cleanup() {
     fi
     cp -f "$DPREFIX$relay_errlog" "$logs/relay-launchd.log" 2>/dev/null || true
     if [[ $mode == textedit-windows ]]; then cp "$DPREFIX/var/log/apple-db.stderr" "$logs/apple-db.stderr" || rc=1; fi
+    # launchd makes it when an app first needs the daemon.
+    if [[ -f $DPREFIX/var/log/apple-filecoordination.stderr ]]; then
+        cp "$DPREFIX/var/log/apple-filecoordination.stderr" "$logs/" || rc=1
+    fi
     # The job's plist does not stay in the prefix: its socket is gone with this run.
     relay_remove "$DPREFIX"
     apple_skylight_report || true
@@ -499,8 +530,15 @@ if [[ $mode == textedit-windows ]]; then
     wstate() {
         python3 -I "$stage/sugarplum-vm-window-state.py" "$@" --pid "$text_pid" "$wl_file"
     }
+    # What a failed save or open leaves behind, for its FAIL line: TextEdit's windows and whether the file exists.
+    save_state() {
+        local all file='does not exist'
+        if fetch_windows && all=$(wstate windows); then all=${all//$'\n'/, }; else all='no window list'; fi
+        if [[ -f $saved_file ]]; then file="exists ($(stat -c %s "$saved_file") bytes)"; fi
+        echo "windows (wid x y w h): ${all:-none}; last document $doc_wid, save panel $sheet_wid, open panel $panel_wid; $saved_file $file"
+    }
     step_fail() {
-        echo "FAIL $1"
+        echo "FAIL $1${saved_file:+; $(save_state)}"
         snapshot_windows_and_screen tw-fail
         exit 1
     }
@@ -531,6 +569,14 @@ if [[ $mode == textedit-windows ]]; then
         echo "Fonts panel window $panel_wid level $(wstate level --wid "$panel_wid") (3 expected, floating)"
     }
     panel_gone() { ! wstate present --wid "$panel_wid"; }
+    # An alert of this size on the document, and no other new window. The size tells one alert from another.
+    alert_appeared() { # WIDTHxHEIGHT
+        local line
+        line=$(wstate new --known "$doc_wid") && [[ $line != *$'\n'* ]] || return 1
+        wstate new --known "$doc_wid" --size "$1" --on "$doc_wid" > /dev/null || return 1
+        read -r _ alert_x alert_y _ <<< "$line"
+        echo "Alert window $line"
+    }
     # The save panel: a new window on the document, of the size it has on Big Sur (382x379).
     sheet_appeared() {
         local line
@@ -585,20 +631,62 @@ if [[ $mode == textedit-windows ]]; then
         read -r panel_wid _ <<< "$line"
         echo "Open panel window $line"
     }
+    # The checks of saving and opening a file look at all of TextEdit's windows, so an alert fails them.
+    only_window() { # WID
+        local all
+        all=$(wstate windows) && [[ $all == "$1 "* && $all != *$'\n'* ]]
+    }
+    no_windows() {
+        local all
+        all=$(wstate windows) && [[ -z $all ]]
+    }
+    # The only window is a document, which becomes $doc_wid. An alert (260 points) or a save panel (382) is narrower, and the
+    # open panel is known.
+    document_appeared() {
+        local all wid width
+        all=$(wstate windows) || return 1
+        [[ -n $all && $all != *$'\n'* ]] || return 1
+        read -r wid _ _ width _ <<< "$all"
+        if [[ $wid == "$panel_wid" ]] || ((width < 500)); then return 1; fi
+        doc_wid=$wid
+        echo "Document window $all"
+    }
+    # The save panel of Cmd+S. It has no Delete button and less text than the one of Cmd+W, so any size will do.
+    save_panel_appeared() {
+        local line
+        line=$(wstate new --known "$doc_wid" --on "$doc_wid" | head -n 1) || return 1
+        [[ -n $line ]] || return 1
+        read -r sheet_wid _ <<< "$line"
+        echo "Save panel window $line"
+    }
+    type_text() {
+        # shellcheck disable=SC2046 # path_keys output is word-split on purpose
+        keys $(path_keys "$1")
+        sleep .6
+    }
     wait_for 'the document window is on screen' 20 doc_on_screen
     mouse 500,185
     keys 30 -30 48 -48 46 -46
     sleep .6
     aqua_snap "$sock" tw-1-typed
     echo 'SKIP Cmd+M: minimizing does not work under Darling yet (CoreDockMinimizeItems fails and nothing orders the window out)'
-    echo 'SKIP alert sheet (Shift+Cmd+T): TextEdit stops at file coordination (filecoordinationd crashed) before showing it'
-    # The Fonts panel, ordered in and out with a group order (its level is set in the same transaction).
     if [[ $(aqua_backend) == winit ]]; then
         # KDE takes Meta+T for its tile editor before our window sees it, and leaves the editor open over the next run too.
         # cleanup() restores the shortcuts, also if the request reaches KDE but its reply times out.
         kde_shortcuts_need_restore=1
         block_kde_shortcuts true || step_fail 'KDE keeps its global shortcuts'
     fi
+    # Make Plain Text asks first if the text has a format to lose, so make it bold. TextEdit coordinates its files before it
+    # asks, so the alert comes only if filecoordinationd answers (#105).
+    keys 125 30 -30 48 -48 -125
+    sleep .6
+    keys 125 42 20 -20 -42 -125
+    wait_for 'Shift+Cmd+T shows the plain text alert on the document' 25 alert_appeared 260x262
+    sleep 1 # it is on screen before all of it is drawn
+    aqua_snap "$sock" tw-3-plain-text
+    keys 1 -1
+    wait_for 'Escape closes the plain text alert and leaves the document' 25 only_window "$doc_wid"
+    # The Fonts panel, ordered in and out with a group order (its level is set in the same transaction).
     keys 125 20 -20 -125
     wait_for 'Cmd+T shows the Fonts panel' 25 panel_appeared
     aqua_snap "$sock" tw-4-fonts-panel
@@ -622,11 +710,65 @@ if [[ $mode == textedit-windows ]]; then
     aqua_snap "$sock" tw-8-document-closed
     keys 125 24 -24 -125
     wait_for 'Cmd+O shows the open panel' 25 open_panel_appeared
-    sleep 1 # it is on screen before all of it is drawn
+    sleep 1 # as above
     aqua_snap "$sock" tw-9-open-panel
     keys 1 -1
     wait_for 'Escape closes the open panel' 25 panel_gone
     aqua_snap "$sock" tw-10-open-panel-closed
+    # Save a new document through the save panel. Nothing else in the home folder starts with z, so the open panel selects the
+    # file from the first letter on.
+    file_name=zsugarplumtest$(date +%H%M%S)
+    claim_saved_file "$HOME/$file_name.rtf" || step_fail "$HOME/$file_name.rtf exists already, so this run does not save there"
+    first_text=savedtext
+    second_text=addedtext
+    keys 125 49 -49 -125
+    wait_for 'Cmd+N shows a new document' 25 document_appeared
+    type_text "$first_text"
+    aqua_snap "$sock" tw-11-new-document
+    keys 125 31 -31 -125
+    wait_for 'Cmd+S shows the save panel on the document' 25 save_panel_appeared
+    # The iCloud alert came over the first panel and must not come again, nor any other.
+    sleep 3
+    if ! fetch_windows || ! save_panel_appeared || ! only_sheet; then step_fail 'the save panel of Cmd+S stays, with no other window over it'; fi
+    echo 'PASS the save panel of Cmd+S stays, with no other window over it'
+    aqua_snap "$sock" tw-12-save-panel
+    # The name field has the focus and its text is selected.
+    type_text "$file_name"
+    aqua_snap "$sock" tw-13-file-name
+    keys 28 -28
+    wait_for 'Return closes the save panel and leaves the document' 30 only_window "$doc_wid"
+    wait_for "the text is in $saved_file" 20 saved_file_has "$first_text"
+    aqua_snap "$sock" tw-14-saved
+    keys 125 17 -17 -125
+    wait_for 'Cmd+W closes the saved document without a panel' 25 no_windows
+    aqua_snap "$sock" tw-15-saved-closed
+    keys 125 24 -24 -125
+    wait_for 'Cmd+O shows the open panel again' 25 open_panel_appeared
+    sleep 1 # as above
+    type_text "$file_name"
+    # It was saved a moment ago, so it is greyed out in the panel until it is selected, as on Big Sur.
+    aqua_snap "$sock" tw-16-file-selected
+    keys 28 -28
+    wait_for 'Return closes the open panel and shows a document' 30 document_appeared
+    sleep 1 # as above
+    aqua_snap "$sock" tw-17-file-opened
+    # Only a document that was read from the file and belongs to it can put both texts there.
+    type_text "$second_text"
+    keys 125 31 -31 -125
+    wait_for "Cmd+S saves the opened document, with both texts in $saved_file" 30 saved_file_has "$first_text" "$second_text"
+    sleep 2 # a panel or an alert would come a moment later
+    if ! fetch_windows || ! only_window "$doc_wid"; then step_fail 'the second Cmd+S shows no panel'; fi
+    echo 'PASS the second Cmd+S shows no panel'
+    aqua_snap "$sock" tw-18-saved-again
+    # Saving over the file kept its old version, as every app with versions does. The volume cannot store versions for good, so
+    # they are lost when the document closes, and Apple says so first.
+    keys 125 17 -17 -125
+    wait_for 'Cmd+W shows the notice about version storage on the document' 25 alert_appeared 260x362
+    sleep 1 # as above
+    aqua_snap "$sock" tw-19-version-notice
+    mouse "$((alert_x + 130)),$((alert_y + 265))" # the centre of OK
+    wait_for 'OK closes the notice and the document' 25 no_windows
+    aqua_snap "$sock" tw-20-opened-closed
     snapshot_windows_and_screen deadline
     check_apps
     echo 'PASS TextEdit is still running'
@@ -651,15 +793,12 @@ aqua_input 18 keys --pointer-log "$ws" 54 500,185 30 -30 16 -16 22 -22 30 -30 -5
 sleep .6
 aqua_snap "$sock" held-shift
 check_front held-shift textedit
-# Undo the typing before leaving TextEdit: it autosaves unsaved changes when it is deactivated, which fails under Darling
-# (#105) with an alert in front of everything and a document that no longer closes without a save panel. For the same reason
-# every switch to Calculator comes before the typing below, whose undo is followed by the close.
-keys 125 44 -44 -125
+# The text stays unsaved, so TextEdit saves it by itself when it is deactivated. That must bring up nothing in front (#105).
 raise_calculator
 check_front strip-click calculator
 aqua_snap "$sock" calculator-raised || echo 'screenshot unavailable (calculator-raised)'
 # In Calculator, over TextEdit's window: Escape, 4 + 5 =, then open the View menu and dismiss it with a click in
-# TextEdit's text. That leaves TextEdit in front with nothing typed, so raise Calculator again for Caps Lock.
+# TextEdit's text. That leaves TextEdit in front, where the typing is undone, so raise Calculator again for Caps Lock.
 keys 1 -1 5 -5 42 13 -13 -42 6 -6 13 -13
 sleep 3 # after 1 s the display could still be blank
 aqua_snap "$sock" calculator-typed || echo 'screenshot unavailable (calculator-typed)'
@@ -671,6 +810,9 @@ sleep 1.5
 check_menu pair-menu-gone no
 mouse 500,185
 check_front pair-text textedit
+# The document must be without changes at the end: with any, its close button shows a save panel. The undo there takes back only
+# what is typed after this.
+keys 125 44 -44 -125
 raise_calculator
 # Enable Caps Lock in Calculator, then type in TextEdit without toggling it there.
 keys 58 -58

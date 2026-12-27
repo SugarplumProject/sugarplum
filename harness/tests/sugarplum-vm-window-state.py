@@ -24,7 +24,7 @@
 #   sugarplum-vm-window-state.py level --wid WID --pid PID FILE     print the level of one of PID's windows
 #   sugarplum-vm-window-state.py front FILE                  `PID WID` of the front app window at level 0, of any process;
 #                                                            exit 1 if there is none
-# Exit codes: 0 true, 1 false, 2 usage, an unreadable file or (covered) no such window on screen.
+# Exit codes: 0 true, 1 false, 2 usage, a file that is unreadable or no window list, or (covered) no such window on screen.
 import argparse
 import json
 import sys
@@ -33,7 +33,7 @@ import sys
 def app_windows(listing):
     """Every app window on screen, front to back, as dicts of the list's fields."""
     found = []
-    for win in listing.get("windows", []):
+    for win in listing["windows"]:
         if win.get("menu_bar_image") or not win.get("ordered_in") or win.get("tier") != "below_dock":
             continue
         found.append(win)
@@ -93,6 +93,10 @@ def main(argv):
             listing = json.load(handle)
     except (OSError, ValueError) as error:
         print(f"window state: cannot read {args.file}: {error}", file=sys.stderr)
+        return 2
+    # Without this, some other answer would look like a list with no windows.
+    if not isinstance(listing, dict) or not isinstance(listing.get("windows"), list):
+        print(f"window state: {args.file} is not a window list", file=sys.stderr)
         return 2
     everything = app_windows(listing)
     if args.command == "front":

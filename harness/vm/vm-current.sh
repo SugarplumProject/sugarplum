@@ -72,6 +72,7 @@ finder|mac|dist/overlays/finder|compat/src compat/build-lib.sh compat/shims/buil
 apple-lsd|mac|dist/apple-lsd/lsd|compat/shims compat/build-lib.sh harness/tools/launchservicesd-root.sh|root=\$(harness/tools/launchservicesd-root.sh) && compat/shims/build-apple-lsd.sh "\$root" dist/apple-lsd
 apple-lsd-list|mac|dist/apple-lsd/list|compat/shims compat/build-lib.sh|compat/shims/build-apple-lsd-list.sh dist/apple-lsd
 apple-db|mac|dist/apple-lsd/db|compat/shims compat/build-lib.sh|compat/shims/build-apple-db.sh media/lsd-probe/out/20G1443__MacOS dist/apple-lsd
+apple-filecoordination|mac|dist/apple-lsd/filecoordination|compat/shims compat/build-lib.sh|compat/shims/build-apple-filecoordination.sh media/lsd-probe/out/20G1443__MacOS dist/apple-lsd
 apple-icons|mac|dist/apple-lsd/icons|compat/shims compat/build-lib.sh|compat/shims/build-apple-icons.sh media/icons/out/20G1443__MacOS dist/apple-lsd
 probes|mac|dist/probes/memory-entry-probe dist/probes/skylight-client-probe dist/probes/freadlink-probe dist/probes/finder-services-probe|harness/probes|harness/probes/build.sh dist/probes
 dyld-cache-probe|$cross|dist/dyld-cache-probe|scripts/build-dyld-probe.sh scripts/container/build-dyld-probe-inner.sh|scripts/build-dyld-probe.sh --force # $vm_dyld_pin in $vm_darling_pin
@@ -193,7 +194,7 @@ vm_file_table() {
         dist/probes/{memory-entry-probe,skylight-client-probe,freadlink-probe,finder-services-probe}; do
         echo "$f|$stage/${f##*/}|755"
     done
-    for f in dist/apple-lsd/lsd/* dist/apple-lsd/list/* dist/apple-lsd/db/* dist/apple-lsd/icons/*; do
+    for f in dist/apple-lsd/{lsd,list,db,filecoordination,icons}/*; do
         echo "$f|$stage/apple-lsd/${f##*/}|$(vm_file_mode "$f")"
     done
     if [[ ${SUGARPLUM_HARNESS_SKYLIGHT_TRACE:-} == 1 ]]; then
