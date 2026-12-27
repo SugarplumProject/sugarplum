@@ -8,6 +8,9 @@ here=$root/harness/vm
 . "$here/vm-env.sh"
 vm_select_env
 vm_require debian
+# shellcheck source=vm-lock.sh
+. "$here/vm-lock.sh"
+trap vm_unlock EXIT
 key=$(sed -nE 's/^(export[[:space:]]+)?DARLING_DSMOS_KEY=(.*)$/\2/p' "$root/.env" | tail -n 1)
 key=${key#[\"\']}
 key=${key%[\"\']}
@@ -15,6 +18,7 @@ if [[ ${#key} -ne 64 ]]; then
     echo "DARLING_DSMOS_KEY in .env is missing or not 64 bytes" >&2
     exit 1
 fi
+vm_lock vm-stage-dsmos-key.sh || exit 1
 # shellcheck disable=SC2016 # the remote shell expands HOME
 "$root/harness/vm/vm-ssh.sh" 'flock "$HOME/.sugarplum-workspace.lock" sh -s' < "$root/harness/vm/vm-migrate-workspace.sh"
 # shellcheck disable=SC2016 # the remote shell expands these

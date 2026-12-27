@@ -61,6 +61,9 @@ The `SUGARPLUM_HARNESS_*_VM_*` variables below are read by the Mac-side helpers 
 | `SUGARPLUM_HARNESS_DEBIAN_VM_PORT`, `SUGARPLUM_HARNESS_BIGSUR_VM_PORT` | Optional host SSH port. Default: `SSH_PORT=` in the VM folder's `vm.conf`, else `2222` (Debian) or `2223` (Big Sur). |
 | `SUGARPLUM_HARNESS_MIG_RECORDINGS` | Read by the Rust test `rust/crates/skylight-protocol/meta/tests/recordings.rs` (through `sugarplum-env`), and by `rust/scripts/build-windowserver.sh --test`, which hands it to the test's container: the directory that holds the four `goal27-mig-*` scenario folders of `ws-dtrace.txt` recordings (`logs/vm/bigsur/scenarios-20261221`, which `just test-linux` sets if it is there). Unset or missing, the test prints why and is skipped. Set, it checks that every recorded request of a typed routine encodes back to the bytes it arrived as. |
 | `SUGARPLUM_HARNESS_QEMU_IMG` | `qemu-img` binary for `vm-snapshot.sh`. Default: `qemu-img` on `PATH`. |
+| `SUGARPLUM_HARNESS_VM_LOCK_WAIT` | How many seconds the commands that take the Debian VM's [lock](VM_TESTING.md) wait for it when somebody else has it. A whole number. Default `0`: they stop at once. |
+| `SUGARPLUM_HARNESS_VM_LOCK_TOKEN` | Internal: names the lock that a script has, for the scripts it starts and, on the VM, for the run and `sugarplum-vm-gc.sh`. Do not set it yourself. |
+| `SUGARPLUM_HARNESS_VM_LOCK_KILL_AFTER` | Seconds that a run gets for its cleanup when its lock ends before it does, before it is killed. Default `60`. For the offline test only. |
 | `SUGARPLUM_HARNESS_ASKPASS_PASSWORD` | Internal: `vm-ssh.sh` and `vm-scp.sh` set it for the ssh child only so [`vm-askpass.sh`](../harness/vm/vm-askpass.sh) can print it. Do not set it yourself. |
 
 The [harness README](../harness/README.md) describes the scripts.

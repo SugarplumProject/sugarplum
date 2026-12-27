@@ -27,6 +27,7 @@ check-here: check-commit (_checked-out "rust" "skylight-protocol")
         'bash harness/tests/test-vm-current.sh' \
         'bash harness/tests/test-sddm-session.sh' \
         'bash scripts/test-agent-lock.sh' \
+        'bash harness/tests/test-vm-lock.sh' \
         'bash harness/tests/test-prefix.sh' \
         'bash harness/tests/test-relay-harness.sh' \
         'bash scripts/test-darling-sources.sh' \
@@ -117,6 +118,10 @@ vm-snapshot vm="debian" *args:
 # Run a VM test (default: paired) on the current tree, building and staging what is out of date first
 vm-test mode="paired":
     harness/vm/vm-test.sh "$1"
+
+# Run a command on the Debian VM under its lock, for runners started by hand: `just vm-run 'bash ~/sugarplum-work/stage/SCRIPT'`
+vm-run command:
+    harness/vm/vm-run.sh "$1"
 
 # Set up a clean Debian VM from the Big Sur installer and the Darling archive (--check only reports; see harness/README.md)
 vm-bootstrap *args:
