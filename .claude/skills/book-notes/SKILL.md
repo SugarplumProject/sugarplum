@@ -19,7 +19,7 @@ Read the whole queue. Say how many entries each topic has, which belong together
 
 | Entry | Place |
 | --- | --- |
-| A fact somebody would look up | The reference or an appendix. Short, with its mark. Write it yourself |
+| A fact somebody would look up | [The desktop](https://github.com/SugarplumProject/macos-internals/blob/main/src/desktop/overview.md), the reference or an appendix. Short, with its mark. Write it yourself |
 | Something with a failure and a turn in it | The guide, as a chapter or a part of one |
 | A fact about a message | `skylight-protocol/definitions/` |
 | Already in the book, or of no use to a reader | Nowhere. Say why in the commit |

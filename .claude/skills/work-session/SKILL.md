@@ -54,7 +54,7 @@ In it, initialize only the submodules you need, each on a branch of the same nam
 
 - Quote the issue's **Done** test. If it has none, write one. It goes into the plan.
 - **Reproduce the problem** and save the evidence, or say why you can't. No fix without having seen the failure or its cause.
-- Look for what is already known: the notes and the book in `macos-internals`, the definitions in `skylight-protocol`, `docs/archive/checkpoints.md`, closed issues.
+- Look for what is already known: the book and the queue in `macos-internals`, the definitions in `skylight-protocol`, `docs/archive/checkpoints.md`, closed issues.
 - For a replacement of an Apple component, [try Apple's own first](../../../AGENTS.md#replacing-apple-components). For a Darling problem, decide [where the fix goes](../../../AGENTS.md#darling-changes).
 - Keep what you see apart from what you conclude.
 
