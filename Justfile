@@ -1,5 +1,8 @@
 set positional-arguments
 
+# With no locale set, as a clean environment has it, Nix's Bash on macOS asks CoreFoundation for one, and that can crash in a forked process.
+export LANG := env("LANG", "en_US.UTF-8")
+
 # List available workflows
 default:
     @just --list
@@ -18,26 +21,31 @@ check-quick: check-here
     scripts/in-submodule.sh skylight-protocol just check
     scripts/in-submodule.sh macos-internals just check
 
-# This repository's own checks: Markdown links and the harness tools' offline tests
-check-here: check-links (_checked-out "rust" "skylight-protocol")
+# This repository's own checks: `check-commit` and the harness tools' offline tests, the slow ones first
+check-here: check-commit (_checked-out "rust" "skylight-protocol")
+    scripts/run-parallel.sh \
+        'bash harness/tests/test-vm-current.sh' \
+        'bash harness/tests/test-sddm-session.sh' \
+        'bash scripts/test-agent-lock.sh' \
+        'bash harness/tests/test-prefix.sh' \
+        'bash harness/tests/test-relay-harness.sh' \
+        'bash scripts/test-darling-sources.sh' \
+        'bash harness/tests/test-readiness.sh' \
+        'bash harness/tests/test-icons.sh' \
+        'bash harness/tests/test-vm-forward.sh' \
+        'bash scripts/test-check-pins.sh' \
+        'python3 harness/macos-probe/mig-samples.py --self-test' \
+        'python3 harness/tools/skylight-mig-table.py --check skylight-protocol/20G1443.tsv' \
+        'python3 harness/tools/skylight-mig-table.py --check-rust rust/crates/skylight-protocol/base/src/table.rs'
+
+# The checks that take seconds and need no submodule; the commit hook runs them
+check-commit: check-links
     python3 harness/tools/skylight-mig-table.py --self-test
-    python3 harness/tools/skylight-mig-table.py --check skylight-protocol/20G1443.tsv
-    python3 harness/tools/skylight-mig-table.py --check-rust rust/crates/skylight-protocol/base/src/table.rs
-    python3 harness/macos-probe/mig-samples.py --self-test
     python3 harness/macos-probe/event-stream.py --self-test
     python3 harness/macos-probe/mig-fixture.py --self-test
     python3 harness/tools/symbolize-frames.py --self-test
     python3 harness/tests/sugarplum-vm-input-latency.py --self-test
     python3 harness/tests/sugarplum-vm-keyboard-layout.py --self-test
-    bash harness/tests/test-prefix.sh
-    bash harness/tests/test-relay-harness.sh
-    bash harness/tests/test-sddm-session.sh
-    bash harness/tests/test-readiness.sh
-    bash harness/tests/test-icons.sh
-    bash harness/tests/test-vm-forward.sh
-    bash harness/tests/test-vm-current.sh
-    bash scripts/test-agent-lock.sh
-    bash scripts/test-darling-sources.sh
 
 # Check the local links and heading anchors of every Markdown file that is tracked or could be (no web links)
 check-links:
@@ -118,7 +126,7 @@ vm-bootstrap *args:
 build-dyld-probe *args:
     bash scripts/build-dyld-probe.sh "$@"
 
-# Use the Git hooks, here and in the submodules (once per clone, and again in a new worktree, whose submodules are clones of their own): no commit while another AI agent holds the tree, and in rust none with MIG message docs out of shape
+# Use the Git hooks, here and in the submodules (once per clone, and again in a new worktree, whose submodules are clones of their own): no commit while another AI agent holds the tree or if `check-commit` fails, and no push of rust from macOS with Clippy warnings
 install-git-hooks:
     git config core.hooksPath scripts/git-hooks
     git submodule foreach --quiet 'if [ -d scripts/git-hooks ]; then hooks=scripts/git-hooks; else hooks=../scripts/git-hooks; fi; git config core.hooksPath "$hooks"; echo "$sm_path: $hooks"'
