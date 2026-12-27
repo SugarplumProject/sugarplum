@@ -71,8 +71,10 @@ slog "command: env -u DISPLAY -u WAYLAND_DISPLAY LIBSEAT_BACKEND=logind SUGARPLU
 
 ws_pid=
 killer=
+interrupted=
 # shellcheck disable=SC2329  # invoked through trap
 forward() {
+    interrupted=1
     slog "received SIG$1, forwarding to windowserver pid=${ws_pid:-none}"
     if [[ -n $ws_pid ]]; then
         kill -TERM "$ws_pid" 2>/dev/null || true
@@ -96,10 +98,13 @@ slog "windowserver pid=$ws_pid"
 bash "$work/stage/sugarplum-vm-desktop.sh" "$logdir" "$sock" "$ws_pid" "$keyboard_layout" >> "$log" 2>&1 &
 desktop=$!
 rc=0
+# A trapped signal ends the wait early with 128+n, so wait again after one. Don't ask kill -0 whether to: bash may have
+# reaped the compositor by then, and still has its status for the next wait.
 while :; do
+    interrupted=
     wait "$ws_pid"
     rc=$?
-    kill -0 "$ws_pid" 2>/dev/null || break
+    [[ -n $interrupted ]] || break
 done
 slog "windowserver exited status=$rc"
 if [[ -n $killer ]]; then
