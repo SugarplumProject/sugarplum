@@ -1,13 +1,30 @@
 #!/usr/bin/env bash
-# Refuses a commit while another AI agent holds this working tree (agent-lock.sh). It also guards the submodules, whose
-# changes count as changes to the tree they are checked out in: one without hooks of its own uses this folder, and rust's
-# hook calls this one. Enable it with `just install-git-hooks`. An agent with its own entry passes; one that is not Claude
-# Code sets SUGARPLUM_AGENT_LOCK_ID to its id for the commit.
+# Refuses a commit while another AI agent holds this working tree (agent-lock.sh), or if `just check-commit` fails in the
+# repository of the commit. It also guards the submodules, whose changes count as changes to the tree they are checked out in:
+# one without hooks of its own uses this folder, and rust's hook calls this one with `lock-only`, because it runs its checks
+# itself. Enable it with `just install-git-hooks`. An agent with its own entry passes the lock; one that is not Claude Code
+# sets SUGARPLUM_AGENT_LOCK_ID to its id for the commit.
 if ! out=$(bash "$(dirname "$0")/../agent-lock.sh" check 2>&1); then
     cat >&2 <<MESSAGE
 $out
 pre-commit: another AI agent is changing this working tree, so the commit was refused.
 An agent: stop and ask the user. The user, committing by hand: git commit --no-verify.
+MESSAGE
+    exit 1
+fi
+[[ ${1:-} != lock-only ]] || exit 0
+
+# The checks read the files on disk, so a commit of only some of the changes can slip through. CI catches that.
+root=$(git rev-parse --show-toplevel)
+grep -qs '^check-commit:' "$root/Justfile" || exit 0
+# Git sets variables for a hook that would lead Git and Nix in the checks to the wrong repository or index.
+# shellcheck disable=SC2046 # a list of names
+if ! out=$(unset $(git rev-parse --local-env-vars); cd "$root" && nix develop "$root" -c just check-commit 2>&1); then
+    cat >&2 <<MESSAGE
+$out
+pre-commit: \`just check-commit\` failed in $root, so the commit was refused.
+Fix what it reports. It reads every file on disk, so the cause can be one that is not in this commit, even an untracked one.
+The user, to commit anyway: git commit --no-verify.
 MESSAGE
     exit 1
 fi
