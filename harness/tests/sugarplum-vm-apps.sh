@@ -15,10 +15,11 @@ calc=/System/Library/PrivateFrameworks/Calculate.framework/Versions/A/Calculate:
 # readback_setup DIR: what an app needs beside $apple_skylight in its images. It sets
 #   readback_inserts  the pixel readback library, which must come after the crash tracer, the library that lets HIToolbox read
 #                     the keyboard layout, the one that adds the volumes outside the prefix to the mounted
-#                     ones, and the one that has OpenCL compile inside the app, for CoreImage
+#                     ones, the one that has OpenCL compile inside the app, for CoreImage, and the one that answers for what
+#                     Darling lacks when an app saves over a file
 #   readback_env      the readback library's socket, and its log in DIR
 readback_setup() {
-    readback_inserts=:/usr/lib/libsugarplum-layer-readback.dylib:/usr/lib/libsugarplum-preference-access.dylib:/usr/lib/libsugarplum-mounted-volumes.dylib:/usr/lib/libsugarplum-software-opencl.dylib
+    readback_inserts=:/usr/lib/libsugarplum-layer-readback.dylib:/usr/lib/libsugarplum-preference-access.dylib:/usr/lib/libsugarplum-mounted-volumes.dylib:/usr/lib/libsugarplum-software-opencl.dylib:/usr/lib/libsugarplum-system-gaps.dylib
     readback_env=("SUGARPLUM_LAYER_READBACK_SOCKET=/Volumes/SystemRoot$sock" "SUGARPLUM_LAYER_READBACK_LOG_FILE=/Volumes/SystemRoot$1/layer-readback.log")
 }
 # database_setup: sets db_inserts, the library that lets an app read what the LaunchServices database knows of the system's

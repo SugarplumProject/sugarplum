@@ -6,8 +6,8 @@
 # Layers, declared in aqua_prefix_layer_* below (finder includes base):
 #   base    Big Sur resources (fonts, ColorSync, keyboard layouts, SystemAppearance, ICU 66, framework Resources with
 #           their Versions/Current and Resources links), the overlays (crash trace, eligibility, metadata
-#           probe, SystemVersion.plist, and the readback, preference access, mounted volumes and
-#           software OpenCL libraries, which every app runs with), what OpenCL needs beside the cache to compile for the CPU in the app,
+#           probe, SystemVersion.plist, and the readback, preference access, mounted volumes, software OpenCL and
+#           system gaps libraries, which every app runs with), what OpenCL needs beside the cache to compile for the CPU in the app,
 #           dyld-cache-probe as usr/lib/dyld and the patched iokitd
 #   finder  base + Finder.app and Dock.app (hash-checked), the Finder eligibility variant, CoreTypes, IconServices,
 #           IconFoundation and CoreGlyphs, the System/Volumes/Data forwarders, the stripped FileCoordination plist,
@@ -175,6 +175,9 @@ PY
 aqua_prefix_layer_base() {
     local p=$1 boot=$aqua_prefix_boot
     cp -a "$boot/ui/." "$boot/opencl/." "$p/"
+    # Foundation crashes when an app saves over a file if this folder is missing.
+    [[ -s $p/System/Library/PrivateFrameworks/GenerationalStorage.framework/Versions/A/Resources/Info.plist ]] \
+        || { aqua_prefix_die "the staged Big Sur resources have no GenerationalStorage.framework; run harness/vm/vm-bootstrap.sh on the Mac"; return 1; }
     aqua_prefix_link_frameworks "$p"
     install -D -m 0644 "$boot/overlays/System/Library/CoreServices/SystemVersion.plist" "$p/System/Library/CoreServices/SystemVersion.plist"
     install -D -m 0755 "$aqua_prefix_probe/dyld-cache-probe" "$p/usr/lib/dyld"
@@ -246,13 +249,15 @@ aqua_prefix_overlays() {
     local eligibility=$o/usr/lib/system/libsystem_eligibility.dylib
     if [[ $1 == finder ]]; then eligibility=$aqua_prefix_boot/finder-overlay/libsystem_eligibility.dylib; fi
     # Readback (rust/crates/layer-readback) is for the apps' pixels, preference access (compat/src/preference_access.c) for their
-    # keyboard layout, mounted volumes (compat/src/mounted_volumes.c) for the save and open panels and Finder, and software
-    # OpenCL (compat/src/software_opencl.c) for CoreImage, which draws the accent colour of active buttons.
+    # keyboard layout, mounted volumes (compat/src/mounted_volumes.c) for the save and open panels and Finder, software
+    # OpenCL (compat/src/software_opencl.c) for CoreImage, which draws the accent colour of active buttons, and system gaps
+    # (compat/src/system_gaps.c) for saving over a file.
     printf '%s|%s|%s\n' \
         "$o/usr/lib/libsugarplum-layer-readback.dylib" usr/lib/libsugarplum-layer-readback.dylib 0755 \
         "$o/usr/lib/libsugarplum-preference-access.dylib" usr/lib/libsugarplum-preference-access.dylib 0755 \
         "$o/usr/lib/libsugarplum-mounted-volumes.dylib" usr/lib/libsugarplum-mounted-volumes.dylib 0755 \
         "$o/usr/lib/libsugarplum-software-opencl.dylib" usr/lib/libsugarplum-software-opencl.dylib 0755 \
+        "$o/usr/lib/libsugarplum-system-gaps.dylib" usr/lib/libsugarplum-system-gaps.dylib 0755 \
         "$o/usr/lib/libdarling_crash_trace.dylib" usr/lib/libdarling_crash_trace.dylib 0755 \
         "$o/usr/lib/libaqua-app-metadata-test.dylib" usr/lib/libaqua-app-metadata-test.dylib 0755 \
         "$eligibility" usr/lib/system/libsystem_eligibility.dylib 0755
@@ -313,6 +318,8 @@ aqua_prefix_assemble() {
         # A stale prefix with our stamp: move it aside, then drop it once the new one is in place.
         mv -T "$prefix" "$copy.old"
         mv -T "$copy" "$prefix"
+        # An app that was stopped with a document open leaves its older versions in a folder without write permission.
+        find "$copy.old" -type d ! -perm -u+w -exec chmod u+w {} +
         rm -rf "$copy.old"
     else
         mv -T "$copy" "$prefix"

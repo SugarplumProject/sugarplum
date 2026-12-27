@@ -32,13 +32,16 @@ echo iokitd > "$stage/iokitd-patched"
 echo archive-hash  x > "$work/bootstrap/a.tar.zst.sha256"
 b=$stage/bootstrap
 mkdir -p "$b/ui/System/Library/Frameworks/AppKit.framework/Versions/C/Resources" "$b/ui/usr/share/icu" \
+    "$b/ui/System/Library/PrivateFrameworks/GenerationalStorage.framework/Versions/A/Resources" \
     "$b/opencl/System/Library/Frameworks/OpenCL.framework/Versions/A/Resources" \
     "$b/overlays/System/Library/CoreServices" "$b/overlays/usr/lib/system"
 echo p > "$b/ui/System/Library/Frameworks/AppKit.framework/Versions/C/Resources/Info.plist"
+storage=System/Library/PrivateFrameworks/GenerationalStorage.framework
+echo g > "$b/ui/$storage/Versions/A/Resources/Info.plist"
 echo icu > "$b/ui/usr/share/icu/icudt66l.dat"
 echo runtime > "$b/opencl/System/Library/Frameworks/OpenCL.framework/Versions/A/Resources/runtime.x86_64.bc"
 for f in System/Library/CoreServices/SystemVersion.plist usr/lib/libdarling_crash_trace.dylib usr/lib/libsugarplum-layer-readback.dylib \
-    usr/lib/libsugarplum-preference-access.dylib usr/lib/libsugarplum-mounted-volumes.dylib usr/lib/libsugarplum-software-opencl.dylib usr/lib/libaqua-app-metadata-test.dylib usr/lib/system/libsystem_eligibility.dylib; do echo "$f" > "$b/overlays/$f"; done
+    usr/lib/libsugarplum-preference-access.dylib usr/lib/libsugarplum-mounted-volumes.dylib usr/lib/libsugarplum-software-opencl.dylib usr/lib/libsugarplum-system-gaps.dylib usr/lib/libaqua-app-metadata-test.dylib usr/lib/system/libsystem_eligibility.dylib; do echo "$f" > "$b/overlays/$f"; done
 echo ui1 > "$b/ui.sig"; echo cl1 > "$b/opencl.sig"; echo ov1 > "$b/overlays.sig"
 # shellcheck source=harness/tests/sugarplum-vm-prefix.sh
 source "$here/sugarplum-vm-prefix.sh"
@@ -168,8 +171,9 @@ fw=$prefix/System/Library/Frameworks/AppKit.framework
 [[ -L $fw/Versions/Current && $(readlink "$fw/Versions/Current") == C && $(readlink "$fw/Resources") == Versions/Current/Resources ]] || fail 'framework links'
 [[ -x $prefix/usr/lib/dyld && -x $prefix/usr/sbin/iokitd && -s $prefix/usr/share/icu/icudt66l.dat \
     && -s $prefix/System/Library/Frameworks/OpenCL.framework/Resources/runtime.x86_64.bc ]] || fail 'base layer files'
+[[ -s $prefix/$storage/Resources/Info.plist ]] || fail 'the base layer lacks GenerationalStorage'
 [[ $(aqua_prefix_inputs finder | tr ' ' '\n' | grep -cx opencl) == 1 ]] || fail 'the finder layer is not built again for other OpenCL files'
-for f in libsugarplum-layer-readback libsugarplum-preference-access libsugarplum-mounted-volumes libsugarplum-software-opencl libdarling_crash_trace libaqua-app-metadata-test system/libsystem_eligibility; do
+for f in libsugarplum-layer-readback libsugarplum-preference-access libsugarplum-mounted-volumes libsugarplum-software-opencl libsugarplum-system-gaps libdarling_crash_trace libaqua-app-metadata-test system/libsystem_eligibility; do
     cmp -s "$b/overlays/usr/lib/$f.dylib" "$prefix/usr/lib/$f.dylib" || fail "the base layer lacks $f"
 done
 [[ ! -e $prefix/$sky ]] || fail 'the base layer has something at the path of SkyLight'
@@ -199,6 +203,8 @@ mkdir -p "$work/session"; sleep 30 & spid=$!; echo "$spid" > "$work/session/wind
 if aqua_prefix_ensure base "$prefix" 2>/dev/null; then fail 'rebuilt while a session runs'; fi
 [[ -f $prefix/var-log-marker ]] || fail 'refused rebuild changed the prefix'
 kill "$spid"; rm -f "$work/session/windowserver.pid"
+# Older versions of an open document, as an app that was stopped leaves them.
+mkdir -p "$prefix/versions.genstore/staging"; touch "$prefix/versions.genstore/old.rtf"; chmod 500 "$prefix/versions.genstore"
 aqua_prefix_ensure base "$prefix" 2>/dev/null
 [[ ! -e $prefix/var-log-marker && $(aqua_prefix_status base "$prefix") == ok ]] || fail 'stale prefix was not swapped'
 [[ -z $(ls -d "$work"/prefix-test.* 2>/dev/null) ]] || fail 'temporary directories left behind'
@@ -213,6 +219,11 @@ echo ui3 > "$b/ui.sig"; rm "$prefix/.sugarplum-prefix"
 if aqua_prefix_ensure base "$prefix" 2>/dev/null; then fail 'touched an unstamped prefix'; fi
 [[ $(aqua_prefix_status base "$prefix" || true) == unstamped ]] || fail 'unstamped status'
 rm -rf "$prefix"
+# Resources from before GenerationalStorage was among them.
+mv "$b/ui/$storage" "$tmp/storage"
+if out=$(aqua_prefix_ensure base "$prefix" 2>&1); then fail 'a prefix without GenerationalStorage was accepted'; fi
+[[ $out == *'no GenerationalStorage.framework; run harness/vm/vm-bootstrap.sh'* && ! -e $prefix ]] || fail "without GenerationalStorage: $out"
+mv "$tmp/storage" "$b/ui/$storage"
 echo wrong > "$b/overlays/usr/lib/libdarling_crash_trace.dylib"
 chmod 000 "$b/overlays/usr/lib/libdarling_crash_trace.dylib"
 if aqua_prefix_ensure base "$prefix" 2>/dev/null; then fail 'a failed assembly was accepted'; fi
@@ -242,6 +253,12 @@ rm -r "${old:?}/$sky"
 aqua_prefix_ensure base "$old" 2>/dev/null || fail 'a good prefix does not pass'
 rm "$tmp/darling/$sky/SkyLight"
 if aqua_prefix_ensure base "$old" 2>/dev/null; then fail "a Darling without its stock SkyLight passed"; fi
+
+# The folders of the frameworks: what is on disk beside the cache, without the daemons in Support.
+eval "$(sed -n '/^framework_pattern() {/,/^}/p' "$here/../tools/extract-bootstrap-media.sh")"
+wanted=("$storage"/{Resources,Versions/Current,Versions/A/Resources/Info.plist})
+got=$(printf '%s\n' "${wanted[@]}" "$storage"/Versions/A/{Support/revisiond,_CodeSignature/CodeResources} | grep -E "$(framework_pattern)")
+[[ $got == "$(printf '%s\n' "${wanted[@]}")" ]] || fail "the files of GenerationalStorage: $got"
 
 # What the installer's OpenCL files are chosen with, on paths as ipsw lists them. The files of the CPU and the frameworks' links:
 eval "$(sed -n '/^opencl_pattern() {/,/^}/p' "$here/../tools/extract-bootstrap-media.sh")"

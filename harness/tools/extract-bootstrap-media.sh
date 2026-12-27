@@ -83,6 +83,8 @@ framework_pattern() {
         'PrivateFrameworks/FinderKit.framework|A' \
         'PrivateFrameworks/DesktopServicesPriv.framework|A' \
         'PrivateFrameworks/Sharing.framework|A' \
+        'PrivateFrameworks/GenerationalStorage.framework|A' \
+        'PrivateFrameworks/ChunkingLibrary.framework|A' \
         'Frameworks/CoreFoundation.framework|A' \
         'Frameworks/Foundation.framework|C' \
         'Frameworks/ApplicationServices.framework/Versions/A/Frameworks/ATS.framework|A'; do
@@ -119,11 +121,13 @@ ui_ready() {
         "$r/$lib/PrivateFrameworks/FinderKit.framework/Versions/A/Resources" \
         "$r/$lib/PrivateFrameworks/DesktopServicesPriv.framework/Versions/A/Resources" \
         "$r/$lib/PrivateFrameworks/Sharing.framework/Versions/A/Resources" \
+        "$r/$lib"/PrivateFrameworks/{GenerationalStorage,ChunkingLibrary}.framework/Versions/A/Resources/Info.plist \
         "$r/$lib/Frameworks/CoreFoundation.framework/Versions/A/Resources" \
         "$r/$lib/Frameworks/Foundation.framework/Versions/C/Resources" \
         "$r/$lib/Frameworks/ApplicationServices.framework/Versions/A/Frameworks/ATS.framework/Versions/A/Support" \
         "$r/$lib/Frameworks/ApplicationServices.framework/Versions/A/Frameworks/ATS.framework/Versions/A/Resources" || return 1
-    for fw in "$r/$lib"/Frameworks/{AppKit,CoreText,CoreGraphics,CoreFoundation,Foundation}.framework; do
+    for fw in "$r/$lib"/Frameworks/{AppKit,CoreText,CoreGraphics,CoreFoundation,Foundation}.framework \
+        "$r/$lib"/PrivateFrameworks/{GenerationalStorage,ChunkingLibrary}.framework; do
         [[ -L $fw/Versions/Current && -L $fw/Resources ]] || return 1
     done
 }

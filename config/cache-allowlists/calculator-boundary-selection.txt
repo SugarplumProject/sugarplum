@@ -389,6 +389,7 @@
 /System/Library/PrivateFrameworks/FMCoreLite.framework/Versions/A/FMCoreLite
 /System/Library/PrivateFrameworks/FrontBoardServices.framework/Versions/A/FrontBoardServices
 /System/Library/PrivateFrameworks/GenerationalStorage.framework/Versions/A/GenerationalStorage
+/System/Library/PrivateFrameworks/GenerationalStorage.framework/GenerationalStorage
 /System/Library/PrivateFrameworks/GeoServices.framework/Versions/A/GeoServices
 /System/Library/PrivateFrameworks/HID.framework/Versions/A/HID
 /System/Library/PrivateFrameworks/iCalendar.framework/Versions/A/iCalendar
