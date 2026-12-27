@@ -204,4 +204,31 @@ for d in hooked "$T/alone"; do
     if git -C "$d" "${identity[@]}" commit -qm docs > "$T/out" 2>&1; then fail "committed docs out of shape in $d"; fi
     says 'the docs are wrong'
 done
+
+# The checks of the repository of the commit, with a stub for nix. It says where it runs, what it gets, and any variable that
+# Git set for the hook, and exits with the code in $T/nix-exit.
+mkdir "$T/bin"
+cat > "$T/bin/nix" <<STUB
+#!/usr/bin/env bash
+echo "ran in \$PWD: \$*" | tee -a "$T/nix-log"
+for name in \$(git rev-parse --local-env-vars); do [[ -z \${!name+x} ]] || echo "\$name is set" >> "$T/nix-log"; done
+exit "\$(cat "$T/nix-exit")"
+STUB
+chmod 755 "$T/bin/nix"
+PATH=$T/bin:$PATH
+commit() { echo "$RANDOM$RANDOM" >> "$1/f"; git -C "$1" add f; git -C "$1" "${identity[@]}" commit -qm checked > "$T/out" 2>&1; } # REPOSITORY
+echo 1 > "$T/nix-exit"
+: > hooked/scripts/check-mig-docs.py; : > "$T/alone/scripts/check-mig-docs.py" # these docs are right
+for d in "$r" "$r/bare" "$r/hooked" "$T/alone"; do
+    commit "$d" || fail "a repository without check-commit could not commit in $d"
+    [[ ! -e $T/nix-log ]] || fail "checked $d, which has no check-commit"
+    printf 'check-commit: other\n' > "$d/Justfile"; git -C "$d" add Justfile
+    if commit "$d"; then fail "committed in $d with a failing check"; fi
+    says "ran in $d: develop $d -c just check-commit"; says 'so the commit was refused'
+    [[ $(cat "$T/nix-log") == "ran in $d: develop $d -c just check-commit" ]] || fail "not one clean check in $d: $(cat "$T/nix-log")"
+    echo 0 > "$T/nix-exit"
+    commit "$d" || fail "could not commit in $d with a passing check"
+    silent
+    rm "$T/nix-log"; echo 1 > "$T/nix-exit"
+done
 echo "agent-lock: ok"

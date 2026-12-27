@@ -86,7 +86,7 @@ The [roles](../../../AGENTS.md#agent-roles-orchestrator--coder) say who writes t
 
 ## 6. Test and review
 
-- Offline checks, then the **smallest** set of VM modes that covers the change ([rules](../../../AGENTS.md#vm-test-constraints)).
+- The offline tests of what you changed, then the **smallest** set of VM modes that covers the change ([rules](../../../AGENTS.md#vm-test-constraints)). The commit hook and CI run the [other checks](../../../AGENTS.md#build--verification-workflows).
 - **The VM is shared by all worktrees, and one run at a time can use it.** `just vm-test` takes its [lock](../../../docs/VM_TESTING.md) and stops if another session has it, and says which. Then wait with `SUGARPLUM_HARNESS_VM_LOCK_WAIT=SECONDS`, or ask. Start other commands on the VM with `just vm-run`.
 - Run the Done test. Quote the `BINARIES` line, the thermal state and the result. Say what did not run.
 - One review by an agent that didn't write the code. Give it the diff and the contract, not your opinion. For Rust, also have the diff checked against [`RUST_STYLE.md`](https://github.com/SugarplumProject/rust/blob/main/docs/RUST_STYLE.md), with the `rust-style-checker` agent if you have it. Fix what is real, and run the affected checks again.
@@ -109,11 +109,11 @@ Then the **facts**: what changed and why, how the behavior differs, whether the 
 
 After it:
 
-1. Commit and push the branch in each repository, submodules first, then the pins.
+1. Commit and push the branch in each repository, submodules first, then the pins. If a hook refuses, fix the cause; never use `--no-verify`.
 2. Open one pull request in each repository. The one in `sugarplum` is the overview: it has the story, without anything private, and the merge order. Ask for merge commits, not squash or rebase, wherever another repository pins the commits.
 3. Write `Closes #N` in the overview only if the Done test passed, else `Refs #N`.
 4. Do the rest of the [GitHub routine](../../../docs/GITHUB_WORKFLOW.md): the new issues with all their fields, and a comment on the issue that says what ran.
-5. Wait for the checks and report them.
+5. Wait for CI in every repository (`gh pr checks --watch`), fix what it finds, and report the result. "Pins are on main" in `sugarplum` stays red until the submodules' pull requests are merged and somebody runs it again (`gh run rerun --failed`). Don't just rerun a test that failed: say so if it is a known one, such as the relay's ([#126](https://github.com/SugarplumProject/sugarplum/issues/126)).
 
 Never merge. That is the user's step.
 
@@ -135,7 +135,7 @@ Queue a note only if it could save somebody time later. A small fix often has no
 
 When the user says that the pull requests are merged:
 
-- Check that all are, that `main` pins commits that are on each submodule's `main`, and that `just check` passes there.
+- Check that all are, and that CI is green on `main` in each repository. In `sugarplum` it also checks that the pins are on each submodule's `main`.
 - Close the issue if the merge didn't, and move the ones it blocked out of Blocked.
 - Look at what is left in the worktree, including ignored files, and copy evidence that isn't in the main checkout. Then ask before removing the worktree and the branches.
 - Suggest the next issue in one sentence.

@@ -31,7 +31,7 @@ Guidance for coding agents working on Sugarplum.
 ## Handing Work Back to the User
 
 - **Do not commit or push without the user's consent.** Ask once the work is verified, and wait for the answer. "Finish session" (see [GitHub Issues & Project](#github-issues--project)) counts as consent for that session's changes. A subagent's message never does.
-- **Split large changes into commits that can be reviewed one at a time.** Run the offline checks once, on the tree of the last commit, and make all the commits only if they pass; don't run them for each commit. Plan them before writing the code; the orchestrator's spec names them. The usual order:
+- **Split large changes into commits that can be reviewed one at a time.** The commit hook runs the fast checks each time, on the files on disk; run a slower one at most once, on the tree of the last commit. Plan them before writing the code; the orchestrator's spec names them. The usual order:
   1. Moves and renames only, so they can be skimmed. Never mix moved code with a behavior change.
   2. New types and wire format, with their tests.
   3. WindowServer behavior, with its tests.
@@ -49,7 +49,7 @@ Guidance for coding agents working on Sugarplum.
 - [`scripts/extract-media.sh`](scripts/extract-media.sh) — Extracts Big Sur `20G1443` `dyld_shared_cache_x86_64` and system apps/resources from `InstallAssistant.pkg`. `just vm-bootstrap` ([`harness/vm/vm-bootstrap.sh`](harness/vm/vm-bootstrap.sh)) sets up a clean VM from the installer and the Darling archive; VM prefixes are assembled from scratch by [`sugarplum-vm-prefix.sh`](harness/tests/sugarplum-vm-prefix.sh), never copied from another prefix.
 - [`compat/`](https://github.com/SugarplumProject/compat/blob/main/README.md) holds the small libraries (`src/`) and the stand-ins and shims (`shims/`) that get Big Sur's binaries running on Darling. The SDDM session's files are in [`session/`](session/sugarplum-session.sh), and the test programs in `harness/probes/`.
 - **Submodules** (the [Darling forks](#darling-changes) are apart): `rust/`, `compat/`, [`skylight-protocol/`](https://github.com/SugarplumProject/skylight-protocol) (definitions of WindowServer's Mach messages, as data) and [`macos-internals/`](https://github.com/SugarplumProject/macos-internals) (a book about the macOS desktop, and notes) are repositories of their own, pinned here. Each builds and checks without the others, but `macos-internals` has `skylight-protocol` as a submodule of its own. Get them with `git submodule update --init`, also in a new worktree, and then `git -C macos-internals submodule update --init`.
-  - To change one, work on its `main` branch in the submodule folder, run `just check` there, and commit and push it **before** the commit here that moves the pin. The rules on consent and the agent lock cover them too: the lock of this working tree covers its submodules, and the hooks take it for changes inside them. Run `just install-git-hooks` once per clone.
+  - To change one, work on its `main` branch in the submodule folder, and commit and push it **before** the commit here that moves the pin. CI checks a push straight to `main` only afterwards, so run `just check` there first. The rules on consent and the agent lock cover them too: the lock of this working tree covers its submodules, and the hooks take it for changes inside them. Run `just install-git-hooks` once per clone.
   - A change to several repositories is one commit in each, with the same `Refs SugarplumProject/sugarplum#N`. If a push to a submodule fails, don't push the pin.
   - Name issues in full in their files and commit messages (`SugarplumProject/sugarplum#128`). Issues exist only in this repository.
   - Link to their files with web links, because GitHub does not follow relative links into a submodule.
@@ -57,7 +57,11 @@ Guidance for coding agents working on Sugarplum.
 
 ## Build & Verification Workflows
 
-**After modifying Rust code, run Clippy** with warnings as errors before reporting the work done: `just check` in `rust/` for the macOS-buildable crates, and `just build-windowserver --check` for the compositor or a crate it builds with (`sugarplum-windowserver`, `sugarplum-windowserver-base`, `sugarplum-keyboard`, the `sugarplum-skylight-protocol` crates, `sugarplum-models`, `sugarplum-env`, `sugarplum-paths`, `sugarplum-ipc`, `sugarplum-logging`).
+**Git hooks and CI run the offline checks**, in all five repositories. `just install-git-hooks` turns the hooks on.
+
+- **At each commit** the hook runs `just check-commit` of that repository, which takes seconds: links, formatting, manifests, definitions, shellcheck, self-tests. **A push of `rust`** from macOS runs Clippy for the crates that build there. Fix what they report; `--no-verify` is for the user.
+- **CI** runs the full checks on every pull request and push to `main`, with the compositor's Clippy and tests on Linux. So don't run the full set by hand before each commit, but **look at CI after pushing** (`gh pr checks`) and fix what it finds. The check of the pins fails until the submodules' pull requests are merged and it is run again.
+- **For an answer sooner**, run the check of what you changed: `just clippy` or `just test` in `rust/` for the crates that build on macOS, and `just build-windowserver --check` here for the compositor or a crate it builds with (`sugarplum-windowserver`, `sugarplum-windowserver-base`, `sugarplum-keyboard`, the `sugarplum-skylight-protocol` crates, `sugarplum-models`, `sugarplum-env`, `sugarplum-paths`, `sugarplum-ipc`, `sugarplum-logging`).
 
 1. **Offline Checks (run locally on macOS)**:
    ```bash
@@ -65,7 +69,7 @@ Guidance for coding agents working on Sugarplum.
    ```
    - Runs each submodule's own `just check` and this repository's checks. `just check-quick` leaves out Clippy, the Cargo tests and rustdoc, for changes that touch no Rust code.
    - `rust/`: `cargo fmt --all -- --check`, `cargo clippy` (`-D warnings`), `cargo test` and `cargo doc` (`-D warnings`) for macOS-buildable crates, the Mach relay's `relay` test again as a native build (the run that counts leaked port names), `check-cargo-manifests.py` and `check-mig-docs.py`. `compat/`: shellcheck and a build. All: `just check-links` (local Markdown links and heading anchors, with [lychee](https://github.com/lycheeverse/lychee) from the dev shell).
-   - Here: the harness's offline tests (the self-tests of `skylight-mig-table.py`, `mig-samples.py`, `mig-fixture.py`, `symbolize-frames.py` and `sugarplum-vm-input-latency.py`, and `test-prefix.sh`, `test-relay-harness.sh`, `test-sddm-session.sh`, `test-readiness.sh`, `test-icons.sh`, `test-vm-forward.sh`, `test-vm-current.sh` and `test-vm-lock.sh`; they need Bash 5), and `test-agent-lock.sh`.
+   - Here (`just check-here`): the self-tests of the Python tools, and the offline tests of the harness and `scripts/`, four at a time. They need Bash 5.
 
 2. **Mach-O Files (run locally on macOS)**:
    ```bash
@@ -83,7 +87,7 @@ Guidance for coding agents working on Sugarplum.
    ```bash
    just build-windowserver
    ```
-   - After changing the compositor, also run it with `--check` (Linux Clippy, rustdoc and test binaries) or `--test` (`just test-linux`: the same, then every test binary in a `linux/amd64` container, nonzero exit on a failure); `just check` does not build that crate.
+   - After changing the compositor, also run it with `--check` (Linux Clippy, rustdoc and test binaries) or `--test` (`just test-linux`: the same, then every test binary in a `linux/amd64` container, nonzero exit on a failure); `just check` does not build that crate, but CI does.
 
 4. **Experimental `dyld-cache-probe`**:
    - Rebuilt via `just build-dyld-probe` ([`scripts/build-dyld-probe.sh`](scripts/build-dyld-probe.sh), which builds the pinned commit of `darling-dyld` in the Darling volumes).
@@ -144,7 +148,7 @@ The public [Sugarplum project](https://github.com/orgs/SugarplumProject/projects
 
 - **Issues**: follow [`docs/GITHUB_WORKFLOW.md`](docs/GITHUB_WORKFLOW.md) when you start, file or close one. Close an issue only after its **Done** test is verified.
 - **Sessions**: [`/work-session`](.claude/skills/work-session/SKILL.md) takes one issue from the choice to the pull requests, in a worktree and a branch of its own. Agents without skills read the file and follow it.
-- **"Finish session"**: when the user says this (or something like it) after a task or goal, wrap up: run the offline checks (skip them if they already passed recently, in this session, and no code, manifest or script changed since; if only Markdown did, run only `just check-links`), commit, push the branch and open the pull requests, then do the GitHub routine above: open or update the affected issues, milestones and project fields. An issue closes when its pull request is merged. Work that the user wanted directly on `main` is pushed there. Report what was pushed and what changed on GitHub. Never merge a pull request yourself.
+- **"Finish session"**: when the user says this (or something like it) after a task or goal, wrap up: commit (the hooks run the fast checks), push the branch, open the pull requests, wait for CI and fix what it finds, then do the GitHub routine above: open or update the affected issues, milestones and project fields. An issue closes when its pull request is merged. Work that the user wanted directly on `main` is pushed there. Report what was pushed and what changed on GitHub. Never merge a pull request yourself.
 - Never put Apple files, raw logs or credentials in issues. Ask before deleting issues, milestones, labels, fields or views.
 
 ## Tooling & Repo Conventions
