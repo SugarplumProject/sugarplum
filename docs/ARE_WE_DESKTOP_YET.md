@@ -57,4 +57,4 @@ There are no dates. The [roadmap](../ROADMAP.md) lists what each stage requires.
 
 ## Will I need a Mac?
 
-Sugarplum won't ship Apple's files. The plan is for you to [supply your own copy of macOS](roadmap-backlog.md#18-install-from-your-own-macos-media), and the installer will take what it needs from it.
+Sugarplum won't ship Apple's files. The plan is for you to [supply your own copy of macOS](https://github.com/SugarplumProject/sugarplum/issues/17), and the installer will take what it needs from it.

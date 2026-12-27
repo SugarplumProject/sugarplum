@@ -1,4 +1,4 @@
-// Test client for goal 27 step 2 (docs/roadmap-backlog.md): loads Apple's own SkyLight, asks it for its main
+// Test client for goal 27 step 2 (#101): loads Apple's own SkyLight, asks it for its main
 // connection (which makes it reach WindowServer through the Mach relay) and for that connection's pid.
 //
 // Usage: skylight-client-probe [--hold-ms N] [--skylight PATH]

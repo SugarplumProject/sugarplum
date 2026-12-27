@@ -59,7 +59,7 @@ Record facts, not Apple code: summaries go into the internals notes as their REA
 
 ## Rows by side, for goals 27 and 28
 
-[Goal 27](roadmap-backlog.md#27-apples-skylight-as-the-client) (#101) replaced our own SkyLight, a Rust overlay (removed; its source is at commit `1dfc727`), with Apple's, which talks to `sugarplum-windowserver` in Big Sur's own Mach messages, and keeps one override for pixels. [Goal 28](roadmap-backlog.md#28-apples-render-server-behind-windowserver) (#102) then removes that override. So every row is still worth checking, but where a fix should go depends on its side:
+[Goal 27](https://github.com/SugarplumProject/sugarplum/issues/101) (#101) replaced our own SkyLight, a Rust overlay (removed; its source is at commit `1dfc727`), with Apple's, which talks to `sugarplum-windowserver` in Big Sur's own Mach messages, and keeps one override for pixels. [Goal 28](https://github.com/SugarplumProject/sugarplum/issues/102) (#102) then removes that override. So every row is still worth checking, but where a fix should go depends on its side:
 
 | Side | What goal 27 does to it | Rows |
 | --- | --- | --- |
@@ -186,7 +186,7 @@ Spaces live in the server, but nothing on screen depends on them yet: switching 
 
 | ID | Pri | What we do | Known | Check on the VM |
 | --- | --- | --- | --- | --- |
-| C-1 | P2 | No cursor API: the DRM backend draws a fixed 12×19 arrow, winit none. | gap; the cursor is a WindowServer window in software rendering **[mac]** | For [goal 9](roadmap-backlog.md#9-mac-cursors): trace cursor calls (`SLSSetCursor*`, `SLSRegisterCursorWithData`, hide and show) during an I-beam hover, a resize and a busy app. Add them to T-1. |
+| C-1 | P2 | No cursor API: the DRM backend draws a fixed 12×19 arrow, winit none. | gap; the cursor is a WindowServer window in software rendering **[mac]** | For [goal 9](https://github.com/SugarplumProject/sugarplum/issues/7): trace cursor calls (`SLSSetCursor*`, `SLSRegisterCursorWithData`, hide and show) during an I-beam hover, a resize and a busy app. Add them to T-1. |
 
 ## 12. Notification procs and other stock stubs
 
@@ -207,7 +207,7 @@ Real apps learn about activation, display, space and window changes through `SLS
 | S-1 | P1 | Every app gets **`-NSWindowHostsLayersInWindowServer NO`** from the runners ([`sugarplum-vm-apps.sh`](../harness/tests/sugarplum-vm-apps.sh) and the others) and from the RunningBoard replacement ([`sugarplum-runningboardd.m`](https://github.com/SugarplumProject/compat/blob/main/shims/sugarplum-runningboardd.m)). | inferred | `ps -o args=` for Dock-launched and `open`-launched apps (no such argument expected); then T-2 Calculator with and without it. This also gates R-1 to R-4 and M-5. |
 | S-2 | P1 | Every app gets `-ApplePersistenceIgnoreState YES`; Finder gets `-QuitMenuItem YES`. | run | Confirm real launches pass neither, and that Finder reads `QuitMenuItem` from its defaults (`defaults read com.apple.finder QuitMenuItem`). These are fine as session defaults but should move to preferences rather than arguments. |
 | S-3 | P1 | Environment: `HOME`, `USER`, `LOGNAME` and `PATH` fixed to `alp`; the RunningBoard replacement lets its own base file override the caller's `__additionalEnvironment`. | guess | Dump the environment of a Dock-launched app (`ps eww`, `launchctl procinfo`) and record what LaunchServices puts in `__additionalEnvironment`. |
-| S-4 | P1 | Dock and Finder are started directly by our session script with three shim libraries inserted; macOS starts them through `com.apple.Dock.agent` and loginwindow. | gap | `launchctl print gui/501/com.apple.Dock.agent` and the Finder and SystemUIServer jobs: arguments, environment and keep-alive policy, for [goal 10](roadmap-backlog.md#10-loginwindow-runs-the-session). |
+| S-4 | P1 | Dock and Finder are started directly by our session script with three shim libraries inserted; macOS starts them through `com.apple.Dock.agent` and loginwindow. | gap | `launchctl print gui/501/com.apple.Dock.agent` and the Finder and SystemUIServer jobs: arguments, environment and keep-alive policy, for [goal 10](https://github.com/SugarplumProject/sugarplum/issues/8). |
 
 ## 14. RunningBoard and LaunchServices
 
