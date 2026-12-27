@@ -86,7 +86,7 @@ aqua_prefix_ensure finder "$DPREFIX"
 # The helpers are installed by sugarplum-vm-apple-lsd.sh (just vm-test $mode runs it). Do not launch
 # an app into a prefix that has no launchservicesd job: the app would wait for it forever.
 for f in System/Library/LaunchDaemons/com.apple.coreservices.launchservicesd.plist System/Library/CoreServices/launchservicesd \
-    usr/local/libexec/apple-launchservicesd.sh usr/lib/libsugarplum-{layer-readback,preference-access,mounted-volumes}.dylib; do
+    usr/local/libexec/apple-launchservicesd.sh usr/lib/libsugarplum-{layer-readback,preference-access,mounted-volumes,software-opencl}.dylib; do
     [[ -s $DPREFIX/$f ]] || { echo "ERROR: $DPREFIX/$f is missing: run this mode through sugarplum-vm-apple-lsd.sh (just vm-test $mode)" >&2; exit 1; }
 done
 # TextEdit's open panel needs the LaunchServices database.

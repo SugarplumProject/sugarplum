@@ -200,11 +200,13 @@ prepare_trees() {
     local core=media/$build/root/System/Library/CoreServices
     mkdir -p "$scratch/trees/core"
     clone "$core/Finder.app" "$core/Dock.app" "$scratch/trees/core/"
+    prepare_opencl "media/$build/opencl/${build}__MacOS" "$scratch/trees/opencl"
 }
 tree_table() { # call prepare_trees first
     local w=sugarplum-work
     cat <<EOF
 ui|$root/media/$build/ui-resources/${build}__MacOS|$w/stage/bootstrap/ui
+opencl|$scratch/trees/opencl|$w/stage/bootstrap/opencl
 core|$scratch/trees/core|$w/stage/bootstrap/core
 finder-icons|$root/media/$build/finder-icons/${build}__MacOS|$w/stage/bootstrap/finder-icons
 calculator|$root/media/$build/root/System/Applications/Calculator.app|$w/stage/media/$build/root/System/Applications/Calculator.app
@@ -222,7 +224,7 @@ dsmos_key_sha() {
 }
 
 inputs_ready() { # the media step produced everything the inputs step stages
-    [[ -d media/$build/finder-icons/${build}__MacOS && -d media/$build/ui-resources/${build}__MacOS && -s media/$build/dyld/dyld_shared_cache_x86_64 ]]
+    [[ -d media/$build/finder-icons/${build}__MacOS && -d media/$build/ui-resources/${build}__MacOS && -d media/$build/opencl/${build}__MacOS && -s media/$build/dyld/dyld_shared_cache_x86_64 ]]
 }
 vm_key_sha() { vmx 'sha256sum < ~/sugarplum-work/secrets/dsmos-key | cut -d" " -f1' || true; }
 check_inputs() {

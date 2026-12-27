@@ -110,6 +110,9 @@
 /System/Library/Frameworks/OpenGL.framework/Versions/A/Libraries/libGFXShared.dylib
 /System/Library/Frameworks/OpenGL.framework/Versions/A/Libraries/libGL.dylib
 /System/Library/Frameworks/OpenCL.framework/Versions/A/OpenCL
+/System/Library/Frameworks/OpenCL.framework/Versions/A/Libraries/libcldcpuengine.dylib
+/System/Library/Frameworks/OpenCL.framework/Libraries/libcldcpuengine.dylib
+/System/Library/Frameworks/OpenCL.framework/Versions/A/Libraries/libcl2module.dylib
 /System/Library/Frameworks/ApplicationServices.framework/Versions/A/Frameworks/ATS.framework/Versions/A/Resources/libFontRegistry.dylib
 /System/Library/Frameworks/ImageIO.framework/Versions/A/Resources/libRadiance.dylib
 /System/Library/Frameworks/ImageIO.framework/Versions/A/Resources/libJPEG.dylib
@@ -248,6 +251,7 @@
 /System/Library/PrivateFrameworks/PlugInKit.framework/Versions/A/PlugInKit
 /System/Library/PrivateFrameworks/ExtensionFoundation.framework/Versions/A/ExtensionFoundation
 /System/Library/Frameworks/OpenGL.framework/Versions/A/Libraries/libCoreVMClient.dylib
+/System/Library/Frameworks/OpenGL.framework/Versions/A/Libraries/libLLVMContainer.dylib
 /System/Library/Frameworks/AudioUnit.framework/Versions/A/AudioUnit
 /System/Library/PrivateFrameworks/AXCoreUtilities.framework/Versions/A/AXCoreUtilities
 /System/Library/PrivateFrameworks/AppleIDAuthSupport.framework/Versions/A/AppleIDAuthSupport

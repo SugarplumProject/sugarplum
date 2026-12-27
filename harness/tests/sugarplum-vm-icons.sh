@@ -31,6 +31,8 @@ if [[ $1 == /System/Library/CoreServices/iconservicesagent ]]; then
     export DARLING_DYLD_CACHE_PROBE_IMAGE=${DARLING_DYLD_CACHE_PROBE_IMAGE//:\/usr\/lib\/system\/libquarantine.dylib/}
     # CoreImage's compiler. Without it the agent crashes when it scales the picture on a document's icon.
     export DARLING_DYLD_CACHE_PROBE_IMAGE=$DARLING_DYLD_CACHE_PROBE_IMAGE:/usr/lib/libFosl_dynamic.dylib
+    # It draws on the CPU through OpenCL, like the apps (sugarplum-vm-prefix.sh installs this library).
+    export DYLD_INSERT_LIBRARIES=$DYLD_INSERT_LIBRARIES:/usr/lib/libsugarplum-software-opencl.dylib
 fi
 echo "Starting $* pid=$$" >&2
 exec "$@"

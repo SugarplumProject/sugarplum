@@ -3,7 +3,7 @@
 # assembled from fake inputs, a second ensure leaves it untouched, a changed input or assembler version rebuilds and
 # swaps it (old one removed, no temporary leftovers), a running session or a missing stamp refuses the swap, framework
 # links appear, no prefix keeps a file at SkyLight's path, and the stock dyld mtime check holds. The finder layer needs Apple's Finder bytes, so only its overlay
-# list is covered.
+# list is covered. Also how the OpenCL files are chosen from the installer and prepared for the prefixes (the second on macOS).
 set -Eeuo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
 tmp=$(mktemp -d)
@@ -32,12 +32,14 @@ echo iokitd > "$stage/iokitd-patched"
 echo archive-hash  x > "$work/bootstrap/a.tar.zst.sha256"
 b=$stage/bootstrap
 mkdir -p "$b/ui/System/Library/Frameworks/AppKit.framework/Versions/C/Resources" "$b/ui/usr/share/icu" \
+    "$b/opencl/System/Library/Frameworks/OpenCL.framework/Versions/A/Resources" \
     "$b/overlays/System/Library/CoreServices" "$b/overlays/usr/lib/system"
 echo p > "$b/ui/System/Library/Frameworks/AppKit.framework/Versions/C/Resources/Info.plist"
 echo icu > "$b/ui/usr/share/icu/icudt66l.dat"
+echo runtime > "$b/opencl/System/Library/Frameworks/OpenCL.framework/Versions/A/Resources/runtime.x86_64.bc"
 for f in System/Library/CoreServices/SystemVersion.plist usr/lib/libdarling_crash_trace.dylib usr/lib/libsugarplum-layer-readback.dylib \
-    usr/lib/libsugarplum-preference-access.dylib usr/lib/libsugarplum-mounted-volumes.dylib usr/lib/libaqua-app-metadata-test.dylib usr/lib/system/libsystem_eligibility.dylib; do echo "$f" > "$b/overlays/$f"; done
-echo ui1 > "$b/ui.sig"; echo ov1 > "$b/overlays.sig"
+    usr/lib/libsugarplum-preference-access.dylib usr/lib/libsugarplum-mounted-volumes.dylib usr/lib/libsugarplum-software-opencl.dylib usr/lib/libaqua-app-metadata-test.dylib usr/lib/system/libsystem_eligibility.dylib; do echo "$f" > "$b/overlays/$f"; done
+echo ui1 > "$b/ui.sig"; echo cl1 > "$b/opencl.sig"; echo ov1 > "$b/overlays.sig"
 # shellcheck source=harness/tests/sugarplum-vm-prefix.sh
 source "$here/sugarplum-vm-prefix.sh"
 fail() { echo "FAIL: $*" >&2; exit 1; }
@@ -127,8 +129,10 @@ aqua_prefix_ensure base "$prefix" 2>/dev/null
 [[ $(aqua_prefix_status base "$prefix") == ok ]] || fail 'status after assembly'
 fw=$prefix/System/Library/Frameworks/AppKit.framework
 [[ -L $fw/Versions/Current && $(readlink "$fw/Versions/Current") == C && $(readlink "$fw/Resources") == Versions/Current/Resources ]] || fail 'framework links'
-[[ -x $prefix/usr/lib/dyld && -x $prefix/usr/sbin/iokitd && -s $prefix/usr/share/icu/icudt66l.dat ]] || fail 'base layer files'
-for f in libsugarplum-layer-readback libsugarplum-preference-access libsugarplum-mounted-volumes libdarling_crash_trace libaqua-app-metadata-test system/libsystem_eligibility; do
+[[ -x $prefix/usr/lib/dyld && -x $prefix/usr/sbin/iokitd && -s $prefix/usr/share/icu/icudt66l.dat \
+    && -s $prefix/System/Library/Frameworks/OpenCL.framework/Resources/runtime.x86_64.bc ]] || fail 'base layer files'
+[[ $(aqua_prefix_inputs finder | tr ' ' '\n' | grep -cx opencl) == 1 ]] || fail 'the finder layer is not built again for other OpenCL files'
+for f in libsugarplum-layer-readback libsugarplum-preference-access libsugarplum-mounted-volumes libsugarplum-software-opencl libdarling_crash_trace libaqua-app-metadata-test system/libsystem_eligibility; do
     cmp -s "$b/overlays/usr/lib/$f.dylib" "$prefix/usr/lib/$f.dylib" || fail "the base layer lacks $f"
 done
 [[ ! -e $prefix/$sky ]] || fail 'the base layer has something at the path of SkyLight'
@@ -161,6 +165,12 @@ kill "$spid"; rm -f "$work/session/windowserver.pid"
 aqua_prefix_ensure base "$prefix" 2>/dev/null
 [[ ! -e $prefix/var-log-marker && $(aqua_prefix_status base "$prefix") == ok ]] || fail 'stale prefix was not swapped'
 [[ -z $(ls -d "$work"/prefix-test.* 2>/dev/null) ]] || fail 'temporary directories left behind'
+
+echo cl2 > "$b/opencl.sig"
+[[ $(aqua_prefix_status base "$prefix" || true) == stale ]] || fail 'other OpenCL files leave the prefix current'
+rm "$b/opencl.sig"
+if aqua_prefix_ensure base "$prefix" 2>/dev/null; then fail 'a prefix without staged OpenCL files was accepted'; fi
+echo cl1 > "$b/opencl.sig"
 
 echo ui3 > "$b/ui.sig"; rm "$prefix/.sugarplum-prefix"
 if aqua_prefix_ensure base "$prefix" 2>/dev/null; then fail 'touched an unstamped prefix'; fi
@@ -195,4 +205,49 @@ rm -r "${old:?}/$sky"
 aqua_prefix_ensure base "$old" 2>/dev/null || fail 'a good prefix does not pass'
 rm "$tmp/darling/$sky/SkyLight"
 if aqua_prefix_ensure base "$old" 2>/dev/null; then fail "a Darling without its stock SkyLight passed"; fi
+
+# What the installer's OpenCL files are chosen with, on paths as ipsw lists them. The files of the CPU and the frameworks' links:
+eval "$(sed -n '/^opencl_pattern() {/,/^}/p' "$here/../tools/extract-bootstrap-media.sh")"
+cl=System/Library/Frameworks/OpenCL.framework gl=System/Library/Frameworks/OpenGL.framework
+wanted=("$cl"/{Libraries,Resources,Versions/Current} "$gl"/{Libraries,Resources,Versions/Current}
+    "$cl"/Versions/A/Libraries/{ImageFormats/float_i,ImageFormats/unorm8_bgra,libCLVMCPUPlugin,Vectorizer}.dylib
+    "$cl"/Versions/A/Resources/{Info.plist,version.plist,cl_kernel.x86_64.pch,cl_kernel.x86_64.fmath.pch,runtime.x86_64.bc}
+    "$cl"/Versions/A/lib/clang/3.2/include/cl_kernel{,_shared}.h
+    "$gl"/Versions/A/{Resources/cvmsConfig.plist,Libraries/3425AMD/libCoreVMClient.mono.dylib})
+unwanted=("$cl"/Versions/A/Libraries/{openclc,AMDil.dylib,libCLVMAMDilPlugin.dylib,libCLVMIGCPlugin.dylib,NVPTX.dylib}
+    "$cl"/Versions/A/Resources/{cl_kernel.i386.pch,cl_kernel.amd64.pch,runtime.arm64.bc,runtime.igil64.bc,BridgeSupport/OpenCL.bridgesupport}
+    "$cl"/Versions/A/{OpenCL,_CodeSignature/CodeResources} "$gl"/Versions/A/Libraries/{CVMServer,3600/libCoreVMClient.mono.dylib,3425AMD/CVMCompiler}
+    "$gl"/Versions/A/Resources/Info.plist System/Library/LaunchDaemons/com.apple.cvmsServ.plist "Other/$cl/Libraries")
+chosen=$(printf '%s\n' "${wanted[@]}" "${unwanted[@]}" | grep -E "$(opencl_pattern)")
+[[ $chosen == "$(printf '%s\n' "${wanted[@]}")" ]] || fail "the OpenCL files are chosen wrongly: $(diff <(printf '%s\n' "${wanted[@]}") - <<< "$chosen")"
+
+# OpenGL's client without a daemon goes where the framework opens it, and links the LLVM that OpenCL uses.
+clt=/Library/Developer/CommandLineTools/usr/bin
+if [[ -x $clt/install_name_tool ]]; then
+    prepared() { # MEDIA TREE: in a shell of its own, because die ends it
+        bash -c 'set -Eeuo pipefail; here=$1 root=$1; die() { echo "$*" >&2; exit 1; }; . "$1/../vm/vm-trees.sh"; prepare_opencl "$2" "$3"' _ "$here" "$@" 2>/dev/null
+    }
+    libraries=$gl/Versions/A/Libraries media=$tmp/media
+    client_linking() { # LIBRARY: a client that links an LLVM with this install name
+        rm -rf "$media" "$tmp/tree"
+        mkdir -p "$media/$libraries/3425AMD"
+        echo 'int llvm(void) { return 0; }' > "$tmp/llvm.c"
+        echo 'int llvm(void); int client(void) { return llvm(); }' > "$tmp/client.c"
+        local cc=("$clt/clang" -arch x86_64 -mmacosx-version-min=11.0 -isysroot "$clt/../../SDKs/MacOSX.sdk" -dynamiclib)
+        "${cc[@]}" -install_name "$1" -o "$tmp/llvm.dylib" "$tmp/llvm.c"
+        "${cc[@]}" -o "$media/$libraries/3425AMD/libCoreVMClient.mono.dylib" "$tmp/client.c" "$tmp/llvm.dylib"
+    }
+    client_linking "/$libraries/3425AMD/libLLVMContainer.dylib"
+    before=$(sha256sum < "$media/$libraries/3425AMD/libCoreVMClient.mono.dylib")
+    prepared "$media" "$tmp/tree" || fail 'the OpenCL files were not prepared'
+    links=$("$clt/otool" -L "$tmp/tree/$libraries/libCoreVMClient.mono.dylib")
+    [[ $links == *"/$libraries/libLLVMContainer.dylib "* && $links != *3425AMD/libLLVMContainer* ]] || fail "the client links: $links"
+    [[ ! -e $tmp/tree/$libraries/3425AMD ]] || fail 'the folder that the client came from is left'
+    [[ $(sha256sum < "$media/$libraries/3425AMD/libCoreVMClient.mono.dylib") == "$before" ]] || fail 'the extracted client was changed'
+    client_linking "/$libraries/3600/libLLVMContainer.dylib"
+    if prepared "$media" "$tmp/tree"; then fail 'a client that links another LLVM was accepted'; fi
+    rm -r "$media" "$tmp/tree"
+    mkdir -p "$media/$libraries/3425AMD"
+    if prepared "$media" "$tmp/tree"; then fail 'OpenCL files without the client were accepted'; fi
+fi
 echo 'prefix assembler tests passed'
