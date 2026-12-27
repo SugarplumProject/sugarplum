@@ -7,7 +7,7 @@
 #  2. sugarplum-vm-thermal.sh: the `THERMAL ... host_thermal=` line, with and without the stream;
 #  3. sugarplum-vm-apple-skylight.py and .sh, and their use in sugarplum-vm-native-events.sh: `drawn=` and
 #     `APPLE_SKYLIGHT_RESULT` with its startup and menu reasons, removing the saved window state inside the prefix only, and
-#     the compositor-exit step; layout-de's check of the typed text; paired's result line, its front-window and menu
+#     the compositor-exit step; layout-de's check of the typed text; the scroll mode's checks; paired's result line, its front-window and menu
 #     checks and its list labels; and textedit-windows' checks of the windows and the file when it saves and opens one, and
 #     that cleanup() removes that file and no other;
 #  4. sugarplum-vm-memory-entry.sh with a fake `darling` and probe: a Darling that does not boot, or a host file without
@@ -393,7 +393,7 @@ menu_steps false true false true
 [[ $(unset SUGARPLUM_HARNESS_CALCULATOR_CLICKS; result) == 'APPLE_SKYLIGHT_RESULT degraded reasons=menu:menu-open,'* ]] || fail 'bad menu steps passed with the clicks on by default'
 [[ $(result) == 'APPLE_SKYLIGHT_RESULT ok reasons=none' ]] || fail "menus required without clicks: $(result)"
 # A start that failed is not ok in any mode.
-for each in paired calculator layout-de textedit-windows; do
+for each in paired calculator layout-de textedit-windows scroll; do
     [[ $(use_mode "$each"; windows_up=0; result) == 'APPLE_SKYLIGHT_RESULT degraded reasons=startup'* ]] || fail "a failed start passed in $each"
 done
 menu_steps true false false false
@@ -551,6 +551,105 @@ for backend in winit drm; do
     [[ $out == *$'\nFAIL text layout-de'"$after_text"*$'\nstatus=1' && $out != *PASS* ]] || fail "no screenshot, $backend: $out"
 done
 [[ $out == 'KEYS '*' 42 3 -3 -42 57 -57'$'\n'* ]] || fail "layout-de leaves the caret in the checked region: $out"
+# scroll: the runner's own steps, with a document whose place in $tmp/scroll/top the stub of the input helper moves, and which
+# writes what the compositor logs. $wrong is what goes wrong.
+mkdir "$tmp/scroll"
+python3 -I - "$tmp/scroll/document.gray" <<'PY'
+import random, sys
+# 60 lines of 14 rows of 26 pixels, 10 of them with ink.
+random.seed(28)
+rows = [[255] * 26 if n % 14 > 9 else random.choices((0, 255), k=26) for n in range(60 * 14)]
+open(sys.argv[1], "wb").write(bytes(value for row in rows for value in row))
+PY
+scroll_mode() { # WRONG: what the mode prints, with its exit status last
+    local status=0
+    set +e
+    (
+        set -Eeuo pipefail
+        wrong=$1 mode=scroll failed_checks=0 stage=$here logs=$tmp/scroll ws=$tmp/scroll/wayland.log
+        text_pid=300 text_wid=106 calc_pid=200 calc_wid=107
+        echo $((60 * 14 - 380)) > "$logs/top"
+        echo 'x: scroll pid=1 wid=1 x=0 y=-9 phase=None, from before the run' > "$ws"
+        source "$here/sugarplum-vm-input.sh"
+        eval "$(sed -n '/^scroll_text=/p; /^stop_if_app_died() {/,/^}/p; /^check_scroll() {/,/^}/p' "$native")"
+        # What stands in for the apps: this shell, and for TextEdit a process that can die.
+        command sleep 60 &
+        app_pids=("$!" "$BASHPID")
+        trap 'kill "${app_pids[0]}" 2>/dev/null || true' EXIT
+        scroll_snap() {
+            scroll_width=26
+            tail -c "+$(($(cat "$logs/top") * 26 + 1))" "$logs/document.gray" | head -c $((380 * 26)) > "$logs/$1.gray" || true
+        }
+        aqua_input() {
+            local pid=$text_pid way=1 amount=0 each event
+            local -a events
+            if [[ $2 == keys ]]; then echo "KEYS $(($# - 2))"; return 0; fi
+            [[ $1 == 18 && $3 == "$ws" && $4 == 560,400 ]] || { echo "input: $*"; return 1; }
+            # As the events were in a run on the VM, and as many of the fingers' as those would go on to be.
+            if [[ $2 == wheel ]]; then
+                events=(1:None 7:None 24:None 36:None 46:None)
+                case $wrong in
+                    lost) events=("${events[@]:1}") ;;
+                    unaccelerated) events=(1:None 1:None 1:None 1:None 1:None) ;;
+                esac
+            else
+                events=(5:Began 25:Changed 40:Changed 40:Changed 40:Changed 0:Ended)
+                case $wrong in
+                    unended) unset 'events[-1]' ;;
+                    short) events=(5:Began 25:Changed 0:Ended) ;;
+                    dies)
+                        kill "${app_pids[0]}"
+                        while kill -0 "${app_pids[0]}" 2>/dev/null; do command sleep .01; done
+                        return 0
+                        ;;
+                esac
+            fi
+            case $5 in 5 | 0,15) ;; -5 | 0,-15) way=-1 ;; *) echo "input: $*"; return 1 ;; esac
+            [[ $wrong != nothing ]] || return 0
+            if [[ $wrong == inverted ]]; then way=$((-way)); fi
+            if [[ $wrong == elsewhere ]]; then pid=$calc_pid; fi
+            for event in "${events[@]}"; do
+                each=$((way * ${event%:*})) amount=$((amount + way * ${event%:*}))
+                echo "x: scroll pid=$pid wid=$text_wid x=0 y=$each phase=${event#*:}" >> "$ws"
+            done
+            if [[ $wrong == targetless ]]; then echo 'x: scroll without a target x=0 y=9 phase=None' >> "$ws"; fi
+            if [[ $wrong != still ]]; then echo $(($(cat "$logs/top") - amount)) > "$logs/top"; fi
+        }
+        start_textedit() { :; }
+        start_calculator() { :; }
+        aqua_backend_maximize() { :; }
+        calculator_position() { echo '171 51'; }
+        raise_calculator() { :; }
+        check_front() { echo "FRONT $1 $2"; }
+        mouse() { :; }
+        sleep() { :; }
+        snapshot_windows_and_screen() { echo "SNAPSHOT $1"; }
+        check_apps() { echo 'Apps: checked'; }
+        eval "$(sed -n '/^if \[\[ $mode == scroll \]\]; then$/,/^fi$/p' "$native")"
+    ) 2>&1
+    status=$?
+    set -e
+    echo "status=$status"
+}
+out=$(scroll_mode none)
+# A key code for each press and release: 60 numbers of 111 digits, and a Return between them.
+[[ $out == 'FRONT scroll-text textedit'$'\n''KEYS 340'$'\n'* && $out == *$'\nCompleted scroll sequence\nstatus=0' && $out != *FAIL* ]] || fail "scroll: $out"
+for line in 'wheel-down text direction=down moved=114' \
+    'wheel-down delivered direction=down events=5 points=0,114 phases=None expected=5 events, over 5 points' \
+    'wheel-up text direction=up moved=-114' 'fingers-down text direction=down moved=150' 'fingers-up text direction=up moved=-150' \
+    'fingers-up delivered direction=up events=6 points=0,-150 phases=Began,Changed,Ended expected=one gesture, 131 to 184 points' \
+    'behind text direction=down moved=114'; do
+    [[ $out == *$'\n'"PASS scroll $line"$'\n'* ]] || fail "scroll does not print '$line': $out"
+done
+[[ $out == *'FRONT scroll-raised calculator'*'scroll behind '*'FRONT scroll-behind calculator'* ]] || fail "scroll does not check that Calculator stays in front: $out"
+for wrong in nothing:10 inverted:10 still:5 elsewhere:5 targetless:5 lost:3 unaccelerated:3 unended:2 short:2; do
+    out=$(scroll_mode "${wrong%:*}")
+    [[ $(grep -c '^FAIL scroll ' <<< "$out") == "${wrong#*:}" && $out == *$'\nstatus=1' ]] || fail "scroll with ${wrong%:*}: $out"
+done
+# An app that dies stops the mode, in one line.
+out=$(scroll_mode dies)
+[[ $(grep -c '^FAIL ' <<< "$out") == 1 && $out == *$'\nFAIL scroll fingers-down: TextEdit died (exited rc=143), so the rest is skipped\nstatus=1' ]] \
+    || fail "scroll with an app that dies: $out"
 # The other modes expect the layout they were given, if it is one of the two, and keep their exit status.
 use_layout textedit-windows
 [[ $(result) == 'APPLE_SKYLIGHT_RESULT degraded reasons=layout:none' && $(layout_status 0) == 0 ]] || fail "no layout in textedit-windows: $(result)"

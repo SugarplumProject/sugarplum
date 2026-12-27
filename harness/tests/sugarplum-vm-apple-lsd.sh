@@ -14,7 +14,7 @@ layer=base
 # 1 for a mode that also runs Big Sur's lsd, which keeps the LaunchServices database. The others have none.
 database=0
 case ${1:-native-events} in
-    native-events|paired|calculator|layout-de|textedit-windows)
+    native-events|paired|calculator|layout-de|textedit-windows|scroll)
         # The daemon, its job and the shims are installed below, as for every other mode: an app in a prefix without them
         # would wait for launchservicesd forever.
         runner=native-events

@@ -251,7 +251,7 @@ aqua_prefix_overlays() {
     # Readback (rust/crates/layer-readback) is for the apps' pixels, preference access (compat/src/preference_access.c) for their
     # keyboard layout, mounted volumes (compat/src/mounted_volumes.c) for the save and open panels and Finder, software
     # OpenCL (compat/src/software_opencl.c) for CoreImage, which draws the accent colour of active buttons, and system gaps
-    # (compat/src/system_gaps.c) for saving over a file.
+    # (compat/src/system_gaps.c) for saving over a file and scrolling with a touchpad.
     printf '%s|%s|%s\n' \
         "$o/usr/lib/libsugarplum-layer-readback.dylib" usr/lib/libsugarplum-layer-readback.dylib 0755 \
         "$o/usr/lib/libsugarplum-preference-access.dylib" usr/lib/libsugarplum-preference-access.dylib 0755 \

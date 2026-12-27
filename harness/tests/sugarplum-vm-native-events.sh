@@ -38,6 +38,14 @@
 #     before it saves, and cleanup() moves the one it saved to $logs.
 #     This mode alone also runs Big Sur's lsd: the open panel needs its database. Cmd+M is skipped (see the SKIP line). It
 #     prints PASS or FAIL per step and fails on the first FAIL. On winit it stops KDE from taking the shortcuts meanwhile.
+#   scroll  both apps: types 60 numbered lines in TextEdit and scrolls them. A wheel turned down moves towards the start of the
+#     document and one turned up towards its end, and so do two fingers on a touchpad. Then Calculator is in front, beside the
+#     numbers and not over them, and a wheel over TextEdit still scrolls it and leaves Calculator in front. Each scroll prints
+#     `PASS|FAIL scroll LABEL text direction=down|up moved=ROWS`, from two of the compositor's own pictures of the numbers
+#     (scroll-LABEL-before.png and scroll-LABEL.png), and `PASS|FAIL scroll LABEL delivered direction=... events=N points=X,Y
+#     phases=... expected=...`, from the compositor's log: an event for each notch of the wheel, one gesture that began, changed
+#     and ended for the fingers, about as far as they should scroll, and all for TextEdit's window. A FAIL does not stop the
+#     sequence, but the run then exits nonzero. Only an app that dies stops it, with one line `FAIL scroll LABEL: APP died`.
 # The other modes use the keyboard layout of SUGARPLUM_HARNESS_KEYBOARD_LAYOUT (default us). The runner writes it to the
 # prefix's HIToolbox preferences before Darling starts, where the apps get theirs from.
 #
@@ -81,7 +89,8 @@ case $mode in
     layout-de) apps=(textedit) ;;
     # The same: by the list from right before Cmd+W.
     textedit-windows) apps=(textedit@fonts-closed) ;;
-    *) echo "ERROR: no such mode: $mode (paired, calculator, layout-de or textedit-windows)" >&2; exit 2 ;;
+    scroll) apps=(calculator textedit) ;;
+    *) echo "ERROR: no such mode: $mode (paired, calculator, layout-de, textedit-windows or scroll)" >&2; exit 2 ;;
 esac
 export DPREFIX=${DPREFIX:-$work/prefix-apple-skylight}
 # shellcheck source=harness/tests/sugarplum-vm-prefix.sh
@@ -121,7 +130,7 @@ source "$stage/sugarplum-vm-backend.sh"
 ws_pid=
 app_pids=()
 windows_up=0 # 1 once start_ready has seen the window of every app of the mode
-failed_checks=0 # paired and layout-de: the FAIL lines so far; the run exits nonzero if there is one
+failed_checks=0 # paired, layout-de and scroll: the FAIL lines so far; the run exits nonzero if there is one
 keyboard_layout=${SUGARPLUM_HARNESS_KEYBOARD_LAYOUT:-us}
 if [[ $mode == layout-de ]]; then keyboard_layout=de; fi
 apple_skylight_expected_letters=$(apple_skylight_layout_letters "$keyboard_layout")
@@ -773,6 +782,98 @@ if [[ $mode == textedit-windows ]]; then
     check_apps
     echo 'PASS TextEdit is still running'
     echo 'Completed textedit-windows sequence'
+    exit 0
+fi
+# scroll: where the numbers of TextEdit's lines are, in points. It has none of Calculator, which is at (171,51), nor of the
+# scroll bars.
+scroll_text=26x380+121+146
+# Save the compositor's own picture as $logs/NAME.png, and the numbers in it as gray pixels in $logs/NAME.gray. Sets
+# $scroll_width, the pixels in a row.
+scroll_snap() { # NAME
+    local scale region
+    aqua_desktop_snap "$sock" "$1" && scale=$(desktop_scale "$logs/$1.png") && region=$(desktop_crop "$scale" "$scroll_text") || return 1
+    scroll_width=${region%%x*}
+    timeout 5 convert "$logs/$1.png" -crop "$region" +repage -colorspace Gray -depth 8 "gray:$logs/$1.gray"
+}
+# End the run with one FAIL line if an app is gone. Every check after that would fail for the same reason.
+stop_if_app_died() { # LABEL
+    local n names=(TextEdit Calculator) # in the order in which the mode starts them
+    for n in "${!app_pids[@]}"; do
+        kill -0 "${app_pids[n]}" 2>/dev/null && continue
+        wait "${app_pids[n]}" 2>/dev/null && app_end='exited 0' || app_end="exited rc=$?"
+        echo "FAIL scroll $1: ${names[n]} died ($app_end), so the rest is skipped"
+        exit 1
+    done
+}
+# Turn the wheel by so many notches, or move two fingers so many mm, over TextEdit. Then check that the text moved that way and
+# came to rest, and that the events reached TextEdit. More than 0 is down.
+check_scroll() { # LABEL wheel|touchpad AMOUNT
+    local label=$1 device=$2 amount=$3 direction=down name=scroll-$1 first moved=unknown last='' result=FAIL delivered='' i
+    local -a did=(--notches "$amount")
+    if [[ $amount == -* ]]; then direction=up; fi
+    if [[ $device == touchpad ]]; then did=(--fingers "$amount") amount=0,$amount; fi
+    first=$(($(wc -l < "$ws") + 1))
+    if scroll_snap "$name-before" && aqua_input 18 "$device" "$ws" "$over_text" "$amount"; then
+        for ((i = 0; i < 12; i++)); do
+            sleep .5
+            stop_if_app_died "$label"
+            scroll_snap "$name" || continue
+            moved=$(python3 -I "$stage/sugarplum-vm-scroll.py" moved "$scroll_width" "$logs/$name-before.gray" "$logs/$name.gray") || moved=unknown
+            if [[ $moved == "$last" ]] && { [[ $direction == down && $moved =~ ^[1-9] ]] || [[ $direction == up && $moved == -* ]]; }; then
+                result=PASS
+                break
+            fi
+            last=$moved
+        done
+    fi
+    stop_if_app_died "$label"
+    if [[ $result == FAIL ]]; then failed_checks=$((failed_checks + 1)); fi
+    echo "$result scroll $label text direction=$direction moved=$moved"
+    result=PASS
+    if ! delivered=$(python3 -I "$stage/sugarplum-vm-scroll.py" delivered --from-line "$first" --pid "$text_pid" --wid "$text_wid" \
+        "${did[@]}" "$ws"); then
+        result=FAIL
+        failed_checks=$((failed_checks + 1))
+    fi
+    echo "$result scroll $label delivered direction=$direction $delivered"
+}
+if [[ $mode == scroll ]]; then
+    start_textedit
+    start_calculator
+    windows_up=1
+    aqua_backend_maximize
+    sleep 1
+    read -r calc_x calc_y <<< "$(calculator_position)"
+    if ((calc_x < 150)); then
+        echo "FAIL Calculator at ($calc_x,$calc_y) covers the numbers that the checks look at"
+        exit 1
+    fi
+    mouse 500,185
+    check_front scroll-text textedit
+    # No Return after the last number, so that the caret is not where another line would have its number.
+    lines=$(path_keys 1)
+    for ((n = 2; n <= 60; n++)); do lines+=" 28 -28 $(path_keys "$n")"; done
+    # shellcheck disable=SC2086 # the key codes are word-split on purpose
+    aqua_input 75 keys $lines
+    sleep 2
+    # A point in TextEdit's text that Calculator does not cover.
+    over_text=560,400
+    check_scroll wheel-down wheel 5
+    check_scroll wheel-up wheel -5
+    check_scroll fingers-down touchpad 15
+    check_scroll fingers-up touchpad -15
+    raise_calculator
+    check_front scroll-raised calculator
+    check_scroll behind wheel 5
+    check_front scroll-behind calculator
+    stop_if_app_died end
+    snapshot_windows_and_screen deadline
+    check_apps
+    if ((failed_checks)); then
+        echo "scroll: $failed_checks check(s) failed (see the FAIL lines)"
+        exit 1
+    fi
+    echo 'Completed scroll sequence'
     exit 0
 fi
 # --- paired
