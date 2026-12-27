@@ -1,11 +1,14 @@
 #!/usr/bin/env bash
-# Offline tests for sugarplum-vm-input.py (pure logic) and sugarplum-vm-input.sh (timeout handling with stub helpers).
+# Offline tests for sugarplum-vm-input.py (pure logic), sugarplum-vm-scroll.py (its self-test) and sugarplum-vm-input.sh
+# (timeout handling with stub helpers).
 # Needs no /dev/uinput. Uses GNU timeout, or gtimeout from coreutils.
 # shellcheck disable=SC2034  # stage, aqua_input_dir and aqua_input_cmd are read by aqua_input
 set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
 python3 -I "$here/test-input.py"
-for bad in "keys 0" "keys 127" "mouse /dev/null 1" "park 2,0"; do
+python3 -I "$here/sugarplum-vm-scroll.py" --self-test
+for bad in "keys 0" "keys 127" "mouse /dev/null 1" "park 2,0" "wheel /dev/null 1,2 0" "wheel /dev/null 1,2,3,4 1" \
+    "touchpad /dev/null 1,2 0,0" "touchpad /dev/null 1,2 0,90" "touchpad --rest -1 /dev/null 1,2 0,15"; do
     status=0
     # shellcheck disable=SC2086
     python3 -I "$here/sugarplum-vm-input.py" $bad 2>/dev/null || status=$?

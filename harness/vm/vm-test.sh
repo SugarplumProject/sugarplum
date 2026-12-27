@@ -89,8 +89,8 @@ case ${1:-paired} in
         export SUGARPLUM_HARNESS_BACKEND=drm
         command="bash $stage/sugarplum-vm-apple-lsd.sh $1" ;;
     suite) command=$suite ;;
-    paired|calculator|layout-de|textedit-windows) command="SUGARPLUM_HARNESS_MODE=${1:-paired} $native" ;;
-    *) echo "Usage: $0 [paired|calculator|layout-de|textedit-windows|finder|finder-folder|finder-browse|menus|menu-perf|dock|lifecycle|bundles|db|icons|dock-launch|suite|drm-smoke|memory-entry|mach-relay|sddm-session|desktop-session|systemuiserver|controlcenter|apple-paired|apple-calculator|apple-finder-browse|apple-menus|apple-dock|apple-lifecycle|apple-bundles|apple-db|apple-icons|apple-suite]" >&2; exit 2 ;;
+    paired|calculator|layout-de|textedit-windows|scroll) command="SUGARPLUM_HARNESS_MODE=${1:-paired} $native" ;;
+    *) echo "Usage: $0 [paired|calculator|layout-de|textedit-windows|scroll|finder|finder-folder|finder-browse|menus|menu-perf|dock|lifecycle|bundles|db|icons|dock-launch|suite|drm-smoke|memory-entry|mach-relay|sddm-session|desktop-session|systemuiserver|controlcenter|apple-paired|apple-calculator|apple-finder-browse|apple-menus|apple-dock|apple-lifecycle|apple-bundles|apple-db|apple-icons|apple-suite]" >&2; exit 2 ;;
 esac
 if [[ -n $vm_override ]]; then
     case ${1:-paired} in

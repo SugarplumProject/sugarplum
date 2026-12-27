@@ -11,6 +11,13 @@
 #   rapid [--deadline S] [--repeats N] [--gap S] LOG X,Y...
 #                                        click each point in turn, N times over, with GAP seconds between clicks and no
 #                                        position check after the move (menu bar rapid-fire runs)
+#   wheel [--deadline S] [--gap MS] [--horizontal] LOG X,Y NOTCHES
+#                                        put the pointer at a compositor point and turn the wheel there by NOTCHES, down if
+#                                        positive (or to the right, with --horizontal), with GAP ms (default 50) between them
+#   touchpad [--deadline S] [--rest MS] LOG X,Y DX,DY
+#                                        put the pointer at a compositor point, then move two fingers on a touchpad by
+#                                        DX,DY mm (to the right and down if positive), hold them still for MS ms (default 0)
+#                                        and lift them. Write -- before LOG if DX is less than 0
 #   park [--deadline S] FX,FY            move the absolute pointer to screen fractions 0..1 and exit
 #
 # The pointer is an absolute device (0..65535 per axis) that KWin maps to the screen. Each mouse run calibrates
@@ -30,15 +37,28 @@ import time
 
 UI_SET_EVBIT = 0x40045564
 UI_SET_KEYBIT = 0x40045565
+UI_SET_RELBIT = 0x40045566
 UI_SET_ABSBIT = 0x40045567
+UI_SET_PROPBIT = 0x4004556E
 UI_DEV_SETUP = 0x405C5503
 UI_ABS_SETUP = 0x401C5504
 UI_DEV_CREATE = 0x5501
 UI_DEV_DESTROY = 0x5502
-EV_SYN, EV_KEY, EV_ABS = 0, 1, 3
+EV_SYN, EV_KEY, EV_REL, EV_ABS = 0, 1, 2, 3
+REL_HWHEEL, REL_WHEEL = 6, 8
 ABS_X, ABS_Y = 0, 1
 BTN_LEFT, BTN_RIGHT, BTN_MIDDLE = 0x110, 0x111, 0x112
+BTN_TOOL_FINGER, BTN_TOUCH, BTN_TOOL_DOUBLETAP = 0x145, 0x14A, 0x14D
+ABS_MT_SLOT, ABS_MT_POSITION_X, ABS_MT_POSITION_Y, ABS_MT_TRACKING_ID = 0x2F, 0x35, 0x36, 0x39
+INPUT_PROP_POINTER, INPUT_PROP_BUTTONPAD = 0, 2
 ABS_MAX = 65535
+# The touchpad that the fingers move on, in mm, and its units per mm.
+PAD_WIDTH, PAD_HEIGHT, PAD_RESOLUTION = 100, 60, 40
+# How far right of the first finger the second one is, and how far both stay from the edges, where libinput takes a finger for
+# a palm. In mm, like the length of a step.
+FINGER_GAP, PAD_MARGIN = 20, 10
+FINGER_STEP_MM = 0.5
+FINGER_STEP_S = 0.01
 JITTER = 97
 SETTLE_S = 1.0
 TEARDOWN_S = 3.0
@@ -94,6 +114,33 @@ def parse_fractions(text):
     return fx, fy
 
 
+def parse_millimetres(text):
+    parts = text.split(",")
+    if len(parts) != 2:
+        raise ValueError(f"movement {text!r} must be DX,DY")
+    try:
+        dx, dy = float(parts[0]), float(parts[1])
+    except ValueError:
+        raise ValueError(f"movement {text!r} is not two numbers") from None
+    finger_path(dx, dy)
+    return dx, dy
+
+
+def finger_path(dx, dy):
+    """The places of the first finger in touchpad units while it moves by DX,DY mm across the middle of the touchpad, the
+    start first. Raises ValueError for no movement and for one that leaves the touchpad."""
+    furthest = max(abs(dx), abs(dy))
+    room = (PAD_WIDTH - FINGER_GAP - 2 * PAD_MARGIN, PAD_HEIGHT - 2 * PAD_MARGIN)
+    if furthest == 0 or not (abs(dx) <= room[0] and abs(dy) <= room[1]):
+        raise ValueError(f"movement {dx},{dy} must be more than 0 and at most {room[0]},{room[1]} mm")
+    start = ((PAD_WIDTH - FINGER_GAP - dx) / 2, (PAD_HEIGHT - dy) / 2)
+    steps = max(1, round(furthest / FINGER_STEP_MM))
+    return [
+        (round((start[0] + dx * n / steps) * PAD_RESOLUTION), round((start[1] + dy * n / steps) * PAD_RESOLUTION))
+        for n in range(steps + 1)
+    ]
+
+
 def last_position(text):
     matches = POINTER_RE.findall(text)
     return (int(matches[-1][0]), int(matches[-1][1])) if matches else None
@@ -137,9 +184,20 @@ class Device:
         self.limit = START + deadline
         self.fd = os.open("/dev/uinput", os.O_WRONLY)
         self.pressed_keys = set()
+        self.others = []
 
     def ioctl(self, request, arg=0):
         fcntl.ioctl(self.fd, request, arg)
+
+    def another(self):
+        """A second device, which goes away with this one."""
+        device = Device(self.command, self.limit - START)
+        self.others.append(device)
+        return device
+
+    def axis(self, code, maximum, resolution=0):
+        self.ioctl(UI_SET_ABSBIT, code)
+        self.ioctl(UI_ABS_SETUP, struct.pack("H2xiiiiii", code, 0, 0, maximum, 0, 0, resolution))
 
     def setup(self, name, product):
         self.ioctl(UI_DEV_SETUP, struct.pack("HHHH80sI", 3, 1, product, 1, name, 0))
@@ -172,8 +230,9 @@ class Device:
         signal.signal(signal.SIGALRM, raise_timeout)
         signal.setitimer(signal.ITIMER_REAL, TEARDOWN_S)
         try:
-            self.ioctl(UI_DEV_DESTROY)
-            os.close(self.fd)
+            for device in (*self.others, self):
+                device.ioctl(UI_DEV_DESTROY)
+                os.close(device.fd)
         except TimeoutError:
             status(self.command, f"teardown exceeded {TEARDOWN_S:.1f}s")
             os._exit(0 if delivered else 5)
@@ -283,6 +342,39 @@ class Pointer:
             self.device.check_deadline()
 
 
+def create_pointer(device, relative=()):
+    """Make the device an absolute pointer with buttons, and with these relative axes, as QEMU's tablet has its wheels."""
+    device.ioctl(UI_SET_EVBIT, EV_KEY)
+    device.ioctl(UI_SET_EVBIT, EV_ABS)
+    for button in (BTN_LEFT, BTN_RIGHT, BTN_MIDDLE):
+        device.ioctl(UI_SET_KEYBIT, button)
+    for axis in (ABS_X, ABS_Y):
+        device.axis(axis, ABS_MAX)
+    if relative:
+        device.ioctl(UI_SET_EVBIT, EV_REL)
+    for axis in relative:
+        device.ioctl(UI_SET_RELBIT, axis)
+    device.setup(b"Aqua Wayland test pointer", 2)
+    device.create()
+
+
+def create_touchpad(device):
+    """Make the device a touchpad for two fingers that is itself the button."""
+    for event_type in (EV_KEY, EV_ABS):
+        device.ioctl(UI_SET_EVBIT, event_type)
+    for prop in (INPUT_PROP_POINTER, INPUT_PROP_BUTTONPAD):
+        device.ioctl(UI_SET_PROPBIT, prop)
+    for button in (BTN_LEFT, BTN_TOUCH, BTN_TOOL_FINGER, BTN_TOOL_DOUBLETAP):
+        device.ioctl(UI_SET_KEYBIT, button)
+    for x, y in ((ABS_X, ABS_Y), (ABS_MT_POSITION_X, ABS_MT_POSITION_Y)):
+        device.axis(x, PAD_WIDTH * PAD_RESOLUTION, PAD_RESOLUTION)
+        device.axis(y, PAD_HEIGHT * PAD_RESOLUTION, PAD_RESOLUTION)
+    device.axis(ABS_MT_SLOT, 1)
+    device.axis(ABS_MT_TRACKING_ID, ABS_MAX)
+    device.setup(b"Aqua Wayland test touchpad", 3)
+    device.create()
+
+
 def run_keys(device, args):
     device.ioctl(UI_SET_EVBIT, EV_KEY)
     for code in range(1, 127):
@@ -320,15 +412,7 @@ def run_keys(device, args):
 
 def run_mouse(device, args):
     tail = LogTail(args.log)
-    device.ioctl(UI_SET_EVBIT, EV_KEY)
-    device.ioctl(UI_SET_EVBIT, EV_ABS)
-    for button in (BTN_LEFT, BTN_RIGHT, BTN_MIDDLE):
-        device.ioctl(UI_SET_KEYBIT, button)
-    for axis in (ABS_X, ABS_Y):
-        device.ioctl(UI_SET_ABSBIT, axis)
-        device.ioctl(UI_ABS_SETUP, struct.pack("H2xiiiiii", axis, 0, 0, ABS_MAX, 0, 0, 0))
-    device.setup(b"Aqua Wayland test pointer", 2)
-    device.create()
+    create_pointer(device)
     status("mouse", "device created")
     time.sleep(SETTLE_S)
     pointer = Pointer(device, tail)
@@ -357,15 +441,7 @@ def run_mouse(device, args):
 def run_sweep(device, args):
     """Move back and forth between two points at a fixed rate, without pressing."""
     tail = LogTail(args.log)
-    device.ioctl(UI_SET_EVBIT, EV_KEY)
-    device.ioctl(UI_SET_EVBIT, EV_ABS)
-    for button in (BTN_LEFT, BTN_RIGHT, BTN_MIDDLE):
-        device.ioctl(UI_SET_KEYBIT, button)
-    for axis in (ABS_X, ABS_Y):
-        device.ioctl(UI_SET_ABSBIT, axis)
-        device.ioctl(UI_ABS_SETUP, struct.pack("H2xiiiiii", axis, 0, 0, ABS_MAX, 0, 0, 0))
-    device.setup(b"Aqua Wayland test pointer", 2)
-    device.create()
+    create_pointer(device)
     status("sweep", "device created")
     time.sleep(SETTLE_S)
     pointer = Pointer(device, tail)
@@ -389,15 +465,7 @@ def run_sweep(device, args):
 def run_rapid(device, args):
     """Click each point in turn, repeatedly, as fast as a hand could: move, press, release, short gap."""
     tail = LogTail(args.log)
-    device.ioctl(UI_SET_EVBIT, EV_KEY)
-    device.ioctl(UI_SET_EVBIT, EV_ABS)
-    for button in (BTN_LEFT, BTN_RIGHT, BTN_MIDDLE):
-        device.ioctl(UI_SET_KEYBIT, button)
-    for axis in (ABS_X, ABS_Y):
-        device.ioctl(UI_SET_ABSBIT, axis)
-        device.ioctl(UI_ABS_SETUP, struct.pack("H2xiiiiii", axis, 0, 0, ABS_MAX, 0, 0, 0))
-    device.setup(b"Aqua Wayland test pointer", 2)
-    device.create()
+    create_pointer(device)
     status("rapid", "device created")
     time.sleep(SETTLE_S)
     pointer = Pointer(device, tail)
@@ -421,16 +489,74 @@ def run_rapid(device, args):
     status("rapid", f"delivered {clicks} pointer actions end {time.monotonic():.3f}")
 
 
+def run_wheel(device, args):
+    """Turn the wheel at a point, a notch at a time."""
+    tail = LogTail(args.log)
+    create_pointer(device, relative=(REL_WHEEL, REL_HWHEEL))
+    status("wheel", "device created")
+    time.sleep(SETTLE_S)
+    pointer = Pointer(device, tail)
+    pointer.calibrate()
+    position = pointer.settle(*args.point)
+    # Up is positive for the vertical wheel, and right for the horizontal one.
+    direction = 1 if args.notches > 0 else -1
+    code, value = (REL_HWHEEL, direction) if args.horizontal else (REL_WHEEL, -direction)
+    for notch in range(abs(args.notches)):
+        if notch:
+            time.sleep(args.gap / 1000)
+        device.check_deadline()
+        device.emit(EV_REL, code, value)
+        device.sync()
+    status("wheel", f"delivered {abs(args.notches)} notches at {position}")
+
+
+def run_touchpad(device, args):
+    """Scroll with two fingers at a point."""
+    tail = LogTail(args.log)
+    create_pointer(device)
+    pad = device.another()
+    create_touchpad(pad)
+    status("touchpad", "devices created")
+    time.sleep(SETTLE_S)
+    pointer = Pointer(device, tail)
+    pointer.calibrate()
+    position = pointer.settle(*args.point)
+    path = finger_path(*args.movement)
+
+    def place(x, y):
+        for slot in (0, 1):
+            pad.emit(EV_ABS, ABS_MT_SLOT, slot)
+            pad.emit(EV_ABS, ABS_MT_POSITION_X, x + slot * FINGER_GAP * PAD_RESOLUTION)
+            pad.emit(EV_ABS, ABS_MT_POSITION_Y, y)
+        pad.emit(EV_ABS, ABS_X, x)
+        pad.emit(EV_ABS, ABS_Y, y)
+
+    def touch(down):
+        for slot in (0, 1):
+            pad.emit(EV_ABS, ABS_MT_SLOT, slot)
+            pad.emit(EV_ABS, ABS_MT_TRACKING_ID, slot + 1 if down else -1)
+        for code in (BTN_TOUCH, BTN_TOOL_DOUBLETAP):
+            pad.emit(EV_KEY, code, int(down))
+
+    touch(True)
+    place(*path[0])
+    pad.sync()
+    try:
+        for x, y in path[1:]:
+            time.sleep(FINGER_STEP_S)
+            pad.check_deadline()
+            place(x, y)
+            pad.sync()
+        time.sleep(args.rest / 1000)
+        pad.check_deadline()
+    finally:
+        touch(False)
+        pad.sync()
+    status("touchpad", f"delivered {len(path) - 1} finger movements at {position}")
+
+
 def run_park(device, args):
-    device.ioctl(UI_SET_EVBIT, EV_KEY)
-    device.ioctl(UI_SET_EVBIT, EV_ABS)
-    for button in (BTN_LEFT, BTN_RIGHT, BTN_MIDDLE):
-        device.ioctl(UI_SET_KEYBIT, button)
-    for axis in (ABS_X, ABS_Y):
-        device.ioctl(UI_SET_ABSBIT, axis)
-        device.ioctl(UI_ABS_SETUP, struct.pack("H2xiiiiii", axis, 0, 0, ABS_MAX, 0, 0, 0))
-    device.setup(b"Aqua Wayland test pointer", 2)
-    device.create()
+    create_pointer(device)
     status("park", "device created")
     time.sleep(SETTLE_S)
     ax, ay = clamp_abs(args.fractions[0] * ABS_MAX), clamp_abs(args.fractions[1] * ABS_MAX)
@@ -469,6 +595,19 @@ def build_parser():
     rapid.add_argument("--gap", type=float, default=0.05, help="seconds between clicks")
     rapid.add_argument("log", metavar="LOG")
     rapid.add_argument("points", nargs="+", metavar="X,Y")
+    wheel = sub.add_parser("wheel")
+    wheel.add_argument("--deadline", type=float, default=15.0)
+    wheel.add_argument("--gap", type=float, default=50.0, metavar="MS", help="ms between notches")
+    wheel.add_argument("--horizontal", action="store_true")
+    wheel.add_argument("log", metavar="LOG")
+    wheel.add_argument("point", metavar="X,Y")
+    wheel.add_argument("notches", type=int, metavar="NOTCHES")
+    touchpad = sub.add_parser("touchpad")
+    touchpad.add_argument("--deadline", type=float, default=15.0)
+    touchpad.add_argument("--rest", type=float, default=0.0, metavar="MS", help="ms that the fingers are still before they lift")
+    touchpad.add_argument("log", metavar="LOG")
+    touchpad.add_argument("point", metavar="X,Y")
+    touchpad.add_argument("movement", metavar="DX,DY")
     park = sub.add_parser("park")
     park.add_argument("--deadline", type=float, default=5.0)
     park.add_argument("fractions", metavar="FX,FY")
@@ -493,6 +632,16 @@ def parse_args(argv):
                 args.codes = parse_key_codes(args.codes)
         elif args.command in ("mouse", "sweep", "rapid"):
             args.points = [parse_point(text) for text in args.points]
+        elif args.command in ("wheel", "touchpad"):
+            args.point, end = parse_point(args.point)
+            if end:
+                raise ValueError("the pointer goes to one point X,Y")
+            if args.command == "touchpad":
+                args.movement = parse_millimetres(args.movement)
+                if not 0 <= args.rest <= 10000:
+                    raise ValueError("--rest must be 0 to 10000")
+            elif args.notches == 0 or args.gap < 0:
+                raise ValueError("NOTCHES must not be 0, nor --gap less than it")
         else:
             args.fractions = parse_fractions(args.fractions)
     except ValueError as error:
@@ -504,7 +653,10 @@ def parse_args(argv):
 
 def main(argv=None):
     args = parse_args(sys.argv[1:] if argv is None else argv)
-    runner = {"keys": run_keys, "mouse": run_mouse, "sweep": run_sweep, "rapid": run_rapid, "park": run_park}[args.command]
+    runner = {
+        "keys": run_keys, "mouse": run_mouse, "sweep": run_sweep, "rapid": run_rapid,
+        "wheel": run_wheel, "touchpad": run_touchpad, "park": run_park,
+    }[args.command]
     device = Device(args.command, args.deadline)
     delivered, result = False, 0
     try:

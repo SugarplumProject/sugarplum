@@ -70,7 +70,7 @@ runner_choice() {
         echo "$(sed -n 's/^aqua_prefix_ensure \([a-z]*\) "$DPREFIX"$/\1/p' "$here/sugarplum-vm-native-events.sh") ${DPREFIX#"$work"/}"
     )
 }
-for mode in paired calculator layout-de textedit-windows; do
+for mode in paired calculator layout-de textedit-windows scroll; do
     # The open panel of textedit-windows needs the database. The other modes run without it.
     want="native-events $mode finder prefix-apple-skylight 0"
     if [[ $mode == textedit-windows ]]; then want=${want%0}1; fi

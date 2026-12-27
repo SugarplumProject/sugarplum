@@ -46,7 +46,7 @@ Run `just` from the repository root for the [recipe list](Justfile):
 - `just deploy` — makes the VM's files current, then installs them into the VM’s SDDM session (`prefix-apple-desktop`).
 - `just vm-bootstrap [--check] [--prefixes]` — idempotent clean-VM setup from the Big Sur installer (`SUGARPLUM_HARNESS_INSTALLER`).
 - `just vm-stage` — builds and copies whatever is out of date without running a test. `just vm-test` does this itself.
-- `just vm-test [mode]` — makes the VM's files current, then runs VM verification (`paired`, `calculator`, `layout-de`, `textedit-windows`, `finder-browse`, `menus`, `dock`, `icons`, `dock-launch`, `desktop-session`, `sddm-session`, `systemuiserver`, `controlcenter`, `suite`, etc.).
+- `just vm-test [mode]` — makes the VM's files current, then runs VM verification (`paired`, `calculator`, `layout-de`, `textedit-windows`, `scroll`, `finder-browse`, `menus`, `dock`, `icons`, `dock-launch`, `desktop-session`, `sddm-session`, `systemuiserver`, `controlcenter`, `suite`, etc.).
 - `just vm-run 'COMMAND'` — runs a command on the VM under its [lock](docs/VM_TESTING.md), for runners started by hand.
 
 ## Build and packaging

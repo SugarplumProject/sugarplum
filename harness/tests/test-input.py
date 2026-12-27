@@ -55,5 +55,89 @@ a = m.parse_args(["keys", "--pointer-log", "/tmp/log", "54", "500,185", "-54"])
 assert a.codes == [54, "500,185", -54] and a.pointer_log == "/tmp/log"
 a = m.parse_args(["mouse", "--deadline", "3", "/tmp/log", "1,2"])
 assert a.deadline == 3.0 and a.points == [((1, 2), None)] and a.log == "/tmp/log"
+a = m.parse_args(["wheel", "/tmp/log", "560,400", "-5"])
+assert (a.point, a.notches, a.gap, a.horizontal, a.deadline) == ((560, 400), -5, 50.0, False, 15.0)
+a = m.parse_args(["wheel", "--deadline", "3", "--gap", "20", "--horizontal", "/tmp/log", "1,2", "3"])
+assert (a.notches, a.gap, a.horizontal, a.deadline) == (3, 20.0, True, 3.0)
+a = m.parse_args(["touchpad", "/tmp/log", "560,400", "0,-15"])
+assert a.point == (560, 400) and a.movement == (0.0, -15.0) and a.rest == 0
+assert m.parse_args(["touchpad", "--", "/tmp/log", "1,2", "-5,0"]).movement == (-5.0, 0.0)
+
+# The fingers go as far as asked, never far at once, and stay on the touchpad.
+for bad in ("0,0", "61,0", "0,41", "1", "1,2,3", "a,b", "nan,1", "inf,1"):
+    assert raises(m.parse_millimetres, bad), bad
+unit = m.PAD_RESOLUTION
+for dx, dy in ((0, 15), (0, -40), (60, 0), (-60, 40), (0.2, 0)):
+    path = m.finger_path(dx, dy)
+    assert (path[-1][0] - path[0][0], path[-1][1] - path[0][1]) == (dx * unit, dy * unit), path
+    for (x1, y1), (x2, y2) in zip(path, path[1:]):
+        assert max(abs(x2 - x1), abs(y2 - y1)) <= m.FINGER_STEP_MM * unit + 1
+    for x, y in path:
+        assert m.PAD_MARGIN * unit <= x <= (m.PAD_WIDTH - m.PAD_MARGIN - m.FINGER_GAP) * unit
+        assert m.PAD_MARGIN * unit <= y <= (m.PAD_HEIGHT - m.PAD_MARGIN) * unit
+
+
+class FakeDevice(m.Device):
+    """A device that notes its events, a list for each report."""
+
+    def __init__(self, command, deadline):
+        self.command, self.limit, self.fd = command, m.START + deadline, None
+        self.pressed_keys, self.others, self.reports = set(), [], [[]]
+
+    def another(self):
+        self.others.append(FakeDevice(self.command, 1000))
+        return self.others[-1]
+
+    def ioctl(self, request, arg=0):
+        pass
+
+    def emit(self, event_type, code, value):
+        if event_type == m.EV_SYN:
+            self.reports.append([])
+        else:
+            self.reports[-1].append((event_type, code, value))
+
+
+class FakePointer:
+    def __init__(self, device, tail):
+        pass
+
+    def calibrate(self):
+        pass
+
+    def settle(self, x, y):
+        return x, y
+
+
+def events(command, *argv):
+    """The reports of a run, and those of its second device."""
+    device = FakeDevice(command, 1000)
+    getattr(m, f"run_{command}")(device, m.parse_args([command, "--", "/dev/null", *argv]))
+    return device.reports[:-1], [other.reports[:-1] for other in device.others]
+
+
+m.Pointer, m.LogTail, m.status, m.time.sleep = FakePointer, str, lambda *_: None, lambda _: None
+# Down is negative for the kernel's vertical wheel.
+assert events("wheel", "1,2", "3") == ([[(m.EV_REL, m.REL_WHEEL, -1)]] * 3, [])
+assert events("wheel", "1,2", "-2") == ([[(m.EV_REL, m.REL_WHEEL, 1)]] * 2, [])
+pointer, [pad] = events("touchpad", "1,2", "0,15")
+assert pointer == [] and len(pad) == 1 + 30 + 1
+for report in pad[:-1]:
+    slots = [n for n, event in enumerate(report) if event[1] == m.ABS_MT_SLOT]
+    assert [report[n][2] for n in slots][-2:] == [0, 1]
+assert {(m.EV_ABS, m.ABS_MT_TRACKING_ID, 1), (m.EV_ABS, m.ABS_MT_TRACKING_ID, 2), (m.EV_KEY, m.BTN_TOUCH, 1),
+        (m.EV_KEY, m.BTN_TOOL_DOUBLETAP, 1)} <= set(pad[0])
+assert pad[-1] == [
+    (m.EV_ABS, m.ABS_MT_SLOT, 0), (m.EV_ABS, m.ABS_MT_TRACKING_ID, -1),
+    (m.EV_ABS, m.ABS_MT_SLOT, 1), (m.EV_ABS, m.ABS_MT_TRACKING_ID, -1),
+    (m.EV_KEY, m.BTN_TOUCH, 0), (m.EV_KEY, m.BTN_TOOL_DOUBLETAP, 0),
+]
+# Fingers that rest first do the same, and are lifted that much later.
+sleeps = []
+m.time.sleep = sleeps.append
+device = FakeDevice("touchpad", 1000)
+m.run_touchpad(device, m.parse_args(["touchpad", "--rest", "150", "/dev/null", "1,2", "0,15"]))
+assert device.others[0].reports[:-1] == pad
+assert sleeps[-31:] == [m.FINGER_STEP_S] * 30 + [0.15]
 print("python input tests passed")
 sys.exit(0)

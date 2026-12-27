@@ -6,7 +6,7 @@
 #   ./scenario.sh [--trace] [--ws-dtrace | --ws-dtrace-script NAME.d] [--client-dtrace APPNAME [--client-dtrace-script NAME.d]] [--trace-launched] [--trace-dock] [--app-arg ARG]... [--reset each|once|none]
 #                 [--reset-keep NAME]... [--out DIR] SCENARIO...
 #
-# Scenarios: paired click double-click drag keys-modifiers dead-key layout-key scroll menu-open menu-calculator status-items sheet
+# Scenarios: paired click double-click drag keys-modifiers dead-key layout-key scroll scroll-wheel scroll-gesture menu-open menu-calculator status-items sheet
 # modal activation-launch activation-clicks close-key ordering-textedit ordering-finder ordering-raw
 # (see README.md, "Scenarios"). --trace launches TextEdit and Calculator through `launch.sh --trace`
 # (and without it `open`) go through launch.sh, which needs sudo: SUGARPLUM_HARNESS_SUDO_PASSWORD must be set.
@@ -15,9 +15,10 @@
 # tracer's <procname>-<pid>.jsonl of the apps this run launched. --client-dtrace APPNAME runs client-transactions.d (or
 # --client-dtrace-script NAME.d, which needs it) on that app (client-dtrace-APPNAME.txt). --ws-dtrace runs ws-activation.d on
 # WindowServer for the whole run (ws-dtrace.txt); --trace-launched sets the tracer in the launchd user domain
-# for the run (trace-launched/: apps that Dock clicks and `open` start). The activation scenarios write
-# <s>-steps.log and <s>-probe-state.jsonl. Before each scenario (--reset each, the default; once = before the
-# first only; none) reset.sh puts the VM in a reproducible state (<out>/reset-<scenario>/, wall times in resets.log);
+# for the run (trace-launched/: apps that Dock clicks and `open` start). The activation scenarios, scroll-wheel and scroll-gesture write
+# <s>-steps.log and <s>-probe-state.jsonl. scroll-wheel needs the host (remote-scenario.sh): it prints
+# `HOST-INPUT <vm-input.sh arguments>` and waits for the answer in <out>/host-input-reply.
+# Before each scenario (--reset each, the default; once = before the first only; none) reset.sh puts the VM in a reproducible state (<out>/reset-<scenario>/, wall times in resets.log);
 # --trace-dock restarts the Dock under the tracer after each reset (<out>/trace-dock/). One line per step; the first failed
 # probectl call stops the run with a non-zero status.
 set -Eeuo pipefail
@@ -446,6 +447,130 @@ sc_scroll() {
     pc post scroll -60 --units pixel --x "$TX" --y "$TY"; nap 0.3
     pc post scroll 60 --units pixel --x "$TX" --y "$TY"
 }
+# host_input ARG...: asks the host to run `vm-input.sh ARG...` (real hardware input, which nothing in the guest can make)
+# and waits up to 60 s for <out>/host-input-reply. remote-scenario.sh writes it: the first line is `done` or `failed`, the
+# others are vm-input.sh's output, which goes to the steps log as `host-clock <line>`.
+host_input() {
+    local answer="$out/host-input-reply" deadline=$((SECONDS + 60)) status=""
+    rm -f "$answer"
+    echo "HOST-INPUT $*"
+    until [[ -f $answer ]]; do
+        if ((SECONDS >= deadline)); then
+            echo "FAIL: the host did not answer HOST-INPUT within 60 s (run this scenario through remote-scenario.sh)" >&2
+            exit 1
+        fi
+        sleep 0.2
+    done
+    read -r status <"$answer" || true
+    sed -n '2,$s/^/host-clock /p' "$answer" >>"$out/$cur_scenario-steps.log"
+    rm -f "$answer"
+    [[ $status == "done" ]] || { echo "FAIL: the host could not do HOST-INPUT $*" >&2; exit 1; }
+}
+# scroll-wheel: the wheel of the VM's emulated pointing device over TextEdit's text, first with TextEdit in front, then
+# with Calculator in front. Meant for `--ws-dtrace-script ws-mig.d`.
+prep_scroll_wheel() {
+    prep_scroll
+    launch_app Calculator /System/Applications/Calculator.app
+    separate_windows
+}
+turn_wheel() {   # turn_wheel STEP DIRECTION[*COUNT][@GAP_MS]...: over TextEdit's text, logged before and after
+    local name=$1; shift
+    note "$name-start" "wheel $TX,$TY $*"
+    host_input wheel "$TX,$TY" "$@"
+    nap
+    snap "$name" "wheel $TX,$TY $*"
+}
+sc_scroll_wheel() {
+    step "1. TextEdit in front"
+    front_app TextEdit
+    winfind TextEdit; text_point
+    snap textedit-front "TextEdit in front"
+    turn_wheel textedit-slow 'down*1' 'up*1' 'down*3@400'
+    turn_wheel textedit-fast 'down*10@20' 'up*10@20'
+    turn_wheel textedit-horizontal 'right*1' 'left*1'
+    # the same number of notches at other speeds, for how much a notch scrolls (acceleration)
+    turn_wheel textedit-rates 'down*8@150' 'up*8@100' 'down*8@75' 'up*8@50' 'down*8@35' 'up*10@10' 'down*10@5'
+    step "2. Calculator in front, pointer over TextEdit"
+    front_app Calculator
+    snap calculator-front "Calculator in front"
+    turn_wheel calculator-background 'down*2' 'up*2'
+}
+# scroll-gesture: the events of two fingers over TextEdit's text, posted by the probe, to compare how far the text moves with our
+# own server's events (issue #28). The points are those of the first gesture in a VM run of ours (2026-12-27): 156 in all.
+gesture_down=(5 6 6 6 5 6 6 6 6 5 6 6 6 5 6 6 6 6 5 6 6 6 5 6 6 6 6)
+gesture_up=()
+for gesture_points in "${gesture_down[@]}"; do gesture_up+=("-$gesture_points"); done
+prep_scroll_gesture() {
+    local i
+    prep_scroll
+    # Numbered lines after those of scroll-wheel's document. That one has less than 200 points out of sight, and a gesture must
+    # not reach an end of the text. The numbers also tell the lines apart in a picture.
+    for ((i = 41; i <= 120; i++)); do type_text "$i"; key "$KEY_RETURN"; done
+    launch_app Calculator /System/Applications/Calculator.app
+    separate_windows
+}
+gesture_character=0   # a character of the numbered lines, so that it is near what is in sight
+gesture_position() {  # gesture_position FILE: where the text is, also in FILE
+    pc scroll-position --bundle-id com.apple.TextEdit --character "$gesture_character"
+    printf '%s\n' "$reply" >"$1"
+}
+# gesture_step NAME REST_MS POINTS...: prints how far the events and the text went. Down is positive, as in our server's log.
+gesture_step() {
+    local name=$1 rest=$2 base="$out/scroll-gesture-$1"; shift 2
+    gesture_position "$base-before.json"
+    pc capture "$W_ID" "$base-before.png"
+    note "$name-start" "gesture $TX,$TY rest=$rest $*"
+    pc post gesture "$@" --x "$TX" --y "$TY" --interval 10 --rest "$rest"
+    printf '%s\n' "$reply" >"$base-events.json"
+    nap 3
+    gesture_position "$base-after.json"
+    pc capture "$W_ID" "$base-after.png"
+    snap "$name" "gesture $TX,$TY rest=$rest"
+    python3 - "$name" "$base" <<'PY' | tee -a "$out/scroll-gesture-result.txt"
+import json, sys
+name, base = sys.argv[1:]
+before, after, posted = (json.load(open("%s-%s.json" % (base, part))) for part in ("before", "after", "events"))
+def moved(part):
+    ends = before[part], after[part]
+    return "unknown" if None in ends else "%g" % (ends[1]["y"] - ends[0]["y"])
+def bar(reply):
+    return "unknown" if reply["bar"] is None else "%.4f" % reply["bar"]
+print("RESULT %s rest=%g sent=%d moved=%s frame=%s bar=%s->%s events=%d latest=%.2fms different-fields=%d" % (
+    name, posted["rest_ms"], posted["points"], moved("character"), moved("text"), bar(before), bar(after),
+    len(posted["events"]), posted["latest_ms"], posted["different_fields"]))
+if any(reply["bar"] is not None and not 0 < reply["bar"] < 1 for reply in (before, after)):
+    sys.exit("FAIL: %s reached an end of the text" % name)
+PY
+}
+sc_scroll_gesture() {
+    local i place
+    front_app TextEdit
+    winfind TextEdit; text_point
+    step "scroll to the middle of the text"
+    # 40 lines of 5 characters, then 30 of 3: the first character of line 71
+    gesture_character=290
+    for ((i = 0; i < 20; i++)); do
+        gesture_position "$out/scroll-gesture-start.json"
+        place=$(rjson '"unknown" if d["bar"] is None else "above" if d["bar"] <= 0.55 else "below"')
+        [[ $place == below ]] || break
+        pc post scroll 100 --units pixel --x "$TX" --y "$TY"; nap 0.5
+    done
+    if [[ $place == unknown ]]; then
+        echo "  warning: TextEdit's scroll bar has no value, so 650 points up from the end" >&2
+        for ((i = 0; i < 13; i++)); do pc post scroll 50 --units pixel --x "$TX" --y "$TY"; nap 0.5; done
+    elif [[ $place == below ]]; then
+        echo "FAIL: the text did not scroll to its middle" >&2
+        exit 1
+    fi
+    nap 1
+    snap textedit-front "TextEdit in front"
+    step "lifted while moving"
+    gesture_step down 0 "${gesture_down[@]}"
+    gesture_step up 0 "${gesture_up[@]}"
+    step "lifted after a rest of 150 ms"
+    gesture_step down-rest 150 "${gesture_down[@]}"
+    gesture_step up-rest 150 "${gesture_up[@]}"
+}
 prep_menu_open() { ensure_textedit; }
 # The menu title position is not hard-coded: Ctrl+F2 focuses the menu bar (Apple menu), four Right keys reach
 # Format (Apple, TextEdit, File, Edit, Format), Down opens it. SCENARIO_FORMAT_X (menu bar x of the "Format" title)
@@ -702,12 +827,12 @@ if best:
     [[ -n $line ]] || return 1
     read -r NW_ID NW_X NW_Y NW_W NW_H <<<"$line"
 }
-# front_textedit: activate TextEdit and fail unless it is the frontmost app.
-front_textedit() {
-    local tpid
-    tpid=$(pgrep -n -x TextEdit) || { echo "FAIL: TextEdit is not running" >&2; exit 1; }
-    pc activate-app --pid "$tpid"
-    [[ $(rjson 'd.get("frontmost_pid")') == "$tpid" ]] || { echo "FAIL: TextEdit pid $tpid is not frontmost" >&2; exit 1; }
+# front_app NAME: activate the running app and fail unless it is the frontmost one.
+front_app() {
+    local pid
+    pid=$(pgrep -n -x "$1") || { echo "FAIL: $1 is not running" >&2; exit 1; }
+    pc activate-app --pid "$pid"
+    [[ $(rjson 'd.get("frontmost_pid")') == "$pid" ]] || { echo "FAIL: $1 pid $pid is not frontmost" >&2; exit 1; }
     nap 0.5
 }
 
@@ -814,7 +939,7 @@ sc_activation_clicks() {
     local target tbar
     for target in normal normal-cmd normal-right normal-other floating nonactivating status-item tooltip popup-menu modal sheet; do
         step "target $target"
-        front_textedit
+        front_app TextEdit
         snap "before-$target"
         case "$target" in
         normal) note "click-$target" "left click"; click_center_of "$N_WIN" ;;
