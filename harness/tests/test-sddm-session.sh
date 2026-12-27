@@ -72,6 +72,22 @@ echo "darling $* DPREFIX=$DPREFIX" >> "$FAKE_OUT/darling"
 if [ -e "$DPREFIX/System/Library/LaunchDaemons/org.sugarplum.mach-relay.plist" ]; then echo yes; else echo no; fi > "$FAKE_OUT/relay-at-shutdown"
 exit "${FAKE_SHUTDOWN_STATUS:-0}"
 STUB
+# The launcher's signal handler logs, and so runs date, before it does anything else. Where a case made the file hold, one
+# date turns it into holding and returns only once the compositor is gone (and reaped: a zombie still answers kill -0).
+cat > "$tmp/bin/date" <<'STUB'
+#!/bin/sh
+if [ -e "$FAKE_OUT/hold" ]; then
+    compositor=$(cat "$SUGARPLUM_HARNESS_WORK/session/windowserver.pid")
+    mv "$FAKE_OUT/hold" "$FAKE_OUT/holding"
+    tries=0
+    while [ $tries -lt 100 ]; do
+        if ! kill -0 "$compositor" 2>/dev/null; then rm "$FAKE_OUT/holding"; break; fi
+        sleep 0.1
+        tries=$((tries + 1))
+    done
+fi
+exec /bin/date "$@"
+STUB
 cat > "$tmp/ws" <<'STUB'
 #!/bin/sh
 # Fake sugarplum-windowserver: records its environment and arguments, then exits or waits for SIGTERM.
@@ -146,6 +162,30 @@ pid=
 grep -qF 'received SIGTERM' "$work/session/current/session.log" || fail 'forwarding not logged'
 [[ -f $tmp/out/stopped ]] || fail 'desktop supervisor did not stop'
 echo 'desktop lifecycle and SIGTERM forwarding ok'
+
+# 2a. The whole session is stopped at once: the compositor exits, and is reaped, while the launcher handles its own
+# signal. Its status still counts, not the 143 of the interrupted wait. The compositor gets its signal only once the
+# handler is held, else the first wait could return normally.
+rm -f "$tmp/out/darling" "$tmp/out/term" "$tmp/out/up" "$tmp/out/desktop" "$tmp/out/stopped" "$tmp/out/holding"
+env FAKE_MODE=wait bash "$launcher" &
+pid=$!
+for _ in $(seq 1 100); do [[ -f $tmp/out/up && -s $tmp/out/desktop ]] && break; sleep 0.1; done
+[[ -f $tmp/out/up && -s $tmp/out/desktop ]] || fail 'the session to stop at once did not start'
+: > "$tmp/out/hold"
+kill -TERM "$pid"
+for _ in $(seq 1 100); do [[ -e $tmp/out/holding ]] && break; sleep 0.1; done
+[[ -e $tmp/out/holding ]] || fail 'the signal handler was not held'
+kill -TERM "$(cat "$work/session/windowserver.pid")"
+status=0
+wait "$pid" || status=$?
+pid=
+[[ ! -e $tmp/out/holding ]] || fail 'the compositor was not reaped while the signal handler was held'
+[[ $status == 7 ]] || fail "launcher returned $status after the compositor exited during the signal handler, expected 7"
+grep -qF 'session end status=7' "$cur/session.log" || fail 'the status is not in session.log'
+[[ -f $tmp/out/darling ]] || fail 'darling shutdown not run after the session was stopped at once'
+[[ ! -e $work/session/windowserver.sock ]] || fail 'socket not removed after the session was stopped at once'
+[[ -f $tmp/out/stopped ]] || fail 'desktop supervisor did not stop with the session'
+echo 'compositor exit during the signal handler ok'
 
 # 2b. The os-log-debug file turns the debug os_log switch on for the desktop clients, and its absence turns it off.
 for flag in on off; do
