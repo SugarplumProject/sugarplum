@@ -2,7 +2,8 @@
 # Shared persistent tile and RunningBoard child environment. Source before prefix boot.
 # The apps RunningBoard starts are on Apple's SkyLight: the caller supplies logs, sock and work, has
 # sugarplum-vm-apple-skylight.sh sourced, and has the Mach relay running before the first one starts. Calculator's logs are in
-# $logs/calculator. RunningBoard appends to app.log, so a second Calculator of the same run is in there too.
+# $logs/calculator. Both callers have the LaunchServices database, so the apps also get its library, as database_setup in
+# sugarplum-vm-apps.sh gives it to the others (the Dock runner sources that later). RunningBoard appends to app.log, so a second Calculator of the same run is in there too.
 # shellcheck disable=SC2154
 prefs=$DPREFIX/Users/alp/Library/Preferences
 mkdir -p "$prefs"
@@ -49,7 +50,7 @@ DYLD_SHARED_REGION=private
 DYLD_SHARED_CACHE_DIR=/Volumes/SystemRoot$work/media/dyld
 DARLING_DYLD_CACHE_PROBE_IMAGE=$rbs_images
 OBJC_DISABLE_PREOPTIMIZATION=YES
-DYLD_INSERT_LIBRARIES=/usr/lib/libdarling_crash_trace.dylib:/usr/lib/libaqua-app-metadata-test.dylib:/usr/lib/libsugarplum-layer-readback.dylib:/usr/lib/libsugarplum-preference-access.dylib
+DYLD_INSERT_LIBRARIES=/usr/lib/libdarling_crash_trace.dylib:/usr/lib/libaqua-app-metadata-test.dylib:/usr/local/libexec/libapple-db-shim.dylib:/usr/lib/libsugarplum-layer-readback.dylib:/usr/lib/libsugarplum-preference-access.dylib:/usr/lib/libsugarplum-mounted-volumes.dylib
 EOF
 # shellcheck source=sugarplum-vm-os-log.sh
 source "$stage/sugarplum-vm-os-log.sh"

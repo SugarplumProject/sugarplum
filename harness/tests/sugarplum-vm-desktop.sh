@@ -39,6 +39,6 @@ relay_wait "$logs/mach-relay.log" || { echo 'the Mach relay did not start (see r
 
 finder_images="$selection:$(paste -sd: "$stage/finder-images.txt")"
 start_desktop_client Dock "$finder_images:$(paste -sd: "$stage/dock-images.txt"):$apple_skylight" \
-    :/usr/local/libexec/libapple-db-shim.dylib:/usr/local/libexec/libapple-icons-cache.dylib:/usr/local/libexec/libapple-dock-prefs-shim.dylib
+    :/usr/local/libexec/libapple-icons-cache.dylib:/usr/local/libexec/libapple-dock-prefs-shim.dylib
 start_desktop_client Finder "$finder_images:$apple_skylight" '' -QuitMenuItem YES
 wait

@@ -275,7 +275,7 @@ timeout -k 3 "$dock_timeout" darling shell /usr/bin/env STUB_VERBOSE=1 "SUGARPLU
     "DYLD_INSERT_LIBRARIES=/usr/lib/libdarling_crash_trace.dylib:/usr/lib/libaqua-app-metadata-test.dylib$db_library$icon_library$prefs_library$trace_inserts$readback_inserts" \
     ${trace_env[@]+"${trace_env[@]}"} \
     "DARLING_DSMOS_KEY=$dsmos_key" \
-    "$exe" -NSWindowHostsLayersInWindowServer NO -ApplePersistenceIgnoreState YES </dev/null > "$logs/app.log" 2>&1 &
+    "$exe" -NSWindowHostsLayersInWindowServer NO -NSUseRemoteSavePanel NO -ApplePersistenceIgnoreState YES </dev/null > "$logs/app.log" 2>&1 &
 app=$!
 if [[ ${2:-} == lifecycle || ${2:-} == bundles ]]; then
     app_pids=("$app")

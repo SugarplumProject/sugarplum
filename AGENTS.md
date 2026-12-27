@@ -65,7 +65,7 @@ Guidance for coding agents working on Sugarplum.
    ```
    - Runs each submodule's own `just check` and this repository's checks. `just check-quick` leaves out Clippy, the Cargo tests and rustdoc, for changes that touch no Rust code.
    - `rust/`: `cargo fmt --all -- --check`, `cargo clippy` (`-D warnings`), `cargo test` and `cargo doc` (`-D warnings`) for macOS-buildable crates, the Mach relay's `relay` test again as a native build (the run that counts leaked port names), `check-cargo-manifests.py` and `check-mig-docs.py`. `compat/`: shellcheck and a build. All: `just check-links` (local Markdown links and heading anchors, with [lychee](https://github.com/lycheeverse/lychee) from the dev shell).
-   - Here: the harness's offline tests (the self-tests of `skylight-mig-table.py`, `mig-samples.py`, `mig-fixture.py`, `symbolize-frames.py` and `sugarplum-vm-input-latency.py`, and `test-relay-harness.sh`, `test-sddm-session.sh`, `test-readiness.sh`, `test-icons.sh`, `test-vm-forward.sh` and `test-vm-current.sh`; they need Bash 5), and `test-agent-lock.sh`.
+   - Here: the harness's offline tests (the self-tests of `skylight-mig-table.py`, `mig-samples.py`, `mig-fixture.py`, `symbolize-frames.py` and `sugarplum-vm-input-latency.py`, and `test-prefix.sh`, `test-relay-harness.sh`, `test-sddm-session.sh`, `test-readiness.sh`, `test-icons.sh`, `test-vm-forward.sh` and `test-vm-current.sh`; they need Bash 5), and `test-agent-lock.sh`.
 
 2. **Mach-O Files (run locally on macOS)**:
    ```bash

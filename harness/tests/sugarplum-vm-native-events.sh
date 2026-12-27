@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
-# TextEdit and Calculator on Apple's own SkyLight against our compositor, in prefix-apple-skylight (the base layer). The Mach
-# relay job (sugarplum-vm-relay.sh) carries their messages, the readback library presents their pixels, and SkyLight,
-# WatchdogClient and login are in their image lists. Run it through sugarplum-vm-apple-lsd.sh (just vm-test MODE), which prepares
-# the prefix and its launchservicesd.
+# TextEdit and Calculator on Apple's own SkyLight against our compositor, in prefix-apple-skylight. That has the finder
+# layer, because the save and open panels are FinderKit's, which needs its files. The Mach relay job (sugarplum-vm-relay.sh)
+# carries the apps' messages, the readback library presents their pixels, and SkyLight, WatchdogClient and login are in their
+# image lists. Run it through sugarplum-vm-apple-lsd.sh (just vm-test MODE), which prepares the prefix and its launchservicesd.
 #
 # SUGARPLUM_HARNESS_MODE:
 #   paired (default)  both apps: typing, a held Shift and Caps Lock across the apps, resize, close, and back to Calculator.
@@ -27,9 +27,13 @@
 #     the German layout (the APPLE_SKYLIGHT_LAYOUT line) and shows the text qwertz y" (`PASS|FAIL text layout-de`), by the
 #     pixels of layout-de-typed.png, which is the compositor's own screenshot on either backend. A wrong text does not stop the
 #     run, but it then exits nonzero, also with SUGARPLUM_HARNESS_PIXEL_REPORT=1.
-#   textedit-windows  TextEdit alone: Cmd+T shows the Fonts panel (level 3) and a second Cmd+T hides it, checked through the
-#     compositor's window list (#99). Cmd+M, the save panel and the alert sheet are skipped (see the SKIP lines). It prints PASS
-#     or FAIL per step and fails on the first FAIL. On winit it stops KDE from taking the shortcuts meanwhile.
+#   textedit-windows  TextEdit alone, checked through the compositor's window list: Cmd+T shows the Fonts panel (level 3) and a
+#     second Cmd+T hides it (#99). Then Cmd+W on the edited document shows the save panel on it. The iCloud alert that
+#     may come over it, because Apple's bird does not run, is dismissed with Escape (a KNOWN line); any other window is a FAIL.
+#     Delete closes the panel and the document; Cmd+O shows the open panel, and Escape closes it (#104).
+#     This mode alone also runs Big Sur's lsd: the open panel needs its database. Cmd+M and the alert
+#     sheet are skipped (see the SKIP lines). It prints PASS or FAIL per step and fails on the first FAIL. On winit it stops KDE
+#     from taking the shortcuts meanwhile.
 # The other modes use the keyboard layout of SUGARPLUM_HARNESS_KEYBOARD_LAYOUT (default us). The runner writes it to the
 # prefix's HIToolbox preferences before Darling starts, where the apps get theirs from.
 #
@@ -49,10 +53,10 @@
 # `APPLE_SKYLIGHT_LATENCY pid=P presses=N answered=N median_ms=N max_ms=N slow=N no_frame=N` (informational, from
 # sugarplum-vm-input-latency.py) says how long the app took to draw after each key and left button press. The very last line is
 # `APPLE_SKYLIGHT_RESULT ok|degraded reasons=...`: `ok` only if every app's window came up in time (else `startup`), its
-# connection was made, its window is visible and drawn (TextEdit's in paired as it was when both were ready, since the run closes
-# it), every menu step of calculator gave the state it should (else `menu:<label>`), the first app has the layout de or us if
-# that was chosen (else `layout:<letters>`), and every routine the server logged as unhandled is in
-# apple_skylight_expected_unhandled below. It does not change the exit status, but a wrong layout fails layout-de.
+# connection was made, its window is visible and drawn (TextEdit's in paired as it was when both were ready, and in
+# textedit-windows as it was before Cmd+W, since the run closes it), every menu step of calculator gave the state it should
+# (else `menu:<label>`), the first app has the layout de or us if that was chosen (else `layout:<letters>`), and every routine
+# the server logged as unhandled is in apple_skylight_expected_unhandled below. It does not change the exit status, but a wrong layout fails layout-de.
 #
 # Backs up the prior launchservicesd and compositor once, and copies the new launchservicesd log lines to
 # $logs/launchservicesd.log. Runs on the VM from ~/sugarplum-work/stage.
@@ -70,19 +74,26 @@ case $mode in
     # TextEdit's window is closed before the end, so it is judged by the list of when both were ready.
     paired) apps=(calculator textedit@both-ready) ;;
     calculator) apps=(calculator) ;;
-    layout-de | textedit-windows) apps=(textedit) ;;
+    layout-de) apps=(textedit) ;;
+    # The same: by the list from right before Cmd+W.
+    textedit-windows) apps=(textedit@fonts-closed) ;;
     *) echo "ERROR: no such mode: $mode (paired, calculator, layout-de or textedit-windows)" >&2; exit 2 ;;
 esac
 export DPREFIX=${DPREFIX:-$work/prefix-apple-skylight}
 # shellcheck source=harness/tests/sugarplum-vm-prefix.sh
 source "$stage/sugarplum-vm-prefix.sh"
-aqua_prefix_ensure base "$DPREFIX"
+aqua_prefix_ensure finder "$DPREFIX"
 # The helpers are installed by sugarplum-vm-apple-lsd.sh (just vm-test $mode runs it). Do not launch
 # an app into a prefix that has no launchservicesd job: the app would wait for it forever.
 for f in System/Library/LaunchDaemons/com.apple.coreservices.launchservicesd.plist System/Library/CoreServices/launchservicesd \
-    usr/local/libexec/apple-launchservicesd.sh usr/lib/libsugarplum-{layer-readback,preference-access}.dylib; do
+    usr/local/libexec/apple-launchservicesd.sh usr/lib/libsugarplum-{layer-readback,preference-access,mounted-volumes}.dylib; do
     [[ -s $DPREFIX/$f ]] || { echo "ERROR: $DPREFIX/$f is missing: run this mode through sugarplum-vm-apple-lsd.sh (just vm-test $mode)" >&2; exit 1; }
 done
+# TextEdit's open panel needs the LaunchServices database.
+if [[ $mode == textedit-windows && ! -s $DPREFIX/System/Library/LaunchDaemons/com.apple.lsd.plist ]]; then
+    echo "ERROR: $DPREFIX has no job for lsd: run this mode through sugarplum-vm-apple-lsd.sh (just vm-test $mode)" >&2
+    exit 1
+fi
 # shellcheck source=harness/tests/sugarplum-vm-relay.sh
 source "$stage/sugarplum-vm-relay.sh"
 # shellcheck source=harness/tests/sugarplum-vm-apple-skylight.sh
@@ -155,6 +166,7 @@ cleanup() {
         done < <(sed -nE 's/.*window (created|flushed) pid=([0-9]+) wid=([0-9]+).*/\2 \3/p' "$ws" | sort -u)
     fi
     cp -f "$DPREFIX$relay_errlog" "$logs/relay-launchd.log" 2>/dev/null || true
+    if [[ $mode == textedit-windows ]]; then cp "$DPREFIX/var/log/apple-db.stderr" "$logs/apple-db.stderr" || rc=1; fi
     # The job's plist does not stay in the prefix: its socket is gone with this run.
     relay_remove "$DPREFIX"
     apple_skylight_report || true
@@ -519,13 +531,66 @@ if [[ $mode == textedit-windows ]]; then
         echo "Fonts panel window $panel_wid level $(wstate level --wid "$panel_wid") (3 expected, floating)"
     }
     panel_gone() { ! wstate present --wid "$panel_wid"; }
+    # The save panel: a new window on the document, of the size it has on Big Sur (382x379).
+    sheet_appeared() {
+        local line
+        line=$(wstate new --known "$doc_wid" --size 382x379 --on "$doc_wid" | head -n 1) || return 1
+        [[ -n $line ]] || return 1
+        read -r sheet_wid sheet_x sheet_y _ <<< "$line"
+    }
+    # Whether the document and its sheet are the only windows of TextEdit's. A list that cannot be read is no yes.
+    only_sheet() {
+        local others rc=0
+        others=$(wstate new --known "$doc_wid $sheet_wid") || rc=$?
+        if [[ $rc == 0 ]]; then echo "another window: $others"; fi
+        [[ $rc == 1 ]]
+    }
+    # FinderKit says "iCloud Drive may not work properly" once in each process, because Apple's bird does not run here. Wait
+    # about 5 s for that alert (260x284) over the save panel and dismiss it. Any other window, or a second one, is a FAIL.
+    # Delete this function and its call once bird runs: the check after the call then covers every window.
+    dismiss_icloud_alert() {
+        local others='' alert='' alert_wid i
+        for ((i = 0; i < 10; i++)); do
+            sleep .5
+            fetch_windows || continue
+            others=$(wstate new --known "$doc_wid $sheet_wid") || others=
+            alert=$(wstate new --known "$doc_wid $sheet_wid" --size 260x284) || alert=
+            # Anything else gets until the end of the wait to take the alert's size or go away.
+            if [[ -n $alert && $alert == "$others" && $alert != *$'\n'* ]]; then break; fi
+            alert=
+        done
+        if [[ -z $alert ]]; then
+            if [[ -n $others ]]; then step_fail "a window over the save panel that is not the iCloud alert: $others"; fi
+            echo 'The iCloud alert did not appear over the save sheet'
+            return 0
+        fi
+        echo "KNOWN iCloud alert over the save sheet: Apple's bird does not run (window $alert)"
+        aqua_snap "$sock" tw-icloud-alert
+        alert_wid=${alert%% *}
+        alert_gone() { ! wstate present --wid "$alert_wid"; }
+        keys 1 -1
+        wait_for 'Escape closes the iCloud alert' 25 alert_gone
+    }
+    document_closed() { ! wstate present --wid "$sheet_wid" && ! doc_on_screen; }
+    # The open panel, a window of its own. TextEdit gives it the file extensions of its document types, and AppKit raises an
+    # exception, so that no panel comes, if the database knows none of them.
+    open_panel_appeared() {
+        local line
+        if ! line=$(wstate new --known "$doc_wid $sheet_wid" --min-width 400 | head -n 1) || [[ -z $line ]]; then
+            if grep -qaF 'returned nil when sent -fileExtensionsFromType:' "$logs"/textedit-*/app.log; then
+                step_fail 'Cmd+O: the LaunchServices database has no file extensions for the types of TextEdit, so there is no open panel (see textedit-*/app.log and apple-db.stderr; lsd must have registered CoreTypes.bundle)'
+            fi
+            return 1
+        fi
+        read -r panel_wid _ <<< "$line"
+        echo "Open panel window $line"
+    }
     wait_for 'the document window is on screen' 20 doc_on_screen
     mouse 500,185
     keys 30 -30 48 -48 46 -46
     sleep .6
     aqua_snap "$sock" tw-1-typed
     echo 'SKIP Cmd+M: minimizing does not work under Darling yet (CoreDockMinimizeItems fails and nothing orders the window out)'
-    echo "SKIP Cmd+W save panel: it needs ViewBridge's NSRemoteView, which Darling stubs"
     echo 'SKIP alert sheet (Shift+Cmd+T): TextEdit stops at file coordination (filecoordinationd crashed) before showing it'
     # The Fonts panel, ordered in and out with a group order (its level is set in the same transaction).
     if [[ $(aqua_backend) == winit ]]; then
@@ -540,6 +605,28 @@ if [[ $mode == textedit-windows ]]; then
     keys 125 20 -20 -125
     wait_for 'Cmd+T again takes the Fonts panel off screen' 25 panel_gone
     aqua_snap "$sock" tw-5-fonts-closed
+    # The document as it was before it is closed, for the verdict.
+    snapshot_windows_and_screen fonts-closed
+    # The document has unsaved text, so closing it shows the save panel.
+    keys 125 17 -17 -125
+    wait_for 'Cmd+W shows the save panel on the document' 25 sheet_appeared
+    aqua_snap "$sock" tw-6-save-panel
+    dismiss_icloud_alert
+    # Any other alert would come over it a moment later.
+    sleep 3
+    if ! fetch_windows || ! only_sheet || ! sheet_appeared; then step_fail 'the save panel stays, with no other window over it'; fi
+    echo 'PASS the save panel stays, with no other window over it'
+    aqua_snap "$sock" tw-7-save-panel-later
+    mouse "$((sheet_x + 56)),$((sheet_y + 349))" # the centre of Delete
+    wait_for 'Delete closes the save panel and the document' 25 document_closed
+    aqua_snap "$sock" tw-8-document-closed
+    keys 125 24 -24 -125
+    wait_for 'Cmd+O shows the open panel' 25 open_panel_appeared
+    sleep 1 # it is on screen before all of it is drawn
+    aqua_snap "$sock" tw-9-open-panel
+    keys 1 -1
+    wait_for 'Escape closes the open panel' 25 panel_gone
+    aqua_snap "$sock" tw-10-open-panel-closed
     snapshot_windows_and_screen deadline
     check_apps
     echo 'PASS TextEdit is still running'

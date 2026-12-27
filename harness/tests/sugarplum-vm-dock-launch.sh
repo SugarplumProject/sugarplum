@@ -343,17 +343,18 @@ run_dock_launch() {
     mkdir -p "$finder_dir"
     finder_images="$selection:$(paste -sd: "$stage/finder-images.txt"):$apple_skylight"
     trace_setup "$finder_dir/trace"
+    database_setup
     finder_first_line=$(($(wc -l < "$logs/wayland.log") + 1))
     timeout -k 3 240 darling shell /usr/bin/env STUB_VERBOSE=1 "SUGARPLUM_LOG=info,${SUGARPLUM_HARNESS_APP_LOG:-sugarplum_layer_readback=debug}" \
         DYLD_PRINT_LIBRARIES=1 "${os_log_env[@]}" "SUGARPLUM_LAYER_READBACK_SOCKET=/Volumes/SystemRoot$sock" \
         "SUGARPLUM_LAYER_READBACK_LOG_FILE=/Volumes/SystemRoot$finder_dir/layer-readback.log" DYLD_SHARED_REGION=private \
         "DYLD_SHARED_CACHE_DIR=/Volumes/SystemRoot$work/media/dyld" \
         "DARLING_DYLD_CACHE_PROBE_IMAGE=$finder_images" OBJC_DISABLE_PREOPTIMIZATION=YES \
-        "DYLD_INSERT_LIBRARIES=/usr/lib/libdarling_crash_trace.dylib:/usr/lib/libaqua-app-metadata-test.dylib$trace_inserts:/usr/lib/libsugarplum-layer-readback.dylib:/usr/lib/libsugarplum-preference-access.dylib" \
+        "DYLD_INSERT_LIBRARIES=/usr/lib/libdarling_crash_trace.dylib:/usr/lib/libaqua-app-metadata-test.dylib$db_inserts$trace_inserts:/usr/lib/libsugarplum-layer-readback.dylib:/usr/lib/libsugarplum-preference-access.dylib:/usr/lib/libsugarplum-mounted-volumes.dylib" \
         ${trace_env[@]+"${trace_env[@]}"} \
         "DARLING_DSMOS_KEY=$dsmos_key" \
         /System/Library/CoreServices/Finder.app/Contents/MacOS/Finder \
-        -NSWindowHostsLayersInWindowServer NO -QuitMenuItem YES -ApplePersistenceIgnoreState YES /Users/alp/FinderTest \
+        -NSWindowHostsLayersInWindowServer NO -NSUseRemoteSavePanel NO -QuitMenuItem YES -ApplePersistenceIgnoreState YES /Users/alp/FinderTest \
         </dev/null > "$finder_dir/app.log" 2>&1 &
     finder_host_pid=$!
     app_pids+=("$finder_host_pid")

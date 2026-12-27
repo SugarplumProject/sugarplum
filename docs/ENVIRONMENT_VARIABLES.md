@@ -176,7 +176,7 @@ Used by [`harness/macos-probe/`](../harness/macos-probe/README.md) inside the Bi
 | `TZ` | The ControlCenter test passes the VM’s zone name when `/etc/localtime` resolves under `/usr/share/zoneinfo/`. |
 | `LIBSEAT_BACKEND` | Set to `seatd` by the DRM runners for the compositor's libseat session. The SDDM session launcher sets `logind` so the compositor uses the logind session SDDM created, because seatd would otherwise be picked first. |
 | `STUB_VERBOSE` | Any value makes Darling's stock stubs print their calls. |
-| `LS_DATABASE_DIR` | Big Sur LaunchServices user container override. The isolated `apple-db` job sets it to `/var/db/aqua-lsd` for `lsd` to bypass a failed `_dirhelper` lookup. |
+| `LS_DATABASE_DIR` | Big Sur LaunchServices user container override. The job of Big Sur's `lsd` (`textedit-windows`, `db`, `icons`, `dock-launch` and the desktop session) sets it to `/var/db/aqua-lsd` for `lsd` to bypass a failed `_dirhelper` lookup. |
 | `DYLD_SHARED_REGION`, `DYLD_SHARED_CACHE_DIR`, `DYLD_INSERT_LIBRARIES`, `OBJC_DISABLE_PREOPTIMIZATION` | [Required for Big Sur AppKit](VM_TESTING.md). |
 | `AR` | Set to Apple's `ar` for Mac tests if GNU binutils comes first in `PATH`. |
 | `OS_ACTIVITY_MODE` | The variable macOS uses for os_log's debug level. [`crash_trace.c`](https://github.com/SugarplumProject/compat/blob/main/src/crash_trace.c), inserted into the apps, `launchservicesd` and the icon services, reads it once: debug-level os_log messages are dropped unless it is `debug`. The VM runners set it for a run with `SUGARPLUM_HARNESS_OS_LOG_DEBUG=1`, and always for the few processes whose debug messages a check reads. See [Darling gaps](https://github.com/SugarplumProject/macos-internals/blob/main/darling-gaps.md#debug-level-os_log). |

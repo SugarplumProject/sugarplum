@@ -98,6 +98,30 @@ def check_covered():
     assert "window number" in refused([calculator], "covered", "--pid", "9")
 
 
+def check_new():
+    document = win(102, 7, at=(118, 54, 601, 491))
+    sheet = win(103, 7, at=(228, 110, 382, 379))
+    windows = [sheet, document]
+
+    def new(windows, *args):
+        return run(windows, "new", "--known", "102", *args, "--pid", "7")
+
+    found = (0, ["103 228 110 382 379"])
+    assert new(windows, "--size", "382x379") == found
+    assert new(windows, "--size", "378x383") == found
+    assert new(windows, "--size", "377x379") == (1, [])
+    assert new(windows, "--size", "382x384") == (1, [])
+    assert new(windows, "--min-width", "382") == found
+    assert new(windows, "--min-width", "383") == (1, [])
+    assert new(windows, "--size", "382x379", "--min-width", "300", "--on", "102") == found
+    # Not centred, above the document or below it.
+    for x, y in [(231, 110), (225, 110), (228, 53), (228, 545)]:
+        assert new([win(103, 7, at=(x, y, 382, 379)), document], "--on", "102") == (1, []), (x, y)
+    # No such window to be on, or another process's.
+    assert new(windows, "--on", "105") == (1, [])
+    assert new([sheet, win(104, 9, at=(118, 54, 601, 491))], "--on", "104") == (1, [])
+
+
 def main():
     assert run(LIST, "windows", "--pid", "7") == (0, ["103 30 40 200 100", "102 10 20 586 476"])
     assert run(LIST, "windows", "--pid", "9") == (0, ["110 10 20 300 200"])
@@ -113,6 +137,7 @@ def main():
     assert run(LIST, "above", "--wid", "101", "--pid", "7")[0] == 1, "an off screen window has no neighbour"
     assert run(LIST, "above", "--wid", "50", "--pid", "7")[0] == 1, "the Dock is not an app window"
     check_covered()
+    check_new()
     assert run(LIST, "level", "--wid", "103", "--pid", "7") == (0, ["3"])
     assert run(LIST, "level", "--wid", "110", "--pid", "7")[0] == 1
     assert run(LIST, "above", "--pid", "7")[0] == 2

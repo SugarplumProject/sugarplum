@@ -293,6 +293,9 @@ STUB
 chmod +x "$desk/bin/darling" "$desk/no-sleep/sleep"
 # Bound by its name alone, since the whole path can be too long for a socket.
 (cd "$desk" && python3 -I -c 'import socket; socket.socket(socket.AF_UNIX).bind("ws.sock")')
+# sugarplum-vm-apple-lsd.sh installs it: the session has the LaunchServices database.
+mkdir -p "$dprefix/System/Library/LaunchDaemons"
+echo job > "$dprefix/System/Library/LaunchDaemons/com.apple.lsd.plist"
 run_desktop() { # NAME=VALUE...: the output is in $desk/out, the status in $desktop_status; $compositor says if that still runs
     rm -rf "$dlogs"
     mkdir "$dlogs"
@@ -315,7 +318,7 @@ grep -q '^KEYBOARD_LAYOUT layout=de source=com.apple.keylayout.German$' "$desk/o
 # RunningBoard starts, logs in its own directory.
 apple_images=/System/Library/PrivateFrameworks/SkyLight.framework/Versions/A/SkyLight:/System/Library/PrivateFrameworks/WatchdogClient.framework/Versions/A/WatchdogClient:/System/Library/PrivateFrameworks/login.framework/login
 inserts=/usr/lib/libdarling_crash_trace.dylib:/usr/lib/libaqua-app-metadata-test.dylib
-readback=/usr/lib/libsugarplum-layer-readback.dylib:/usr/lib/libsugarplum-preference-access.dylib
+readback=/usr/lib/libsugarplum-layer-readback.dylib:/usr/lib/libsugarplum-preference-access.dylib:/usr/lib/libsugarplum-mounted-volumes.dylib
 socket=/Volumes/SystemRoot$desk/ws.sock
 # A client's whole command line, but for the start of its image list.
 expect_client() { # NAME LOG IMAGES INSERTS [ARGUMENT...]
@@ -337,15 +340,17 @@ DARLING_DSMOS_KEY=$(cat "$dwork/secrets/dsmos-key")
 /System/Library/CoreServices/$name.app/Contents/MacOS/$name
 -NSWindowHostsLayersInWindowServer
 NO
+-NSUseRemoteSavePanel
+NO
 -ApplePersistenceIgnoreState
 YES
 ARGS
         if (($#)); then printf '%s\n' "$@"; fi
     } | diff - "$desk/client" || fail "$name's command line is not the one expected"
 }
-expect_client Finder sugarplum_layer_readback=debug "/F/Finder:$apple_images" '' -QuitMenuItem YES
-# Not every frame of Dock's in a file, and its own shims before the readback library.
 libexec=/usr/local/libexec
+expect_client Finder sugarplum_layer_readback=debug "/F/Finder:$apple_images" ":$libexec/libapple-db-shim.dylib" -QuitMenuItem YES
+# Not every frame of Dock's in a file, and its own shims before the readback library.
 expect_client Dock sugarplum_layer_readback=debug,sugarplum_layer_readback::bitmap=info "/F/Finder:/D/Dock:$apple_images" \
     ":$libexec/libapple-db-shim.dylib:$libexec/libapple-icons-cache.dylib:$libexec/libapple-dock-prefs-shim.dylib"
 # SystemUIServer and ControlCenter, which the desktop test starts by these two lines, one after the other. Both are on
@@ -362,11 +367,11 @@ starts=$(grep -E '^ *start_desktop_client (SystemUIServer|ControlCenter) ' "$her
     eval "$starts"
     wait
 )
-expect_client SystemUIServer sugarplum_layer_readback=debug "/S/Images:$apple_images" '' -menuExtras '("/M/Eject.menu")'
+expect_client SystemUIServer sugarplum_layer_readback=debug "/S/Images:$apple_images" ":$libexec/libapple-db-shim.dylib" -menuExtras '("/M/Eject.menu")'
 # ControlCenter also gets STUB_VERBOSE, and TZ where the machine has a zone.
 grep -qxF STUB_VERBOSE=1 "$dlogs/ControlCenter.args" || fail "ControlCenter's environment lacks STUB_VERBOSE=1"
 sed -i.bak -E '/^(STUB_VERBOSE|TZ)=/d' "$dlogs/ControlCenter.args"
-expect_client ControlCenter sugarplum_layer_readback=debug "/S/Images:$apple_images" ''
+expect_client ControlCenter sugarplum_layer_readback=debug "/S/Images:$apple_images" ":$libexec/libapple-db-shim.dylib"
 grep -qxF "SUGARPLUM_RBS_CHILD_LOG=/Volumes/SystemRoot$dlogs/calculator/app.log" "$dprefix/var/db/sugarplum-runningboard.env" || fail "Calculator's output does not go to calculator/app.log"
 python3 -I - "$dprefix/System/Library/LaunchDaemons/org.sugarplum.mach-relay.plist" "$desk/ws.sock" "$dlogs/mach-relay.log" <<'PY' || fail "the relay's job has the wrong socket or log"
 import plistlib, sys

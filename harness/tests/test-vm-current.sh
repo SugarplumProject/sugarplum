@@ -44,7 +44,7 @@ builder() { # SCRIPT NAME OUTPUT...
 }
 builder rust/scripts/build-windowserver.sh windowserver dist/windowserver/sugarplum-windowserver
 builder compat/build-overlays.sh overlays dist/overlays/System/Library/CoreServices/SystemVersion.plist \
-    dist/overlays/usr/lib/lib{aqua-app-metadata-test,sugarplum-preference-access}.dylib
+    dist/overlays/usr/lib/lib{aqua-app-metadata-test,sugarplum-preference-access,sugarplum-mounted-volumes}.dylib
 builder rust/scripts/build-mach-o.sh mach-o dist/mach-o/{libsugarplum-layer-readback.dylib,sugarplum-mach-relay}
 builder harness/probes/build.sh probes dist/probes/{memory-entry-probe,skylight-client-probe,freadlink-probe,finder-services-probe}
 # The overlay build first removes what an earlier one left, by the real script's own line.

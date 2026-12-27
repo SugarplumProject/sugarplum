@@ -29,6 +29,8 @@ if [[ $1 == /System/Library/CoreServices/iconservicesagent ]]; then
     export DYLD_INSERT_LIBRARIES=$DYLD_INSERT_LIBRARIES:/usr/local/libexec/libapple-icons-cache.dylib
     # Apple's libquarantine needs a Darwin kernel policy (ENOPOLICY on Darling).
     export DARLING_DYLD_CACHE_PROBE_IMAGE=${DARLING_DYLD_CACHE_PROBE_IMAGE//:\/usr\/lib\/system\/libquarantine.dylib/}
+    # CoreImage's compiler. Without it the agent crashes when it scales the picture on a document's icon.
+    export DARLING_DYLD_CACHE_PROBE_IMAGE=$DARLING_DYLD_CACHE_PROBE_IMAGE:/usr/lib/libFosl_dynamic.dylib
 fi
 echo "Starting $* pid=$$" >&2
 exec "$@"

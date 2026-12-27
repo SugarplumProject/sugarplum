@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Shared TextEdit and Calculator image lists and launch for the native, Finder menus and Dock runners and the SDDM session.
-# The caller supplies probe, work, sock, attempt_dir and the app_pids array. Every app is on Apple's SkyLight.
+# The caller supplies probe, work, sock, DPREFIX, attempt_dir and the app_pids array. Every app is on Apple's SkyLight.
 # SUGARPLUM_HARNESS_SKYLIGHT_TRACE=1 inserts the Big Sur probe's tracer (libsugarplum-trace.dylib, built and
 # staged by just vm-test) into the app; its JSONL lands in $attempt_dir/trace. The command line is
 # unchanged without it. The tracer setup is shared with the Finder and Dock runners (sugarplum-vm-trace.sh).
@@ -13,12 +13,22 @@ core=/System/Library/Frameworks/AppKit.framework/Versions/C/AppKit:/System/Libra
 selection=$core:/usr/lib/libFosl_dynamic.dylib:$(paste -sd: "$probe/calculator-boundary-selection.txt")
 calc=/System/Library/PrivateFrameworks/Calculate.framework/Versions/A/Calculate:/System/Library/PrivateFrameworks/OAuth.framework/Versions/A/OAuth:$selection
 # readback_setup DIR: what an app needs beside $apple_skylight in its images. It sets
-#   readback_inserts  the pixel readback library, which must come after the crash tracer, and the library that lets HIToolbox
-#                     read the keyboard layout
+#   readback_inserts  the pixel readback library, which must come after the crash tracer, the library that lets HIToolbox read
+#                     the keyboard layout, and the one that adds the volumes outside the prefix to the mounted ones
 #   readback_env      the readback library's socket, and its log in DIR
 readback_setup() {
-    readback_inserts=:/usr/lib/libsugarplum-layer-readback.dylib:/usr/lib/libsugarplum-preference-access.dylib
+    readback_inserts=:/usr/lib/libsugarplum-layer-readback.dylib:/usr/lib/libsugarplum-preference-access.dylib:/usr/lib/libsugarplum-mounted-volumes.dylib
     readback_env=("SUGARPLUM_LAYER_READBACK_SOCKET=/Volumes/SystemRoot$sock" "SUGARPLUM_LAYER_READBACK_LOG_FILE=/Volumes/SystemRoot$1/layer-readback.log")
+}
+# database_setup: sets db_inserts, the library that lets an app read what the LaunchServices database knows of the system's
+# bundles. It is empty if the prefix has no job for lsd: sugarplum-vm-apple-lsd.sh, which installs the job and the library, removes
+# the job for a run without the database.
+database_setup() {
+    db_inserts=
+    # Without a prefix the path would be the host's, and macOS has that file.
+    if [[ -n ${DPREFIX:-} && -s $DPREFIX/System/Library/LaunchDaemons/com.apple.lsd.plist ]]; then
+        db_inserts=:/usr/local/libexec/libapple-db-shim.dylib
+    fi
 }
 launch() {
     local name=$1 executable=$2 images=$3
@@ -27,7 +37,8 @@ launch() {
     local inserts=/usr/lib/libdarling_crash_trace.dylib:/usr/lib/libaqua-app-metadata-test.dylib
     trace_setup "$attempt_dir/trace" || return 1
     readback_setup "$attempt_dir"
-    inserts+=$trace_inserts$readback_inserts
+    database_setup
+    inserts+=$db_inserts$trace_inserts$readback_inserts
     echo "START $name"
     timeout -k 3 300 darling shell /usr/bin/env \
         STUB_VERBOSE=1 "SUGARPLUM_LOG=info${SUGARPLUM_HARNESS_APP_LOG:+,$SUGARPLUM_HARNESS_APP_LOG}" \
@@ -35,7 +46,7 @@ launch() {
         DYLD_SHARED_REGION=private "DYLD_SHARED_CACHE_DIR=/Volumes/SystemRoot$work/media/dyld" \
         "DARLING_DYLD_CACHE_PROBE_IMAGE=$images" OBJC_DISABLE_PREOPTIMIZATION=YES \
         "DYLD_INSERT_LIBRARIES=$inserts" ${trace_env[@]+"${trace_env[@]}"} "${readback_env[@]}" \
-        "$executable" -NSWindowHostsLayersInWindowServer NO "$@" </dev/null > "$attempt_dir/app.log" 2>&1 &
+        "$executable" -NSWindowHostsLayersInWindowServer NO -NSUseRemoteSavePanel NO "$@" </dev/null > "$attempt_dir/app.log" 2>&1 &
     app_pids+=("$!")
 }
 
@@ -59,13 +70,14 @@ start_desktop_client() {
     fi
     mkdir "$logs/$name"
     trace_setup "$logs/$name/trace" || return 1
+    database_setup
     darling shell /usr/bin/env "${diagnostics[@]}" "${os_log_env[@]}" "${readback_env[@]}" \
         DYLD_SHARED_REGION=private "DYLD_SHARED_CACHE_DIR=/Volumes/SystemRoot$work/media/dyld" \
         "DARLING_DYLD_CACHE_PROBE_IMAGE=$images" OBJC_DISABLE_PREOPTIMIZATION=YES \
-        "DYLD_INSERT_LIBRARIES=/usr/lib/libdarling_crash_trace.dylib:/usr/lib/libaqua-app-metadata-test.dylib$extra$trace_inserts$readback_inserts" \
+        "DYLD_INSERT_LIBRARIES=/usr/lib/libdarling_crash_trace.dylib:/usr/lib/libaqua-app-metadata-test.dylib$db_inserts$extra$trace_inserts$readback_inserts" \
         ${trace_env[@]+"${trace_env[@]}"} \
         "DARLING_DSMOS_KEY=$dsmos_key" "/System/Library/CoreServices/$name.app/Contents/MacOS/$name" \
-        -NSWindowHostsLayersInWindowServer NO -ApplePersistenceIgnoreState YES "$@" \
+        -NSWindowHostsLayersInWindowServer NO -NSUseRemoteSavePanel NO -ApplePersistenceIgnoreState YES "$@" \
         </dev/null > "$logs/$name/app.log" 2>&1 &
     echo "$!" > "$logs/$name/host.pid"
 }

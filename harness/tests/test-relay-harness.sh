@@ -147,7 +147,7 @@ finder=$here/sugarplum-vm-finder.sh
 order=$(grep -nE '^(apple_skylight_forget_windows|apple_skylight_keyboard_layout|relay_install|aqua_backend_enter|timeout -k 3 25 darling shell uname|relay_wait|aqua_check_binaries|timeout -k 3 "\$finder_timeout" darling shell) ?' "$finder" | sed -E 's/^[0-9]+:([a-z_]+).*/\1/' | xargs)
 [[ $order == 'apple_skylight_forget_windows apple_skylight_keyboard_layout relay_install aqua_backend_enter timeout relay_wait aqua_check_binaries timeout' ]] || fail "the order of the Finder runner's steps: $order"
 finder_launch=$(sed -n '/^timeout -k 3 "$finder_timeout"/,/^app=/p' "$finder")
-for each in '$logs/layer-readback.log' 'SUGARPLUM_LAYER_READBACK_SOCKET=/Volumes/SystemRoot$sock' '$trace_inserts:/usr/lib/libsugarplum-layer-readback.dylib:/usr/lib/libsugarplum-preference-access.dylib' 'DYLD_PRINT_LIBRARIES=1'; do
+for each in '$logs/layer-readback.log' 'SUGARPLUM_LAYER_READBACK_SOCKET=/Volumes/SystemRoot$sock' '$trace_inserts:/usr/lib/libsugarplum-layer-readback.dylib:/usr/lib/libsugarplum-preference-access.dylib:/usr/lib/libsugarplum-mounted-volumes.dylib' 'DYLD_PRINT_LIBRARIES=1'; do
     [[ $finder_launch == *"$each"* ]] || fail "Finder's launch line lacks $each"
 done
 # A static window has one frame on this path (sequence 1), so the alert is taken from its first frame at its place.
@@ -157,7 +157,7 @@ alert_frame='INFO x: window flushed pid=94 wid=107 pos=(510,148) size=260x284 ba
 [[ $(alert_in "$alert_frame") == 107 ]] || fail "the iCloud alert's only frame is not recognized"
 [[ -z $(alert_in "${alert_frame/510,148/0,0}" "${alert_frame/260x284/1280x800}") ]] || fail 'another window is taken for the iCloud alert'
 grep -q '^images+=:$apple_skylight$' "$finder" || fail "Finder does not get Apple's SkyLight"
-# launch() gives an app both libraries, last, and the readback library's socket and log.
+# launch() gives an app the three libraries, last, and the readback library's socket and log.
 launched() { # the command line it starts
     (
         probe=$tmp stage=$here sock=/run/ws.sock work=/w attempt_dir=$tmp/launched app_pids=()
@@ -172,9 +172,19 @@ launched() { # the command line it starts
     )
 }
 inserts=DYLD_INSERT_LIBRARIES=/usr/lib/libdarling_crash_trace.dylib:/usr/lib/libaqua-app-metadata-test.dylib
-for each in "$inserts:/usr/lib/libsugarplum-layer-readback.dylib:/usr/lib/libsugarplum-preference-access.dylib" \
+for each in "$inserts:/usr/lib/libsugarplum-layer-readback.dylib:/usr/lib/libsugarplum-preference-access.dylib:/usr/lib/libsugarplum-mounted-volumes.dylib" \
     SUGARPLUM_LAYER_READBACK_SOCKET=/Volumes/SystemRoot/run/ws.sock "SUGARPLUM_LAYER_READBACK_LOG_FILE=/Volumes/SystemRoot$tmp/launched/layer-readback.log"; do
     grep -qxF "$each" <<< "$(launched)" || fail "launch() lacks $each"
+done
+# With lsd's job in the prefix, and only then, it also gives an app the library for the LaunchServices database.
+if grep -q libapple-db-shim <<< "$(DPREFIX=$tmp/no-database launched)"; then fail 'launch() inserts the database library without a database'; fi
+mkdir -p "$tmp/database/System/Library/LaunchDaemons"
+echo job > "$tmp/database/System/Library/LaunchDaemons/com.apple.lsd.plist"
+grep -qxF "$inserts:/usr/local/libexec/libapple-db-shim.dylib:/usr/lib/libsugarplum-layer-readback.dylib:/usr/lib/libsugarplum-preference-access.dylib:/usr/lib/libsugarplum-mounted-volumes.dylib" \
+    <<< "$(DPREFIX=$tmp/database launched)" || fail 'launch() does not insert the database library with a database'
+# Every app draws its layers itself, and shows its save and open panels itself.
+for each in apps:2 dock:1 dock-launch:1 finder:1; do
+    [[ $(grep -c -e ' -NSWindowHostsLayersInWindowServer NO -NSUseRemoteSavePanel NO ' "$here/sugarplum-vm-${each%:*}.sh") == "${each#*:}" ]] || fail "sugarplum-vm-${each%:*}.sh starts an app without AppKit's two settings"
 done
 # The runners give the apps their layout before Darling's launchd is up.
 for runner in "$finder" "$here/sugarplum-vm-native-events.sh" "$here/sugarplum-vm-dock.sh"; do
@@ -192,7 +202,8 @@ done
 grep -q '^images+=.*:$apple_skylight$' "$dock" || fail "Dock does not get Apple's SkyLight"
 grep -q '^    launch "$name" "$exe" "$images:$apple_skylight" ' "$here/sugarplum-vm-lifecycle.sh" || fail "the lifecycle apps do not get Apple's SkyLight"
 finder_launch=$(sed -n '/^    timeout -k 3 240 darling shell/,/^    finder_host_pid=/p' "$here/sugarplum-vm-dock-launch.sh")
-for each in '$finder_dir/layer-readback.log' 'SUGARPLUM_LAYER_READBACK_SOCKET=/Volumes/SystemRoot$sock' '$trace_inserts:/usr/lib/libsugarplum-layer-readback.dylib:/usr/lib/libsugarplum-preference-access.dylib' 'DYLD_PRINT_LIBRARIES=1'; do
+grep -q '^    database_setup$' "$here/sugarplum-vm-dock-launch.sh" || fail 'dock-launch does not look for the LaunchServices database'
+for each in '$finder_dir/layer-readback.log' 'SUGARPLUM_LAYER_READBACK_SOCKET=/Volumes/SystemRoot$sock' '$db_inserts$trace_inserts:/usr/lib/libsugarplum-layer-readback.dylib:/usr/lib/libsugarplum-preference-access.dylib:/usr/lib/libsugarplum-mounted-volumes.dylib' 'DYLD_PRINT_LIBRARIES=1'; do
     [[ $finder_launch == *"$each"* ]] || fail "Finder's launch line in dock-launch lacks $each"
 done
 grep -q '^    finder_images=.*:$apple_skylight"$' "$here/sugarplum-vm-dock-launch.sh" || fail "Finder does not get Apple's SkyLight in dock-launch"
@@ -225,7 +236,7 @@ for each in "SUGARPLUM_LAYER_READBACK_SOCKET=/Volumes/SystemRoot/run/ws.sock" \
     "SUGARPLUM_LAYER_READBACK_LOG_FILE=/Volumes/SystemRoot$tmp/rbs-logs/calculator/layer-readback.log" \
     "SUGARPLUM_RBS_CHILD_LOG=/Volumes/SystemRoot$tmp/rbs-logs/calculator/app.log" \
     DYLD_PRINT_LIBRARIES=1 SUGARPLUM_LOG=info,sugarplum_layer_readback=debug \
-    "DYLD_INSERT_LIBRARIES=/usr/lib/libdarling_crash_trace.dylib:/usr/lib/libaqua-app-metadata-test.dylib:/usr/lib/libsugarplum-layer-readback.dylib:/usr/lib/libsugarplum-preference-access.dylib"; do
+    "DYLD_INSERT_LIBRARIES=/usr/lib/libdarling_crash_trace.dylib:/usr/lib/libaqua-app-metadata-test.dylib:/usr/local/libexec/libapple-db-shim.dylib:/usr/lib/libsugarplum-layer-readback.dylib:/usr/lib/libsugarplum-preference-access.dylib:/usr/lib/libsugarplum-mounted-volumes.dylib"; do
     grep -qxF "$each" <<< "$rbs_file" || fail "Calculator's environment lacks $each"
 done
 grep -qE "^DARLING_DYLD_CACHE_PROBE_IMAGE=.*:/A/One:/B/Two:$apple_images\$" <<< "$rbs_file" || fail "Calculator does not get Apple's SkyLight from RunningBoard"
@@ -451,6 +462,8 @@ list "$logs/aw-deadline.json" 300 106 true 601 491
 text_log > "$logs/windowserver.log"
 for each in layout-de textedit-windows; do
     use_mode "$each"
+    # textedit-windows closes the document, so it is judged by the list from right before that.
+    if [[ $each == textedit-windows ]]; then cp "$logs/aw-deadline.json" "$logs/aw-fonts-closed.json"; fi
     [[ $(window "${apps[0]}") == 'APPLE_SKYLIGHT_WINDOW app=textedit visible=yes drawn=yes frames=2 wid=106 size=601x491 ordered_in=yes onscreen=yes' ]] || fail "TextEdit's window line in $each: $(window "${apps[0]}")"
     [[ $(SUGARPLUM_HARNESS_CALCULATOR_CLICKS=1; result) == 'APPLE_SKYLIGHT_RESULT ok reasons=none' ]] || fail "TextEdit's result in $each: $(result)"
     [[ $(latency) == 'APPLE_SKYLIGHT_LATENCY pid=300 '* ]] || fail "TextEdit's latency in $each: $(latency)"

@@ -7,7 +7,12 @@
 #
 #   sugarplum-vm-window-state.py windows --pid PID FILE      one line per window of PID, front to back: `wid x y w h`
 #   sugarplum-vm-window-state.py present --wid WID --pid PID FILE   exit 0 if the window is one of PID's
-#   sugarplum-vm-window-state.py new --known "W1 W2" --pid PID FILE   PID's windows that are not in the known list
+#   sugarplum-vm-window-state.py new --known "W1 W2" [--size WxH] [--min-width W] [--on WID] --pid PID FILE
+#                                                            PID's windows that are not in the known list; exit 1 if there
+#                                                            is none. With --size only those of that size, give or take 4
+#                                                            points, with --min-width those at least that wide, and with
+#                                                            --on those that are where a sheet of the window WID is: their
+#                                                            top inside it, and centred on it, give or take 2 points
 #   sugarplum-vm-window-state.py above --wid WID --pid PID FILE     print the number of the app window (of any
 #                                                            process) directly above WID in the stacking order;
 #                                                            exit 1 if there is none or WID is not on screen
@@ -55,6 +60,21 @@ def contains(outer, inner):
     )
 
 
+def size(text):
+    width, _, height = text.partition("x")
+    return int(width), int(height)
+
+
+def is_size(win, wanted):
+    return all(abs(win["bounds"][side] - points) <= 4 for side, points in zip("wh", wanted))
+
+
+def is_sheet_of(win, parent):
+    a, b = win["bounds"], parent["bounds"]
+    off_centre = (2 * a["x"] + a["w"]) - (2 * b["x"] + b["w"])
+    return abs(off_centre) <= 4 and b["y"] <= a["y"] < b["y"] + b["h"]
+
+
 def main(argv):
     parser = argparse.ArgumentParser()
     parser.add_argument("command", choices=["windows", "present", "new", "above", "covered", "level", "front"])
@@ -62,6 +82,9 @@ def main(argv):
     parser.add_argument("file")
     parser.add_argument("--pid", type=int, help="required, except by front")
     parser.add_argument("--known", default="")
+    parser.add_argument("--size", type=size, metavar="WxH")
+    parser.add_argument("--min-width", type=int, default=0)
+    parser.add_argument("--on", type=int, metavar="WID")
     args = parser.parse_args(argv)
     if args.pid is None and args.command != "front":
         parser.error("this command needs --pid")
@@ -85,7 +108,12 @@ def main(argv):
         return 0
     if args.command == "new":
         known = {int(item) for item in args.known.split()}
-        fresh = [win for win in mine if win["number"] not in known]
+        fresh = [win for win in mine if win["number"] not in known and win["bounds"]["w"] >= args.min_width]
+        if args.size is not None:
+            fresh = [win for win in fresh if is_size(win, args.size)]
+        if args.on is not None:
+            parents = [win for win in mine if win["number"] == args.on]
+            fresh = [win for win in fresh if any(is_sheet_of(win, parent) for parent in parents)]
         for win in fresh:
             print(line(win))
         return 0 if fresh else 1

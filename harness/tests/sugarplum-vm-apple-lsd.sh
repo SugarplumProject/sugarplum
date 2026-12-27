@@ -11,21 +11,25 @@ probe=$stage/dist/experiments/big-sur-cache
 # Each mode assembles its own prefix from scratch with the layer it needs (sugarplum-vm-prefix.sh).
 prefix=$work/prefix-apple-session
 layer=base
+# 1 for a mode that also runs Big Sur's lsd, which keeps the LaunchServices database. The others have none.
+database=0
 case ${1:-native-events} in
     native-events|paired|calculator|layout-de|textedit-windows)
         # The daemon, its job and the shims are installed below, as for every other mode: an app in a prefix without them
         # would wait for launchservicesd forever.
         runner=native-events
+        layer=finder
         prefix=$work/prefix-apple-skylight
-        if [[ ${1:-native-events} != native-events ]]; then export SUGARPLUM_HARNESS_MODE=$1; fi ;;
+        if [[ ${1:-native-events} != native-events ]]; then export SUGARPLUM_HARNESS_MODE=$1; fi
+        # The open panel asks for the file extensions of TextEdit's types, which are in the database.
+        if [[ ${SUGARPLUM_HARNESS_MODE:-} == textedit-windows ]]; then database=1; fi ;;
     session) runner=session ;;
     db|icons|dock-launch|desktop)
         layer=finder
         prefix=$work/prefix-apple-$1
         if [[ $1 == desktop ]]; then set -- dock-launch; fi
         runner=dock
-        echo "7edf911d454f62118915abd889929affb2b4d4516b26022fadfdaf5ecaac97c9  $stage/apple-lsd/lsd" | sha256sum -c -
-        test -s "$stage/apple-lsd/com.apple.lsd.plist" ;;
+        database=1 ;;
     finder|finder-folder|finder-browse|menus|menu-perf|dock|lifecycle|bundles)
         layer=finder
         prefix=$work/prefix-apple-lsd-finder
@@ -33,8 +37,30 @@ case ${1:-native-events} in
         if [[ $1 == dock || $1 == lifecycle || $1 == bundles ]]; then runner=dock; fi ;;
     *) exit 2 ;;
 esac
+if [[ $database == 1 ]]; then
+    echo "7edf911d454f62118915abd889929affb2b4d4516b26022fadfdaf5ecaac97c9  $stage/apple-lsd/lsd" | sha256sum -c -
+    test -s "$stage/apple-lsd/com.apple.lsd.plist"
+fi
 daemon=$stage/apple-lsd/launchservicesd
 job=System/Library/LaunchDaemons/com.apple.coreservices.launchservicesd.plist
+lsd_job=${job%/*}/com.apple.lsd.plist
+# Take lsd's job, and its log, out of a prefix that an earlier run with the database used. Darling has no such job itself.
+remove_database_job() { # PREFIX
+    rm -f "$1/$lsd_job" "$1/var/log/apple-db.stderr"
+}
+# lsd registers the system's bundles only when it makes a new database, and the shim decides which of them it can read. So
+# discard a database that was made with another shim or another CoreTypes, which declares the system's file types, and keep
+# one that was made with the same. What it was made with is in a file next to the vault.
+discard_old_database() { # VAULT SHIM CORETYPES_INFO
+    local vault=$1 stamp=${1%/*}/sugarplum-database-inputs shim info inputs
+    shim=$(sha256sum < "$2") || return 1
+    info=$(sha256sum < "$3") || return 1
+    inputs="shim $shim"$'\n'"CoreTypes $info"
+    if [[ $(cat "$stamp" 2>/dev/null) == "$inputs" ]]; then return 0; fi
+    rm -f -- "$vault"/com.apple.LaunchServices-*.csstore
+    echo "$inputs" > "$stamp"
+    echo 'The LaunchServices database will be made anew: it was made with another shim or CoreTypes, or there is none'
+}
 for file in launchservicesd RunningBoard libapple-lsd-shim.dylib; do
     test -s "$stage/apple-lsd/$file" || { echo "Missing $file. Run just vm-stage." >&2; exit 1; }
 done
@@ -51,6 +77,7 @@ export DPREFIX=$prefix
 timeout -k 2 10 darling shutdown </dev/null >/dev/null 2>&1 || true
 # A run that was killed leaves the Mach relay's job behind. The runners that use the relay install it again.
 relay_uninstall "$prefix"
+if [[ $database == 0 ]]; then remove_database_job "$prefix"; fi
 rb=$prefix/System/Library/PrivateFrameworks/RunningBoard.framework/Versions/A
 mkdir -p "$rb"
 install -m 0755 "$stage/apple-lsd/RunningBoard" "$rb/RunningBoard"
@@ -95,29 +122,30 @@ for file in "$job" System/Library/CoreServices/launchservicesd "${wrapper#/}" "u
     [[ -s $prefix/$file ]] || { echo "ERROR: $prefix/$file is missing after the install; refusing to run" >&2; exit 1; }
 done
 if [[ $runner == session ]]; then exit 0; fi
-if [[ $runner != native-events ]]; then
-    if [[ $1 == db || $1 == icons || $1 == dock-launch ]]; then
-        # Use Big Sur's system job and the same cache selection as the process manager.
-        mkdir -p "$prefix/usr/libexec"
-        install -m 0755 "$stage/apple-lsd/lsd" "$prefix/usr/libexec/lsd"
-        install -m 0755 "$stage/apple-lsd/libapple-db-shim.dylib" "$prefix/usr/local/libexec/"
-        dbwrapper=/usr/local/libexec/apple-db.sh
-        sed '$d' "$prefix$wrapper" > "$prefix$dbwrapper"
-        # +[_LSDefaults userContainerURL] checks this before calling _dirhelper.
-        mkdir -p "$prefix/var/db/aqua-lsd"
-        # Big Sur __user_local_dirname(0, 0, ...) on the configured VM.
-        # Darwin's vault creation operation returns ENOTSUP on this prefix.
-        # Use a private ordinary directory for this isolated test database.
-        vault=$prefix/var/folders/zz/zyxvpxvq6csfxvn_n0000000000000/0/com.apple.LaunchServices.dv
-        [[ $(realpath -m "$vault") == "$vault" ]]
-        (umask 077; mkdir -p "$vault")
-        cat >> "$prefix$dbwrapper" <<'SH'
+if [[ $database == 1 ]]; then
+    # Use Big Sur's system job and the same cache selection as the process manager.
+    mkdir -p "$prefix/usr/libexec"
+    install -m 0755 "$stage/apple-lsd/lsd" "$prefix/usr/libexec/lsd"
+    install -m 0755 "$stage/apple-lsd/libapple-db-shim.dylib" "$prefix/usr/local/libexec/"
+    dbwrapper=/usr/local/libexec/apple-db.sh
+    sed '$d' "$prefix$wrapper" > "$prefix$dbwrapper"
+    # +[_LSDefaults userContainerURL] checks this before calling _dirhelper.
+    mkdir -p "$prefix/var/db/aqua-lsd"
+    # Big Sur __user_local_dirname(0, 0, ...) on the configured VM.
+    # Darwin's vault creation operation returns ENOTSUP on this prefix.
+    # Use a private ordinary directory for this isolated test database.
+    vault=$prefix/var/folders/zz/zyxvpxvq6csfxvn_n0000000000000/0/com.apple.LaunchServices.dv
+    [[ $(realpath -m "$vault") == "$vault" ]]
+    (umask 077; mkdir -p "$vault")
+    discard_old_database "$vault" "$prefix/usr/local/libexec/libapple-db-shim.dylib" \
+        "$prefix/System/Library/CoreServices/CoreTypes.bundle/Contents/Info.plist"
+    cat >> "$prefix$dbwrapper" <<'SH'
 export DYLD_INSERT_LIBRARIES=$DYLD_INSERT_LIBRARIES:/usr/local/libexec/libapple-db-shim.dylib
 export LS_DATABASE_DIR=/var/db/aqua-lsd
 exec /usr/libexec/lsd runAsRoot
 SH
-        rm -f "$prefix/var/log/apple-db.stderr"
-        python3 -I - "$stage/apple-lsd/com.apple.lsd.plist" "$prefix/${job%/*}/com.apple.lsd.plist" "$dbwrapper" <<'PY'
+    rm -f "$prefix/var/log/apple-db.stderr"
+    python3 -I - "$stage/apple-lsd/com.apple.lsd.plist" "$prefix/$lsd_job" "$dbwrapper" <<'PY'
 import plistlib, sys
 source, target, wrapper = sys.argv[1:]
 with open(source, "rb") as f:
@@ -128,16 +156,16 @@ job["StandardOutPath"] = job["StandardErrorPath"] = "/var/log/apple-db.stderr"
 with open(target, "wb") as f:
     plistlib.dump(job, f)
 PY
-        chmod 644 "$prefix/${job%/*}/com.apple.lsd.plist"
-        if [[ $1 == icons || $1 == dock-launch ]]; then
-            bash "$stage/sugarplum-vm-icons.sh" "$prefix$wrapper"
-            if [[ $1 == dock-launch ]]; then
-                test -s "$stage/apple-lsd/libapple-dock-prefs-shim.dylib"
-                install -m 0755 "$stage/apple-lsd/libapple-dock-prefs-shim.dylib" "$prefix/usr/local/libexec/libapple-dock-prefs-shim.dylib"
-                test -s "$stage/apple-lsd/sugarplum-runningboardd"
-                install -m 0755 "$stage/apple-lsd/sugarplum-runningboardd" "$prefix/usr/local/libexec/sugarplum-runningboardd"
-                rm -f "$prefix/var/log/apple-runningboardd.stderr"
-                python3 -I - /usr/local/libexec/darling/System/Library/LaunchDaemons/com.apple.runningboard.plist "$prefix/System/Library/LaunchDaemons/com.apple.runningboard.plist" <<'PY'
+    chmod 644 "$prefix/$lsd_job"
+    if [[ ${1:-} == icons || ${1:-} == dock-launch ]]; then
+        bash "$stage/sugarplum-vm-icons.sh" "$prefix$wrapper"
+        if [[ $1 == dock-launch ]]; then
+            test -s "$stage/apple-lsd/libapple-dock-prefs-shim.dylib"
+            install -m 0755 "$stage/apple-lsd/libapple-dock-prefs-shim.dylib" "$prefix/usr/local/libexec/libapple-dock-prefs-shim.dylib"
+            test -s "$stage/apple-lsd/sugarplum-runningboardd"
+            install -m 0755 "$stage/apple-lsd/sugarplum-runningboardd" "$prefix/usr/local/libexec/sugarplum-runningboardd"
+            rm -f "$prefix/var/log/apple-runningboardd.stderr"
+            python3 -I - /usr/local/libexec/darling/System/Library/LaunchDaemons/com.apple.runningboard.plist "$prefix/System/Library/LaunchDaemons/com.apple.runningboard.plist" <<'PY'
 import plistlib, sys
 source, target = sys.argv[1:]
 with open(source, "rb") as f:
@@ -150,10 +178,11 @@ job["StandardOutPath"] = job["StandardErrorPath"] = "/var/log/apple-runningboard
 with open(target, "wb") as f:
     plistlib.dump(job, f)
 PY
-                chmod 644 "$prefix/System/Library/LaunchDaemons/com.apple.runningboard.plist"
-            fi
+            chmod 644 "$prefix/System/Library/LaunchDaemons/com.apple.runningboard.plist"
         fi
     fi
+fi
+if [[ $runner != native-events ]]; then
     if [[ $1 == bundles || $1 == db || $1 == icons || $1 == dock-launch ]]; then
         # Dock resolves application URLs inside the prefix. Never overwrite
         # an existing bundle or follow a symlink into another installation.

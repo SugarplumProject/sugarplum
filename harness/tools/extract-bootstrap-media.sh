@@ -77,6 +77,9 @@ framework_pattern() {
         'Frameworks/CoreText.framework|A' \
         'Frameworks/CoreGraphics.framework|A' \
         'PrivateFrameworks/UIFoundation.framework|A' \
+        'PrivateFrameworks/FinderKit.framework|A' \
+        'PrivateFrameworks/DesktopServicesPriv.framework|A' \
+        'PrivateFrameworks/Sharing.framework|A' \
         'Frameworks/CoreFoundation.framework|A' \
         'Frameworks/Foundation.framework|C' \
         'Frameworks/ApplicationServices.framework/Versions/A/Frameworks/ATS.framework|A'; do
@@ -110,6 +113,9 @@ ui_ready() {
         "$r/$lib/Frameworks/CoreText.framework/Versions/A/Resources" \
         "$r/$lib/Frameworks/CoreGraphics.framework/Versions/A/Resources" \
         "$r/$lib/PrivateFrameworks/UIFoundation.framework/Versions/A/Resources" \
+        "$r/$lib/PrivateFrameworks/FinderKit.framework/Versions/A/Resources" \
+        "$r/$lib/PrivateFrameworks/DesktopServicesPriv.framework/Versions/A/Resources" \
+        "$r/$lib/PrivateFrameworks/Sharing.framework/Versions/A/Resources" \
         "$r/$lib/Frameworks/CoreFoundation.framework/Versions/A/Resources" \
         "$r/$lib/Frameworks/Foundation.framework/Versions/C/Resources" \
         "$r/$lib/Frameworks/ApplicationServices.framework/Versions/A/Frameworks/ATS.framework/Versions/A/Support" \

@@ -245,10 +245,11 @@ aqua_prefix_overlays() {
     local eligibility=$o/usr/lib/system/libsystem_eligibility.dylib
     if [[ $1 == finder ]]; then eligibility=$aqua_prefix_boot/finder-overlay/libsystem_eligibility.dylib; fi
     # Readback (rust/crates/layer-readback) is for the apps' pixels, preference access (compat/src/preference_access.c) for their
-    # keyboard layout.
+    # keyboard layout, and mounted volumes (compat/src/mounted_volumes.c) for the save and open panels and Finder.
     printf '%s|%s|%s\n' \
         "$o/usr/lib/libsugarplum-layer-readback.dylib" usr/lib/libsugarplum-layer-readback.dylib 0755 \
         "$o/usr/lib/libsugarplum-preference-access.dylib" usr/lib/libsugarplum-preference-access.dylib 0755 \
+        "$o/usr/lib/libsugarplum-mounted-volumes.dylib" usr/lib/libsugarplum-mounted-volumes.dylib 0755 \
         "$o/usr/lib/libdarling_crash_trace.dylib" usr/lib/libdarling_crash_trace.dylib 0755 \
         "$o/usr/lib/libaqua-app-metadata-test.dylib" usr/lib/libaqua-app-metadata-test.dylib 0755 \
         "$eligibility" usr/lib/system/libsystem_eligibility.dylib 0755

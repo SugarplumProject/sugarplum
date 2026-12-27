@@ -4,7 +4,7 @@
 
 **But** on our Linux development VM, you can log in to Finder and the Dock, launch Calculator and switch between apps.
 
-_Last updated: December 15, 2026._
+_Last updated: December 27, 2026._
 
 ## What is this?
 
@@ -26,7 +26,7 @@ Sugarplum is an attempt to use the macOS desktop on a Linux computer. The apps a
 All of this has been checked on one virtual machine running Debian 13.
 
 - **Calculator** opens and does sums.
-- **TextEdit** opens, accepts typing, resizes and closes.
+- **TextEdit** opens, accepts typing, resizes and closes. Closing an edited document asks whether to keep it, and “Delete” discards it. ⌘O shows the open panel with your folders. Saving a file and opening one from the panel are untested.
 - **Finder** opens a folder, shows what's in it, and lets you select and move around.
 - **Dock** shows up, launches Calculator, and brings it back after you switch to Finder.
 - **Menu bar** follows the app you're using, and menu commands work in Finder, TextEdit and Calculator.
@@ -36,11 +36,11 @@ All of this has been checked on one virtual machine running Debian 13.
 
 ## What doesn't work yet
 
-- **Desktop polish.** Finder shows an iCloud warning at login.
+- **Desktop polish.** Finder shows an iCloud warning at login, and so does the first save or open panel in each app. The “Save” button in the panel is there but invisible.
 - **Installing it.** Setting it up takes developer work.
 - **Real computers.** The desktop hasn't been tested outside the virtual machine.
 - **Display settings.** You can't yet choose a fractional scale such as 1.5× in the Displays pane.
-- **Finder icons.** Finder shows placeholder icons for text files and lists iCloud Drive twice.
+- **Finder icons.** Text files have no visible icon in Finder, and it lists iCloud Drive twice.
 - **Most other apps and system features.** If it isn't listed under "What works today", assume it doesn't.
 
 ## When does the answer change?
