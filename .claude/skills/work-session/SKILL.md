@@ -87,7 +87,7 @@ The [roles](../../../AGENTS.md#agent-roles-orchestrator--coder) say who writes t
 ## 6. Test and review
 
 - Offline checks, then the **smallest** set of VM modes that covers the change ([rules](../../../AGENTS.md#vm-test-constraints)).
-- **The VM is shared by all worktrees and nothing locks it.** Before a run, run `sugarplum-vm-gc.sh` on it without `--apply`: it prints "VM in use" and the processes if somebody is. Then wait or ask. This can still miss a session that is about to start one.
+- **The VM is shared by all worktrees, and one run at a time can use it.** `just vm-test` takes its [lock](../../../docs/VM_TESTING.md) and stops if another session has it, and says which. Then wait with `SUGARPLUM_HARNESS_VM_LOCK_WAIT=SECONDS`, or ask. Start other commands on the VM with `just vm-run`.
 - Run the Done test. Quote the `BINARIES` line, the thermal state and the result. Say what did not run.
 - One review by an agent that didn't write the code. Give it the diff and the contract, not your opinion. For Rust, also have the diff checked against [`RUST_STYLE.md`](https://github.com/SugarplumProject/rust/blob/main/docs/RUST_STYLE.md), with the `rust-style-checker` agent if you have it. Fix what is real, and run the affected checks again.
 - Copy the evidence to `logs/vm/` in the **main checkout**. The worktree's own `logs/` goes away with it.
