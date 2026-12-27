@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # VM side: garbage collection for ~/sugarplum-work and our files in /tmp. Lists what it would delete;
-# --apply deletes it and refuses while a VM run, compositor or darlingserver is live.
+# --apply deletes it and refuses while a VM run, compositor or darlingserver is live, or somebody else has the VM's lock
+# (harness/vm/vm-lock.sh), which it takes itself unless `just vm-run` started it.
 #   bash ~/sugarplum-work/stage/sugarplum-vm-gc.sh [--apply]
 # Removed: run logs beyond the newest SUGARPLUM_HARNESS_GC_KEEP_RUNS (5) of each kind and older than
 # SUGARPLUM_HARNESS_GC_AGE_HOURS (24), prefix copies left inside run logs, Darwin system logs inside prefixes,
@@ -23,6 +24,21 @@ age_hours=${SUGARPLUM_HARNESS_GC_AGE_HOURS:-24}
 # Prefixes the runners reuse. Add a runner's new prefix here.
 keep_prefixes=' calculator-vm finder-diag apple-session apple-lsd-finder apple-db apple-icons apple-dock-launch apple-desktop memory-entry mach-relay apple-skylight '
 [[ -d $work/logs ]] || { echo "No run logs in $work" >&2; exit 1; }
+
+if ((apply)); then
+    lock=$HOME/.sugarplum-vm.lock
+    exec 8>>"$lock"
+    if flock -n 8; then
+        printf -- '-\tagent=%s\tcommand=sugarplum-vm-gc.sh --apply\tstarted=%s\n' "${USER:-unknown}" "$(date -u +%Y-%m-%dT%H:%M:%SZ)" > "$lock"
+    else
+        IFS=$'\t' read -r token holder < "$lock"
+        if [[ -z ${SUGARPLUM_HARNESS_VM_LOCK_TOKEN:-} || $token != "$SUGARPLUM_HARNESS_VM_LOCK_TOKEN" ]]; then
+            echo "VM in use by ${holder//$'\t'/, }."
+            echo 'Nothing deleted. Run again after it finishes.' >&2
+            exit 3
+        fi
+    fi
+fi
 
 processes=$(ps -A -o args=)
 busy=$(grep -E 'sugarplum-vm-[a-z-]+\.(sh|py)|(^|/)darlingserver |/sugarplum-windowserver |/sugarplum-session' <<<"$processes" |

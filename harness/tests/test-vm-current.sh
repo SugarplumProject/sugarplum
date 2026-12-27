@@ -94,7 +94,11 @@ if [[ -e $T/vm-down ]]; then exit 255; fi
 echo "${1:0:60}" | head -1 >> "$T/ssh"
 cd "$T/vm" && HOME=$T/vm PATH=$T/vmbin:$PATH exec bash -c "$*"
 SH
-printf '#!/bin/sh\nshift\nexec "$@"\n' > "$T/vmbin/flock"
+# `flock FILE COMMAND` and `flock -n FD`: nobody else is on this VM (test-vm-lock.sh tests the lock), and it has no processes.
+printf '#!/bin/sh\nif [ "$1" = -n ]; then exit 0; fi\nshift\nexec "$@"\n' > "$T/vmbin/flock"
+printf '#!/bin/sh\n' > "$T/vmbin/ps"
+# macOS has no /proc, where a run reads its start time.
+printf '#!/bin/sh\ncase $1 in /proc/*) ;; *) exec /bin/cat "$@" ;; esac\n' > "$T/vmbin/cat"
 # The Darling files of the manifest are absolute: look for them in $T/vmroot.
 cat > "$T/vmbin/sha256sum" <<SH
 #!/usr/bin/env bash
@@ -141,7 +145,7 @@ staged() { sed -n 's/^\[.*\] staging ~\///p' "$T/out" | sed 's|.*/||' | sort | p
 said() { grep -qF -- "$1" "$T/out"; }
 ran() { ((status == 0)) && said 'RAN native-events'; }
 # The run stopped before the test: the runner's command never reached the VM.
-stopped() { ((status != 0)) && ! grep -q '^export SUGARPLUM_HARNESS' "$T/ssh"; }
+stopped() { ((status != 0)) && ! grep -q '^export SUGARPLUM_HARNESS_VM_LOCK_TOKEN=' "$T/ssh"; }
 ws=$vm/sugarplum-work/bin/sugarplum-windowserver
 all='apple-db apple-filecoordination apple-icons apple-lsd apple-lsd-list dyld-cache-probe finder mach-o overlays probes windowserver'
 
@@ -164,9 +168,9 @@ if grep -rq "pass'word\|vm-askpass" "$vm/logs"; then fail 'the logs mention the 
 [[ -z $(find "$vm" -name '.incoming*') && ! -e $r/target/vm-stage/manifest.sha256.files ]] || fail 'temporary files are left'
 
 vm_test
-ran && [[ -z $(builds) && -z $(staged) && $(wc -l < "$T/ssh") -eq 2 ]] || fail "a current tree: built '$(builds)', staged '$(staged)', $(wc -l < "$T/ssh") ssh calls"
+ran && [[ -z $(builds) && -z $(staged) && $(wc -l < "$T/ssh") -eq 3 ]] || fail "a current tree: built '$(builds)', staged '$(staged)', $(wc -l < "$T/ssh") ssh calls"
 run "$r/harness/vm/vm-stage.sh"
-((status == 0)) && [[ -z $(builds) && $(wc -l < "$T/ssh") -eq 1 ]] || fail 'vm-stage on a current tree'
+((status == 0)) && [[ -z $(builds) && $(wc -l < "$T/ssh") -eq 2 ]] || fail 'vm-stage on a current tree'
 
 echo changed >> "$r/docs/a.md"
 echo '# changed' >> "$r/harness/tests/sugarplum-vm-a.py"
@@ -280,7 +284,7 @@ stopped && said 'compat is not checked out; run git submodule update --init' || 
 mv "$T/compat.git" "$r/compat/.git"
 touch "$T/vm-down"
 vm_test
-stopped && said 'could not check the files on the VM' || fail 'an unreachable VM'
+stopped && said 'Could not lock the VM over ssh' || fail 'an unreachable VM'
 rm "$T/vm-down"
 
 # --- the proof of the run -------------------------------------------------------------------------------------------
