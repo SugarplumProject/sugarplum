@@ -150,6 +150,10 @@ cleanup() {
             tail -c "+$((offset + 1))" "$trace" | grep -ai iconservices > "$logs/icons.log"
         fi
         cp "$DPREFIX/var/log/apple-db.stderr" "$logs/apple-db.stderr" || rc=1
+        # launchd makes it when an app first needs the daemon.
+        if [[ -f $DPREFIX/var/log/apple-filecoordination.stderr ]]; then
+            cp "$DPREFIX/var/log/apple-filecoordination.stderr" "$logs/" || rc=1
+        fi
         tail -c "+$((offset + 1))" "$trace" | grep -aE '\[(lsd|Dock|apple-db-query) \(' > "$logs/db-trace.log" || rc=1
         if [[ ${dock_mode:-} == dock-launch ]]; then
             tail -c "+$((offset + 1))" "$trace" | grep -aiE 'RunningBoard|RBSLaunch|LSOpen|executeLaunch' > "$logs/launch-trace.log" || true

@@ -7,8 +7,9 @@
 #  2. sugarplum-vm-thermal.sh: the `THERMAL ... host_thermal=` line, with and without the stream;
 #  3. sugarplum-vm-apple-skylight.py and .sh, and their use in sugarplum-vm-native-events.sh: `drawn=` and
 #     `APPLE_SKYLIGHT_RESULT` with its startup and menu reasons, removing the saved window state inside the prefix only, and
-#     the compositor-exit step; layout-de's check of the typed text; and paired's result line, its front-window and menu
-#     checks and its list labels;
+#     the compositor-exit step; layout-de's check of the typed text; paired's result line, its front-window and menu
+#     checks and its list labels; and textedit-windows' checks of the windows and the file when it saves and opens one, and
+#     that cleanup() removes that file and no other;
 #  4. sugarplum-vm-memory-entry.sh with a fake `darling` and probe: a Darling that does not boot, or a host file without
 #     pattern B, fails the run.
 # Needs Bash 5.
@@ -147,7 +148,7 @@ finder=$here/sugarplum-vm-finder.sh
 order=$(grep -nE '^(apple_skylight_forget_windows|apple_skylight_keyboard_layout|relay_install|aqua_backend_enter|timeout -k 3 25 darling shell uname|relay_wait|aqua_check_binaries|timeout -k 3 "\$finder_timeout" darling shell) ?' "$finder" | sed -E 's/^[0-9]+:([a-z_]+).*/\1/' | xargs)
 [[ $order == 'apple_skylight_forget_windows apple_skylight_keyboard_layout relay_install aqua_backend_enter timeout relay_wait aqua_check_binaries timeout' ]] || fail "the order of the Finder runner's steps: $order"
 finder_launch=$(sed -n '/^timeout -k 3 "$finder_timeout"/,/^app=/p' "$finder")
-for each in '$logs/layer-readback.log' 'SUGARPLUM_LAYER_READBACK_SOCKET=/Volumes/SystemRoot$sock' '$trace_inserts:/usr/lib/libsugarplum-layer-readback.dylib:/usr/lib/libsugarplum-preference-access.dylib:/usr/lib/libsugarplum-mounted-volumes.dylib' 'DYLD_PRINT_LIBRARIES=1'; do
+for each in '$logs/layer-readback.log' 'SUGARPLUM_LAYER_READBACK_SOCKET=/Volumes/SystemRoot$sock' '$trace_inserts:/usr/lib/libsugarplum-layer-readback.dylib:/usr/lib/libsugarplum-preference-access.dylib:/usr/lib/libsugarplum-mounted-volumes.dylib:/usr/lib/libsugarplum-software-opencl.dylib:/usr/lib/libsugarplum-system-gaps.dylib' 'DYLD_PRINT_LIBRARIES=1'; do
     [[ $finder_launch == *"$each"* ]] || fail "Finder's launch line lacks $each"
 done
 # A static window has one frame on this path (sequence 1), so the alert is taken from its first frame at its place.
@@ -172,7 +173,7 @@ launched() { # the command line it starts
     )
 }
 inserts=DYLD_INSERT_LIBRARIES=/usr/lib/libdarling_crash_trace.dylib:/usr/lib/libaqua-app-metadata-test.dylib
-for each in "$inserts:/usr/lib/libsugarplum-layer-readback.dylib:/usr/lib/libsugarplum-preference-access.dylib:/usr/lib/libsugarplum-mounted-volumes.dylib" \
+for each in "$inserts:/usr/lib/libsugarplum-layer-readback.dylib:/usr/lib/libsugarplum-preference-access.dylib:/usr/lib/libsugarplum-mounted-volumes.dylib:/usr/lib/libsugarplum-software-opencl.dylib:/usr/lib/libsugarplum-system-gaps.dylib" \
     SUGARPLUM_LAYER_READBACK_SOCKET=/Volumes/SystemRoot/run/ws.sock "SUGARPLUM_LAYER_READBACK_LOG_FILE=/Volumes/SystemRoot$tmp/launched/layer-readback.log"; do
     grep -qxF "$each" <<< "$(launched)" || fail "launch() lacks $each"
 done
@@ -180,7 +181,7 @@ done
 if grep -q libapple-db-shim <<< "$(DPREFIX=$tmp/no-database launched)"; then fail 'launch() inserts the database library without a database'; fi
 mkdir -p "$tmp/database/System/Library/LaunchDaemons"
 echo job > "$tmp/database/System/Library/LaunchDaemons/com.apple.lsd.plist"
-grep -qxF "$inserts:/usr/local/libexec/libapple-db-shim.dylib:/usr/lib/libsugarplum-layer-readback.dylib:/usr/lib/libsugarplum-preference-access.dylib:/usr/lib/libsugarplum-mounted-volumes.dylib" \
+grep -qxF "$inserts:/usr/local/libexec/libapple-db-shim.dylib:/usr/lib/libsugarplum-layer-readback.dylib:/usr/lib/libsugarplum-preference-access.dylib:/usr/lib/libsugarplum-mounted-volumes.dylib:/usr/lib/libsugarplum-software-opencl.dylib:/usr/lib/libsugarplum-system-gaps.dylib" \
     <<< "$(DPREFIX=$tmp/database launched)" || fail 'launch() does not insert the database library with a database'
 # Every app draws its layers itself, and shows its save and open panels itself.
 for each in apps:2 dock:1 dock-launch:1 finder:1; do
@@ -203,7 +204,7 @@ grep -q '^images+=.*:$apple_skylight$' "$dock" || fail "Dock does not get Apple'
 grep -q '^    launch "$name" "$exe" "$images:$apple_skylight" ' "$here/sugarplum-vm-lifecycle.sh" || fail "the lifecycle apps do not get Apple's SkyLight"
 finder_launch=$(sed -n '/^    timeout -k 3 240 darling shell/,/^    finder_host_pid=/p' "$here/sugarplum-vm-dock-launch.sh")
 grep -q '^    database_setup$' "$here/sugarplum-vm-dock-launch.sh" || fail 'dock-launch does not look for the LaunchServices database'
-for each in '$finder_dir/layer-readback.log' 'SUGARPLUM_LAYER_READBACK_SOCKET=/Volumes/SystemRoot$sock' '$db_inserts$trace_inserts:/usr/lib/libsugarplum-layer-readback.dylib:/usr/lib/libsugarplum-preference-access.dylib:/usr/lib/libsugarplum-mounted-volumes.dylib' 'DYLD_PRINT_LIBRARIES=1'; do
+for each in '$finder_dir/layer-readback.log' 'SUGARPLUM_LAYER_READBACK_SOCKET=/Volumes/SystemRoot$sock' '$db_inserts$trace_inserts:/usr/lib/libsugarplum-layer-readback.dylib:/usr/lib/libsugarplum-preference-access.dylib:/usr/lib/libsugarplum-mounted-volumes.dylib:/usr/lib/libsugarplum-software-opencl.dylib:/usr/lib/libsugarplum-system-gaps.dylib' 'DYLD_PRINT_LIBRARIES=1'; do
     [[ $finder_launch == *"$each"* ]] || fail "Finder's launch line in dock-launch lacks $each"
 done
 grep -q '^    finder_images=.*:$apple_skylight"$' "$here/sugarplum-vm-dock-launch.sh" || fail "Finder does not get Apple's SkyLight in dock-launch"
@@ -236,7 +237,7 @@ for each in "SUGARPLUM_LAYER_READBACK_SOCKET=/Volumes/SystemRoot/run/ws.sock" \
     "SUGARPLUM_LAYER_READBACK_LOG_FILE=/Volumes/SystemRoot$tmp/rbs-logs/calculator/layer-readback.log" \
     "SUGARPLUM_RBS_CHILD_LOG=/Volumes/SystemRoot$tmp/rbs-logs/calculator/app.log" \
     DYLD_PRINT_LIBRARIES=1 SUGARPLUM_LOG=info,sugarplum_layer_readback=debug \
-    "DYLD_INSERT_LIBRARIES=/usr/lib/libdarling_crash_trace.dylib:/usr/lib/libaqua-app-metadata-test.dylib:/usr/local/libexec/libapple-db-shim.dylib:/usr/lib/libsugarplum-layer-readback.dylib:/usr/lib/libsugarplum-preference-access.dylib:/usr/lib/libsugarplum-mounted-volumes.dylib"; do
+    "DYLD_INSERT_LIBRARIES=/usr/lib/libdarling_crash_trace.dylib:/usr/lib/libaqua-app-metadata-test.dylib:/usr/local/libexec/libapple-db-shim.dylib:/usr/lib/libsugarplum-layer-readback.dylib:/usr/lib/libsugarplum-preference-access.dylib:/usr/lib/libsugarplum-mounted-volumes.dylib:/usr/lib/libsugarplum-software-opencl.dylib:/usr/lib/libsugarplum-system-gaps.dylib"; do
     grep -qxF "$each" <<< "$rbs_file" || fail "Calculator's environment lacks $each"
 done
 grep -qE "^DARLING_DYLD_CACHE_PROBE_IMAGE=.*:/A/One:/B/Two:$apple_images\$" <<< "$rbs_file" || fail "Calculator does not get Apple's SkyLight from RunningBoard"
@@ -820,17 +821,127 @@ grep -A3 '^if ((failed_checks)); then' "$native" | grep -q 'exit 1' || fail 'the
 labels=$(sed -nE 's/^ *(check_front|check_menu) ([a-z-]+) .*/\2/p' "$native")
 [[ $(wc -l <<< "$labels") -ge 7 ]] || fail "did not find the runner's list labels: $labels"
 while read -r label; do ((${#label} <= 15)) || fail "the list label $label is too long"; done <<< "$labels"
-# TextEdit autosaves unsaved text when it is deactivated, and fails (#105): the runner undoes the typing right before the
-# first switch to Calculator, and does not switch any more once it has typed again (the caps-lock step).
+# paired leaves TextEdit once with unsaved text, which TextEdit then saves by itself (#105). It undoes that text when it is back
+# there, and what it types later right before it closes the window, which would show a save panel otherwise.
 paired_steps=$(sed -n '/^# --- paired/,$p' "$native")
-[[ $(grep -B1 -m1 '^raise_calculator$' <<< "$paired_steps" | head -1) == 'keys 125 44 -44 -125' ]] || fail 'the runner raises Calculator over unsaved text in TextEdit'
-if sed '1,/^check_front caps-lock /d' <<< "$paired_steps" | grep -q raise_calculator; then fail 'the runner raises Calculator after the last typing in TextEdit'; fi
-[[ $(grep -c '^raise_calculator$' <<< "$paired_steps") == 2 ]] || fail 'the paired steps were not found in the runner'
+paired_undo=$(grep -oE '^(aqua_input 18 keys |raise_calculator$|check_front pair-text |keys 125 44 -44 -125$|check_front caps-lock |mouse 132,68$)' <<< "$paired_steps" | sed 's/^check_front //; s/^keys 125 44.*/undo/; s/ .*//' | xargs)
+[[ $paired_undo == 'aqua_input raise_calculator pair-text undo raise_calculator caps-lock undo mouse' ]] || fail "paired undoes its typing in TextEdit elsewhere: $paired_undo"
 # Both apps run with Apple's SkyLight in their image list, in every mode.
 [[ $(grep -E '^    start_ready (calculator|textedit) ' "$native" | grep -c ':\$apple_skylight" ') == 2 && $(grep -c 'start_ready [ct]' "$native") == 2 ]] || fail "the native runner starts an app without Apple's SkyLight"
 # textedit-windows stops KDE from taking Cmd+T on winit, and cleanup() gives the shortcuts back on every exit path.
 grep -B1 '^        block_kde_shortcuts true' "$native" | grep -q 'kde_shortcuts_need_restore=1' || fail 'the runner blocks the KDE shortcuts before it notes that it must restore them'
 sed -n '/^cleanup() {/,/^}/p' "$native" | grep -q 'restore_kde_shortcuts' || fail 'the runner does not restore the KDE shortcuts in cleanup()'
+# textedit-windows saves a file in the home folder. It claims a path that is free and nothing else, and cleanup() moves that one
+# file to the logs.
+eval "$(sed -n '/^claim_saved_file() {/,/^}/p; /^saved_file_has() {/,/^}/p; /^remove_saved_file() {/,/^}/p' "$native")"
+saved=$tmp/saved\ home
+logs=$tmp/saved-logs
+mkdir "$saved" "$logs"
+saved_file=
+echo mine > "$saved/taken.rtf"
+ln -s "$saved/nothing" "$saved/link.rtf"
+for path in taken link; do
+    if claim_saved_file "$saved/$path.rtf"; then fail "claimed the existing $path.rtf"; fi
+    [[ -z $saved_file ]] || fail "a refused claim of $path.rtf set the file to remove"
+done
+remove_saved_file || fail 'nothing to remove is a failure'
+[[ -f $saved/taken.rtf && -L $saved/link.rtf ]] || fail "a file that is not the run's was removed"
+if saved_file_has ''; then fail 'no claimed file has a text'; fi
+claim_saved_file "$saved/new.rtf" || fail 'a free path was refused'
+if saved_file_has one 2> /dev/null; then fail 'a missing file has a text'; fi
+remove_saved_file || fail 'a file that was never saved is a failure'
+printf '%s\n' '{\rtf1 twoone}' > "$saved/new.rtf"
+echo other > "$saved/new.rtf.bak"
+saved_file_has one || fail 'the text was not found'
+saved_file_has one two || fail 'the two texts were not found'
+if saved_file_has one three; then fail 'one of two texts is enough'; fi
+remove_saved_file || fail 'the saved file was not removed'
+[[ ! -e $saved/new.rtf && $(cat "$logs/new.rtf") == '{\rtf1 twoone}' ]] || fail 'the saved file was not moved to the logs'
+[[ -f $saved/taken.rtf && -L $saved/link.rtf && -f $saved/new.rtf.bak ]] || fail 'another file was removed'
+# It goes also if it cannot be kept, which fails the run.
+echo again > "$saved/new.rtf"
+if logs=$tmp/no-such-logs remove_saved_file 2> /dev/null; then fail 'a file without evidence passed'; fi
+[[ ! -e $saved/new.rtf ]] || fail 'the file stayed because it could not be kept'
+# Only after Darling is gone, and before anything in cleanup() that can end it early.
+cleanup_steps=$(sed -n '/^cleanup() {/,/^}/p' "$native" | grep -oE 'darling shutdown|^    remove_saved_file \|\| |^    rmdir ' | xargs)
+[[ $cleanup_steps == 'darling shutdown remove_saved_file || rmdir' ]] || fail "cleanup() does not remove the saved file in time: $cleanup_steps"
+[[ $(grep -c 'claim_saved_file "\$HOME/\$file_name.rtf" || step_fail ' "$native") == 1 ]] || fail 'the runner does not stop when the file it would save exists'
+
+# Its window checks, with the real reader.
+for name in wstate save_state only_window no_windows document_appeared alert_appeared save_panel_appeared only_sheet; do
+    body=$(sed -n "/^    $name() {/,/^    }/p" "$native")
+    [[ -n $body ]] || fail "$name() was not found in the runner"
+    eval "$body"
+done
+wl_file=$tmp/windows.json text_pid=34 doc_wid=1 sheet_wid=2 panel_wid=3 saved_file=$saved/new.rtf
+fetch_windows() { [[ -s $wl_file ]]; }
+windows_are() { # "WID X Y W H"...
+    local each wid x y w h all=
+    for each in "$@"; do
+        read -r wid x y w h <<< "$each"
+        all+="${all:+,}{\"number\":$wid,\"owner_pid\":34,\"level\":0,\"tier\":\"below_dock\",\"ordered_in\":true,\"bounds\":{\"x\":$x,\"y\":$y,\"w\":$w,\"h\":$h}}"
+    done
+    printf '{"windows":[%s]}\n' "$all" > "$wl_file"
+}
+document='10 118 54 601 491' sheet='11 228 110 382 300' alert='12 510 148 260 284' open_panel='3 240 107 800 448'
+document_is() { document_appeared > /dev/null; }
+plain_text='13 289 168 260 262' version_notice='13 289 118 260 362'
+alert_is() { doc_wid=10; alert_appeared "${1:-260x262}" > /dev/null; }
+panel_is() { doc_wid=10; save_panel_appeared > /dev/null && only_sheet > /dev/null; }
+windows_are
+no_windows || fail 'an empty list has windows'
+if document_is; then fail 'an empty list has a document'; fi
+[[ $(save_state) == "windows (wid x y w h): none; "*"$saved/new.rtf does not exist" ]] || fail "the state without windows: $(save_state)"
+windows_are "$document"
+if no_windows; then fail 'a document is no window'; fi
+document_is || fail 'the document was not found'
+[[ $doc_wid == 10 ]] || fail "the document is not window $doc_wid"
+only_window 10 || fail 'the document is not alone'
+if only_window 1; then fail 'window 10 is window 1'; fi
+if panel_is; then fail 'a document without a save panel has one'; fi
+if alert_is; then fail 'a document without an alert has one'; fi
+windows_are "$plain_text" "$document"
+alert_is || fail 'the plain text alert was not found'
+if alert_is 260x362; then fail 'the plain text alert passed for the version notice'; fi
+# Of another size, not on the document, or not alone.
+for each in "$sheet" "$version_notice" '13 510 168 260 262'; do
+    windows_are "$each" "$document"
+    if alert_is; then fail "this passed for the plain text alert: $each"; fi
+done
+windows_are "$alert" "$plain_text" "$document"
+if alert_is; then fail 'a second window beside the plain text alert passed'; fi
+windows_are "$version_notice" "$document"
+alert_is 260x362 || fail 'the version notice was not found'
+[[ $alert_x,$alert_y == 289,118 ]] || fail "the version notice is not at $alert_x,$alert_y"
+windows_are "$sheet" "$document"
+panel_is || fail 'the save panel was not found'
+[[ $sheet_wid == 11 ]] || fail "the save panel is not window $sheet_wid"
+if only_window 10 || only_window 11; then fail 'a document with a save panel is alone'; fi
+if document_is; then fail 'a document with a save panel passed for a new one'; fi
+echo four > "$saved/new.rtf"
+stat() { echo 5; } # macOS has another stat
+[[ $(save_state) == "windows (wid x y w h): $sheet, $document; "*"$saved/new.rtf exists (5 bytes)" ]] || fail "the state with a save panel: $(save_state)"
+unset -f stat
+windows_are "$alert" "$sheet" "$document"
+if panel_is; then fail 'an alert over the save panel passed'; fi
+windows_are "$alert" "$document"
+if panel_is; then fail 'an alert passed for the save panel'; fi
+if only_window 10 || document_is; then fail 'an alert over the document passed'; fi
+windows_are "$document" "$alert"
+if only_window 10 || document_is; then fail 'an alert behind the document passed'; fi
+for each in "$alert" "$sheet" "$open_panel"; do
+    windows_are "$each"
+    if document_is; then fail "this passed for a document: $each"; fi
+done
+# A list that is missing or is none says nothing.
+for text in '' '{}'; do
+    printf '%s' "$text" > "$wl_file"
+    for check in no_windows 'only_window 10' document_is alert_is panel_is; do
+        if $check 2> /dev/null; then fail "$check passed without a window list"; fi
+    done
+    [[ $(save_state 2> /dev/null) == 'windows (wid x y w h): no window list; '* ]] || fail "the state without a list: $(save_state)"
+done
+unset -f fetch_windows
 
 # --- 4. the memory entry runner with a fake darling -----------------------------------------------------------------
 home=$tmp/home

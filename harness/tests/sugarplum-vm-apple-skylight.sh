@@ -223,6 +223,7 @@ for w in d["windows"]:
         helper_section launchservicesd '/CoreServices/launchservicesd|apple-launchservicesd' "$DPREFIX/var/log/apple-launchservicesd.stderr"
         helper_section 'RunningBoard (sugarplum-runningboardd; a job in dock-launch and the SDDM session only)' 'sugarplum-runningboardd' "$DPREFIX/var/log/apple-runningboardd.stderr"
         helper_section 'lsd (a job in textedit-windows, db, icons, dock-launch and the SDDM session only)' '/usr/libexec/lsd' "$DPREFIX/var/log/apple-db.stderr"
+        helper_section 'filecoordinationd (starts when an app first needs it)' '/usr/sbin/filecoordinationd|apple-filecoordination' "$DPREFIX/var/log/apple-filecoordination.stderr"
         echo "-- launchservicesd lines the run copied: $(wc -l < "$logs/launchservicesd.log" 2>/dev/null || echo 0)"
         tail -n 20 "$logs/launchservicesd.log" 2>/dev/null || true
         echo "== last 30 relay lines"
@@ -232,5 +233,5 @@ for w in d["windows"]:
 }
 # The host's Darling processes (pid, parent, state, command) at this moment: which helpers run and under which pid.
 snapshot_processes() {
-    ps -eo pid=,ppid=,stat=,args= | grep -E 'mldr|launchservicesd|runningboard|/lsd|sugarplum-mach-relay|darlingserver|launchd' | grep -v grep > "$1" || true
+    ps -eo pid=,ppid=,stat=,args= | grep -E 'mldr|launchservicesd|runningboard|/lsd|filecoordination|sugarplum-mach-relay|darlingserver|launchd' | grep -v grep > "$1" || true
 }

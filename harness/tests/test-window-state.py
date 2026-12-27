@@ -122,6 +122,20 @@ def check_new():
     assert new([sheet, win(104, 9, at=(118, 54, 601, 491))], "--on", "104") == (1, [])
 
 
+def check_not_a_list():
+    """A file without a window list must not pass for a list with no windows, which would say that a window has closed."""
+    with tempfile.TemporaryDirectory() as directory:
+        file = pathlib.Path(directory) / "w.json"
+        for text in ["", "{", "[]", "null", "{}", '{"windows": null}', '{"windows": {}}']:
+            file.write_text(text)
+            for args in [["windows"], ["present", "--wid", "102"], ["new"]]:
+                out, err = io.StringIO(), io.StringIO()
+                with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+                    assert m.main([*args, "--pid", "7", str(file)]) == 2, (text, args)
+                assert out.getvalue() == "" and str(file) in err.getvalue(), (text, args)
+    assert run([], "windows", "--pid", "7") == (0, []), "an empty list is one"
+
+
 def main():
     assert run(LIST, "windows", "--pid", "7") == (0, ["103 30 40 200 100", "102 10 20 586 476"])
     assert run(LIST, "windows", "--pid", "9") == (0, ["110 10 20 300 200"])
@@ -155,6 +169,7 @@ def main():
         else:
             raise AssertionError("only front may go without --pid")
     assert m.main(["windows", "--pid", "7", "/nonexistent.json"]) == 2
+    check_not_a_list()
     print("window state tests ok")
 
 
