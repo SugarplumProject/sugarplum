@@ -2,6 +2,10 @@
 
 The start of every prompt. Put what is asked for this time before it: the files to write, what the reader knows already, one or two finished texts to match, and the sources. Everything the writer may use has to be in the prompt.
 
+## What the guide is for
+
+It explains how Mac apps and WindowServer work together, by following what goes wrong when somebody tries to replace WindowServer. It is not a tutorial: the reader won't have a server at the end, but knows what one has to do and why. Never call the server finished, complete or working in general. Say what runs on it and what doesn't.
+
 ## What is true and what is imagined
 
 Facts matter more than style. Every sentence will be checked.
