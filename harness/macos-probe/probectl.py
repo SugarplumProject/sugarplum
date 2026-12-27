@@ -10,6 +10,8 @@ Every sub-command maps to one request and prints the JSON reply (exit status 1 w
   probectl.py post move X Y | down X Y | up X Y | click X Y [--count N] [--button left|right|other]
                     | drag X1 Y1 X2 Y2 [--steps N] [--duration S] | key KEYCODE [--flags cmd,shift]
                     | scroll DY [--dx N] [--x X --y Y]
+                    | gesture POINTS... --x X --y Y [--interval MS] [--rest MS] [--horizontal]   (two fingers, an event for each)
+  probectl.py scroll-position (--pid N | --bundle-id ID) [--character N]
   probectl.py tap-start PATH | tap-stop
   probectl.py menubar | spaces
   probectl.py test activate|window|panel|tooltip|status_item|close_key|menubar_titles|sheet|modal|popup_menu|close
@@ -90,8 +92,8 @@ def build_parser():
     c.add_argument("--no-fallback", action="store_true")
 
     post = sub.add_parser("post")
-    post.add_argument("action", choices=["move", "down", "up", "click", "drag", "key", "scroll"])
-    post.add_argument("args", nargs="*", type=float, help="coordinates / keycode / dy, depending on the action")
+    post.add_argument("action", choices=["move", "down", "up", "click", "drag", "key", "scroll", "gesture"])
+    post.add_argument("args", nargs="*", type=float, help="coordinates / keycode / dy / points of each event, depending on the action")
     post.add_argument("--button", default="left", choices=["left", "right", "other"])
     post.add_argument("--count", type=int)
     post.add_argument("--steps", type=int)
@@ -104,6 +106,13 @@ def build_parser():
     post.add_argument("--y", type=float)
     post.add_argument("--down-only", action="store_true")
     post.add_argument("--up-only", action="store_true")
+    post.add_argument("--interval", type=float, metavar="MS", help="gesture: ms between two events (default 10)")
+    post.add_argument("--rest", type=float, metavar="MS", help="gesture: ms between the last movement and the end (default 0)")
+    post.add_argument("--horizontal", action="store_true", help="gesture: along the other axis")
+    sp = sub.add_parser("scroll-position", help="where the text of an app's main window is scrolled to, through AX")
+    sp.add_argument("--pid", type=int)
+    sp.add_argument("--bundle-id")
+    sp.add_argument("--character", type=int, help="report where this character of the text is (default 0)")
 
     ts = sub.add_parser("tap-start")
     ts.add_argument("path")
@@ -168,6 +177,12 @@ def build_request(a):
             r["pid"] = a.pid
         if a.bundle_id:
             r["bundle_id"] = a.bundle_id
+        return r
+    if a.cmd == "scroll-position":
+        r = {"cmd": "scroll_position"}
+        for k in ("pid", "bundle_id", "character"):
+            if getattr(a, k) is not None:
+                r[k] = getattr(a, k)
         return r
     if a.cmd == "input-reset":
         return {"cmd": "input_reset"}
@@ -243,17 +258,23 @@ def build_request(a):
     # post
     r = {"cmd": "post", "action": a.action, "button": a.button}
     n = a.args
+    if a.action == "gesture":
+        if not n or a.x is None or a.y is None:
+            sys.exit("post gesture needs the points of at least one event, --x and --y")
+        r["deltas"] = [int(v) if v.is_integer() else v for v in n]
+        r["horizontal"] = a.horizontal
+        n = []
     names = {
         "move": ["x", "y"], "down": ["x", "y"], "up": ["x", "y"], "click": ["x", "y"],
-        "drag": ["x1", "y1", "x2", "y2"], "key": ["keycode"], "scroll": ["dy"],
+        "drag": ["x1", "y1", "x2", "y2"], "key": ["keycode"], "scroll": ["dy"], "gesture": [],
     }[a.action]
     if len(n) != len(names):
         sys.exit("post %s needs %d numbers: %s" % (a.action, len(names), " ".join(names)))
     for k, v in zip(names, n):
         r[k] = int(v) if k == "keycode" else v
-    for k in ("count", "steps", "duration", "flags", "hold", "dx", "units", "x", "y"):
+    for k in ("count", "steps", "duration", "flags", "hold", "dx", "units", "interval", "rest", "x", "y"):
         v = getattr(a, k, None)
-        if v is not None and not (k in ("x", "y") and a.action != "scroll"):
+        if v is not None and not (k in ("x", "y") and a.action not in ("scroll", "gesture")):
             r[k] = v
     if a.down_only:
         r["down_only"] = True

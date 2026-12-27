@@ -8,6 +8,9 @@
 #    given options. The sudo password (SUGARPLUM_HARNESS_BIGSUR_VM_PASSWORD from the environment or .env) goes over
 #    ssh's stdin into a `read`, not onto any command line. When scenario.sh exits 3 (screen locked, from reset.sh) it
 #    unlocks and retries once.
+#    While it runs, each line `HOST-INPUT wheel X,Y TURN...` of its output is a request (scenario scroll-wheel): run
+#    harness/vm/vm-input.sh --vm bigsur with those arguments and write `done` and its output, or `failed`, to
+#    host-input-reply in the output directory. Any other request is refused, which fails the scenario.
 # 3. scp -r the output directory to logs/vm/bigsur/scenarios-<date>/<NAME>/ (also after a failure) and print that path.
 # Exit status: scenario.sh's (or the unlock's). Deploy the probe first (harness/macos-probe/deploy.sh --vm bigsur).
 set -Eeuo pipefail
@@ -37,7 +40,33 @@ remote_out="sugarplum-probe/scenarios/$name"
 # the password arrives on stdin (first line); stdin is then closed for the scenario's own processes
 remote_cmd="bash -c 'IFS= read -r SUGARPLUM_HARNESS_SUDO_PASSWORD; export SUGARPLUM_HARNESS_SUDO_PASSWORD; exec </dev/null; cd ~/sugarplum-probe && ./scenario.sh --out \"\$HOME/$remote_out\" \"\$@\"' _$quoted"
 
-run_remote() { printf '%s\n' "$password" | "$vmdir/vm-ssh.sh" --vm bigsur "$remote_cmd"; }
+# host_input REQUEST: does one HOST-INPUT request and answers it in the guest. Never reads stdin (the scenario's output).
+host_input_pattern='^wheel [0-9]{1,4},[0-9]{1,4}( (up|down|left|right)(\*[1-9][0-9]?)?(@[0-9]{1,4})?)+$'
+host_input() {
+    local request=$1 answer=failed output="" args
+    if [[ $request =~ $host_input_pattern ]]; then
+        read -r -a args <<<"$request"
+        if output=$("$vmdir/vm-input.sh" --vm bigsur "${args[@]}" </dev/null); then answer="done"; fi
+        [[ -z $output ]] || printf '%s\n' "$output"
+    else
+        echo "remote-scenario.sh: refused HOST-INPUT request: $request" >&2
+    fi
+    # renamed into place, so that the scenario never reads half an answer
+    printf '%s\n' "$answer" ${output:+"$output"} |
+        "$vmdir/vm-ssh.sh" --vm bigsur "cat >$remote_out/host-input-reply.new && mv $remote_out/host-input-reply.new $remote_out/host-input-reply" ||
+        echo "remote-scenario.sh: could not answer the HOST-INPUT request" >&2
+}
+relay_output() {   # prints the scenario's output line by line and acts on its HOST-INPUT lines
+    local line
+    while IFS= read -r line || [[ -n $line ]]; do
+        printf '%s\n' "$line"
+        if [[ $line == "HOST-INPUT "* ]]; then host_input "${line#HOST-INPUT }"; fi
+    done
+}
+run_remote() {   # returns the status of ssh, which is scenario.sh's
+    printf '%s\n' "$password" | "$vmdir/vm-ssh.sh" --vm bigsur "$remote_cmd" | relay_output
+    return "${PIPESTATUS[1]}"
+}
 
 echo "remote-scenario.sh: unlock"
 "$vmdir/vm-input.sh" --vm bigsur unlock

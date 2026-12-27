@@ -3,7 +3,7 @@
 
 Usage:
   event-stream.py RECORDING... [--timeline] [--client BUNDLE|--connection 0x..] [--limit N]
-  event-stream.py RECORDING --fixture > rust/crates/skylight-protocol/connection/src/recorded/event-streams-paired-3.txt
+  event-stream.py RECORDING --fixture [--streams N,N...] > rust/crates/skylight-protocol/connection/src/recorded/event-streams-paired-3.txt
   event-stream.py --self-test
 
 RECORDING is a `ws-dtrace.txt` that harness/macos-probe/ws-mig.d wrote. Every `GetPortStreamOutofline` reply carries
@@ -14,8 +14,9 @@ Stream format (little-endian), as far as the recordings show:
   record  = u32 kind, u32 len, then `len` bytes
   kind 0  = an event: a u32 format word (3 in every sample), then fields until the end of the record
   kind 1  = a connection notification: u32 notification type, then a payload
-  field   = u32 key (id = key & 0x3fff, type = key >> 14 & 3, count = key >> 16), then `count` values:
-            type 0: 8-byte integers, type 1: 4-byte integers, type 3: 4-byte big-endian IEEE floats (type 2 not seen)
+  field   = u32 key (id = key & 0xfff, type = key >> 12 & 0xf, count = key >> 16), then `count` values:
+            type 0: 8-byte integers, type 1: bytes, type 4: 4-byte integers, type 12: 4-byte big-endian IEEE floats
+            (the other types not seen)
 
 Output, in order:
   clients     one line per connection: its id (WindowServer's name for the connection port), bundle, event port, streams
@@ -23,7 +24,8 @@ Output, in order:
               (the value) or varies (the range and the number of distinct values)
   notifications per notification type: records, payload sizes and the first payload words
   --fixture   instead of the report, one stream per line as hex, with `#` header lines: the fixture of
-              rust/crates/skylight-protocol/connection/src/event_stream.rs (a stream that the recording cut short is left out and named)
+              rust/crates/skylight-protocol/connection/src/event_stream.rs (a stream that the recording cut short is left out and named).
+              `--streams` picks some by their numbers, counted from 1 in the recording's order, empty ones left out
   --timeline  the order of everything on one client's connection: its requests (those `--calls` matches; by default
               activation, focus and window order), the wakeups sent to its event port, and each stream record, with
               the milliseconds since the first line. `--client` takes a bundle identifier (the last match wins when
@@ -45,6 +47,10 @@ KIND_EVENT, KIND_NOTIFICATION = 0, 1
 # The requests `--timeline` shows unless `--calls` says otherwise: what changes activation, focus and window order.
 DEFAULT_CALLS = r"^(CreateApplication|SetFrontProcess|OrderFrontConditionally|GetKeyFocusProcess|GetTypingFocusProcess|EnsureSpaceSwitchToActiveProcess|CreateWindow|DeleteWindow|WindowIsOrderedIn|OrderWindow.*|SetWindowLevel|SetKeyTranslationTable|SetWindowEventMask)$"
 FIELD_EVENT_TYPE = 55
+
+# The types of the values in a field, and the struct format of one value of each.
+WIDE, BYTES, INT, FLOAT = 0, 1, 4, 12
+VALUE_FORMATS = {WIDE: "Q", BYTES: "B", INT: "I", FLOAT: "I"}
 
 # Names of the event types (field 55) as far as the recordings and the kit-defined subtypes tell. The numbers are
 # NSEvent's, except 19 and 21, which the recordings show without a location and which are not understood yet.
@@ -70,7 +76,9 @@ class Field:
         self.fid, self.ftype, self.values = fid, ftype, values
 
     def shown(self):
-        if self.ftype == 3:
+        if self.ftype == BYTES:
+            return (bytes(self.values).hex(),)
+        if self.ftype == FLOAT:
             return tuple(round(struct.unpack(">f", struct.pack("<I", v))[0], 3) for v in self.values)
         return tuple(self.values)
 
@@ -111,13 +119,14 @@ def decode_fields(body):
             return version, fields, "field key cut off at %d" % at
         key = struct.unpack_from("<I", body, at)[0]
         at += 4
-        fid, ftype, count = key & 0x3FFF, (key >> 14) & 3, key >> 16
-        width = 8 if ftype == 0 else 4
-        if at + count * width > len(body):
+        fid, ftype, count = key & 0xFFF, (key >> 12) & 0xF, key >> 16
+        if ftype not in VALUE_FORMATS:
+            return version, fields, "field %d has values of unknown type %d" % (fid, ftype)
+        fmt = "<%d%s" % (count, VALUE_FORMATS[ftype])
+        if at + struct.calcsize(fmt) > len(body):
             return version, fields, "field %d wants %d values past the end" % (fid, count)
-        fmt = "<%d%s" % (count, "Q" if width == 8 else "I")
         fields.append(Field(fid, ftype, list(struct.unpack_from(fmt, body, at))))
-        at += count * width
+        at += struct.calcsize(fmt)
     return version, fields, None
 
 
@@ -347,14 +356,20 @@ def client_lines(clients, streams):
     return lines
 
 
-def fixture(path):
-    """The streams of one recording as hex lines, in order, with a `#` header."""
+def fixture(path, numbers=None):
+    """The streams of one recording as hex lines, in order, with a `#` header: all, or those with these numbers."""
     samples = load_samples()
     records = samples.parse(Path(path).read_text(errors="replace"))
     streams = streams_of(records, connections(samples.calls(records)))
+    every = "Every non-empty GetPortStreamOutofline reply"
+    if numbers is not None:
+        if not numbers or not all(1 <= number <= len(streams) for number in numbers):
+            sys.exit("--streams takes numbers from 1 to %d" % len(streams))
+        every = "The non-empty GetPortStreamOutofline replies %s (of %d)" % (", ".join(map(str, numbers)), len(streams))
+        streams = [streams[number - 1] for number in numbers]
     whole = [stream for stream in streams if not stream.cut and not any(r.problem for r in stream.records)]
     out = [
-        "# Every non-empty GetPortStreamOutofline reply of %s, one stream per line as hex (little-endian records; see" % Path(path).parent.name,
+        "# %s of %s, one stream per line as hex (little-endian records; see" % (every, Path(path).parent.name),
         "# crates/skylight-protocol/connection/src/event_stream.rs). Written by harness/macos-probe/event-stream.py --fixture. %d streams, %d records%s." % (
             len(whole), sum(len(s.records) for s in whole),
             "; %d cut short or malformed and left out" % (len(streams) - len(whole)) if len(whole) != len(streams) else ""),
@@ -392,9 +407,8 @@ def analyse(paths, args):
 
 
 def encode_field(fid, ftype, values):
-    width = 8 if ftype == 0 else 4
-    key = fid | (ftype << 14) | (len(values) << 16)
-    return struct.pack("<I", key) + b"".join(struct.pack("<Q" if width == 8 else "<I", v) for v in values)
+    key = fid | (ftype << 12) | (len(values) << 16)
+    return struct.pack("<I%d%s" % (len(values), VALUE_FORMATS[ftype]), key, *values)
 
 
 def encode_event(fields):
@@ -420,11 +434,11 @@ def dump_hex(data):
 
 
 def self_test():
-    down = encode_event([(55, 1, [1]), (56, 3, [float_bits(12.5), float_bits(300.0)]), (58, 0, [123456789012]),
-                         (59, 1, [0x100000]), (51, 1, [63]), (52, 1, [0x3333]), (85, 1, [0x3333]), (999, 1, [])])
-    up = encode_event([(55, 1, [2]), (56, 3, [float_bits(12.5), float_bits(300.0)]), (58, 0, [123456789999]),
-                       (59, 1, [0]), (51, 1, [63]), (52, 1, [0x3333]), (85, 1, [0x3333])])
-    kit = encode_event([(55, 1, [13]), (83, 1, [23]), (84, 1, [0] * 15)])
+    down = encode_event([(55, INT, [1]), (56, FLOAT, [float_bits(12.5), float_bits(300.0)]), (58, WIDE, [123456789012]),
+                         (59, INT, [0x100000]), (51, INT, [63]), (52, INT, [0x3333]), (85, INT, [0x3333]), (999, INT, [])])
+    up = encode_event([(55, INT, [2]), (56, FLOAT, [float_bits(12.5), float_bits(300.0)]), (58, WIDE, [123456789999]),
+                       (59, INT, [0]), (51, INT, [63]), (52, INT, [0x3333]), (85, INT, [0x3333])])
+    kit = encode_event([(55, INT, [13]), (83, INT, [23]), (84, INT, [0] * 15)])
     note = encode_notification(1508, struct.pack("<III", 7, 1, 2))
     stream = down + up + kit + note
     decoded = decode_stream(stream)
@@ -434,12 +448,18 @@ def self_test():
     assert decoded[0].get(58) == (123456789012,) and decoded[0].version == 3
     assert decoded[3].notification == 1508 and decoded[3].payload == struct.pack("<III", 7, 1, 2)
     assert decode_stream(b"") == []
+    # Bytes have no padding, so the field after them can be at any offset.
+    scroll = decode_stream(encode_event([(55, INT, [22]), (109, BYTES, [1, 2, 255]), (11, INT, [1])]))[0]
+    assert not scroll.problem and scroll.get(109) == ("0102ff",) and scroll.get(11) == (1,), scroll.fields
+    assert scroll.fields[1].ftype == BYTES and "109=0102ff 11=1" in event_line(scroll, detail=True)
+    unknown = struct.pack("<II", 0, 12) + struct.pack(">I", 3) + struct.pack("<I", 7 | (2 << 12) | (1 << 16)) + b"\x00" * 4
+    assert decode_stream(unknown)[0].problem == "field 7 has values of unknown type 2"
     # Malformed tails end the list with a problem instead of raising.
     assert decode_stream(stream[:5])[-1].problem
     assert decode_stream(down[:-1])[-1].problem
     assert decode_stream(struct.pack("<II", 7, 0))[0].problem
     assert decode_stream(struct.pack("<II", 0, 2) + b"\x00\x00")[0].problem
-    count_past_end = struct.pack("<II", 0, 12) + struct.pack(">I", 3) + struct.pack("<I", 55 | (1 << 14) | (3 << 16)) + b"\x00" * 4
+    count_past_end = struct.pack("<II", 0, 12) + struct.pack(">I", 3) + struct.pack("<I", 55 | (INT << 12) | (3 << 16)) + b"\x00" * 4
     assert "past the end" in decode_stream(count_past_end)[0].problem
 
     mini = "\n".join([
@@ -467,8 +487,8 @@ def self_test():
     lines, problems = event_report(streams)
     text = "\n".join(lines)
     assert not problems
-    assert "event type 1 leftMouseDown: 1 records" in text and "  56 type 3 x2 =(12.5, 300.0)" in text, text
-    assert "event type 13 kitDefined: 1 records" in text and "  83 type 1 x1 =23" in text, text
+    assert "event type 1 leftMouseDown: 1 records" in text and "  56 type 12 x2 =(12.5, 300.0)" in text, text
+    assert "event type 13 kitDefined: 1 records" in text and "  83 type 4 x1 =23" in text, text
     assert "notification 1508: 1 records, payload sizes 12 x1, first words 7 1 2" in "\n".join(notification_report(streams))
     tl = "\n".join(timeline(recs, clients, streams, 0x3333, 0))
     assert "WAKE" in tl and "<- event 1(leftMouseDown) win=63 conn=13107" in tl, tl
@@ -480,6 +500,8 @@ def self_test():
     lines = fixture(path).splitlines()
     assert lines[0].startswith("# Every non-empty") and "1 streams, 4 records" in lines[1], lines
     assert len(lines) == 3 and bytes.fromhex(lines[2]) == stream, lines
+    picked = fixture(path, [1]).splitlines()
+    assert picked[0].startswith("# The non-empty GetPortStreamOutofline replies 1 (of 1) of run,") and picked[1:] == lines[1:], picked
     print("self-test ok", file=sys.stderr)
     return 0
 
@@ -494,6 +516,8 @@ def main():
     ap.add_argument("--detail", action="store_true", help="print every field of each event in the timeline")
     ap.add_argument("--limit", type=int, default=0, help="most timeline lines (default all)")
     ap.add_argument("--fixture", action="store_true", help="write the recording's streams as the Rust fixture")
+    ap.add_argument("--streams", type=lambda text: [int(number) for number in text.split(",")],
+                    help="only these streams in the fixture, by their numbers in the recording")
     ap.add_argument("--self-test", action="store_true")
     args = ap.parse_args()
     if args.self_test:
@@ -503,7 +527,7 @@ def main():
     if args.fixture:
         if len(args.recordings) != 1:
             ap.error("--fixture takes one RECORDING")
-        print(fixture(args.recordings[0]))
+        print(fixture(args.recordings[0], args.streams))
         return 0
     print(analyse(args.recordings, args))
     return 0

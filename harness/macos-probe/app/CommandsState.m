@@ -84,16 +84,21 @@ static id axAttr(AXUIElementRef el, CFStringRef attr) {
     return CFBridgingRelease(v);
 }
 
-static NSDictionary *dockItem(AXUIElementRef el) {
-    NSMutableDictionary *d = [NSMutableDictionary dictionary];
-    d[@"title"] = axAttr(el, kAXTitleAttribute) ?: [NSNull null];
-    d[@"subrole"] = axAttr(el, kAXSubroleAttribute) ?: [NSNull null];
+// {x,y,w,h} of an element in global top-left points, or null.
+static id axFrame(AXUIElementRef el) {
     CGPoint pos = CGPointZero;
     CGSize size = CGSizeZero;
     id p = axAttr(el, kAXPositionAttribute), s = axAttr(el, kAXSizeAttribute);
     BOOL ok = p && s && AXValueGetValue((__bridge AXValueRef)p, kAXValueTypeCGPoint, &pos) &&
               AXValueGetValue((__bridge AXValueRef)s, kAXValueTypeCGSize, &size);
-    d[@"frame"] = ok ? @{@"x": @(pos.x), @"y": @(pos.y), @"w": @(size.width), @"h": @(size.height)} : (id)[NSNull null];
+    return ok ? @{@"x": @(pos.x), @"y": @(pos.y), @"w": @(size.width), @"h": @(size.height)} : (id)[NSNull null];
+}
+
+static NSDictionary *dockItem(AXUIElementRef el) {
+    NSMutableDictionary *d = [NSMutableDictionary dictionary];
+    d[@"title"] = axAttr(el, kAXTitleAttribute) ?: [NSNull null];
+    d[@"subrole"] = axAttr(el, kAXSubroleAttribute) ?: [NSNull null];
+    d[@"frame"] = axFrame(el);
     id running = axAttr(el, CFSTR("AXIsApplicationRunning"));
     d[@"running"] = [running isKindOfClass:[NSNumber class]] ? running : [NSNull null];
     id url = axAttr(el, kAXURLAttribute);
@@ -127,6 +132,51 @@ static NSDictionary *dockItems(void) {
     return @{@"dock_pid": @(dock.processIdentifier), @"items": items};
 }
 
+// ---- where a text is scrolled to ----
+static id axFirstChild(AXUIElementRef el, CFStringRef role) {
+    for (id child in axAttr(el, kAXChildrenAttribute) ?: @[]) {
+        if ([axAttr((__bridge AXUIElementRef)child, kAXRoleAttribute) isEqual:(__bridge NSString *)role]) return child;
+    }
+    return nil;
+}
+
+// The first scroll area with a text of an app's main window. Each reading is null if the app does not answer it. How far the
+// text moved is the difference of two `character`s or `text`s; `bar` says whether an end was reached.
+static NSDictionary *scrollPosition(NSDictionary *req) {
+    NSRunningApplication *app = SPStr(req, @"bundle_id") ? [NSRunningApplication runningApplicationsWithBundleIdentifier:SPStr(req, @"bundle_id")].firstObject
+                                                         : [NSRunningApplication runningApplicationWithProcessIdentifier:(pid_t)SPNum(req, @"pid", 0)];
+    if (!app) return SPError(@"scroll_position: no such running app (give pid or bundle_id)");
+    AXUIElementRef element = AXUIElementCreateApplication(app.processIdentifier);
+    AXUIElementSetMessagingTimeout(element, 2.0);
+    id window = axAttr(element, kAXMainWindowAttribute);
+    CFRelease(element);
+    id area = window ? axFirstChild((__bridge AXUIElementRef)window, kAXScrollAreaRole) : nil;
+    id text = area ? axFirstChild((__bridge AXUIElementRef)area, kAXTextAreaRole) : nil;
+    if (!text) return SPError(@"scroll_position: no text in a scroll area of the main window (accessibility permission?)");
+    AXUIElementRef textElement = (__bridge AXUIElementRef)text;
+
+    id bar = axAttr((__bridge AXUIElementRef)area, kAXVerticalScrollBarAttribute);
+    id value = bar ? axAttr((__bridge AXUIElementRef)bar, kAXValueAttribute) : nil;
+    id visible = axAttr(textElement, kAXVisibleCharacterRangeAttribute);
+    CFRange range = {0, 0};
+    BOOL hasRange = visible && AXValueGetValue((__bridge AXValueRef)visible, kAXValueTypeCFRange, &range);
+
+    // Where one character is, also while it is scrolled out of sight.
+    CFRange character = {(CFIndex)SPNum(req, @"character", 0), 1};
+    AXValueRef parameter = AXValueCreate(kAXValueTypeCFRange, &character);
+    CFTypeRef bounds = NULL;
+    CGRect rect = CGRectZero;
+    AXError err = AXUIElementCopyParameterizedAttributeValue(textElement, kAXBoundsForRangeParameterizedAttribute, parameter, &bounds);
+    CFRelease(parameter);
+    BOOL hasRect = err == kAXErrorSuccess && bounds && AXValueGetValue((AXValueRef)bounds, kAXValueTypeCGRect, &rect) && rect.size.height > 0;
+    if (bounds) CFRelease(bounds);
+    return @{@"pid": @(app.processIdentifier), @"area": axFrame((__bridge AXUIElementRef)area), @"text": axFrame(textElement),
+             @"bar": [value isKindOfClass:[NSNumber class]] ? value : [NSNull null],
+             @"visible": hasRange ? @{@"location": @(range.location), @"length": @(range.length)} : (id)[NSNull null],
+             @"character": hasRect ? @{@"x": @(rect.origin.x), @"y": @(rect.origin.y), @"w": @(rect.size.width), @"h": @(rect.size.height)}
+                                   : (id)[NSNull null]};
+}
+
 void SPRegisterStateCommands(SPServer *server) {
     installLogging();
     [server registerCommand:@"state" queue:SPQueueMain handler:^(NSDictionary *req, SPReply reply) {
@@ -134,5 +184,8 @@ void SPRegisterStateCommands(SPServer *server) {
     }];
     [server registerCommand:@"dock_items" queue:SPQueueBackground handler:^(NSDictionary *req, SPReply reply) {
         reply(dockItems());
+    }];
+    [server registerCommand:@"scroll_position" queue:SPQueueBackground handler:^(NSDictionary *req, SPReply reply) {
+        reply(scrollPosition(req));
     }];
 }
