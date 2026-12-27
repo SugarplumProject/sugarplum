@@ -2,6 +2,7 @@
 # `just vm-test MODE`: builds what is out of date with the working tree, copies what differs to the VM (vm-current.sh), then
 # runs MODE there. No build, vm-stage or deploy is needed before it, and a failed build or copy ends it before the test. The
 # runner fails if the files or the running compositor are not the ones staged here (sugarplum-vm-binaries.sh).
+# From the copying on it has the VM for itself, and it stops before that if somebody else has it (vm-lock.sh).
 # SUGARPLUM_HARNESS_WINDOWSERVER_BIN=PATH tests another compositor on purpose, a file on this Mac; the run then says
 # `NOT THE CURRENT TREE`. It cannot reach the modes whose compositor SDDM starts.
 # SUGARPLUM_HARNESS_BACKEND=drm (and SUGARPLUM_HARNESS_VT) are forwarded to the VM runners.
@@ -14,6 +15,8 @@ vm_select_env
 vm_require debian
 # shellcheck source=vm-current.sh
 . "$here/vm-current.sh"
+trap vm_unlock EXIT
+menu_files=()
 case ${1:-paired} in
     apple-paired|apple-calculator|apple-finder-browse|apple-menus|apple-dock|apple-suite|apple-lifecycle|apple-bundles|apple-db|apple-icons)
         set -- "${1#apple-}" ;;
@@ -69,10 +72,10 @@ case ${1:-paired} in
             fi
             bundles+=("$extra_bundle")
         done
-        "$here/vm-scp.sh" -r "$media/root/$core/SystemUIServer.app" "${bundles[@]}" vm:sugarplum-work/stage/ || exit 1
+        menu_files=("$media/root/$core/SystemUIServer.app" "${bundles[@]}")
         session="bash $stage/sugarplum-vm-sddm-session.sh"
         if [[ $1 == controlcenter ]]; then
-            "$here/vm-scp.sh" -r "$media/root/$core/ControlCenter.app" vm:sugarplum-work/stage/ || exit 1
+            menu_files+=("$media/root/$core/ControlCenter.app")
         fi
         command="$session install && SUGARPLUM_HARNESS_MENU_EXTRA=$(printf %q "$menu_extra") $session $1" ;;
     desktop-session)
@@ -96,7 +99,8 @@ if [[ -n $vm_override ]]; then
     esac
     command="export SUGARPLUM_HARNESS_WINDOWSERVER_BIN=\$HOME/$vm_override_dest; $command"
 fi
-vm_make_current
+vm_make_current "just vm-test ${1:-paired}"
+if ((${#menu_files[@]})); then "$here/vm-scp.sh" -r "${menu_files[@]}" vm:sugarplum-work/stage/ || exit 1; fi
 command="export SUGARPLUM_HARNESS_MANIFEST=$VM_MANIFEST; $command"
 # Forward the harness variables (SUGARPLUM_HARNESS_BACKEND=drm just vm-test calculator) to the whole remote command line.
 # shellcheck source=vm-forward.sh
@@ -104,15 +108,18 @@ command="export SUGARPLUM_HARNESS_MANIFEST=$VM_MANIFEST; $command"
 command=$(vm_forward_env "$command")
 status=0
 if [[ $(uname -s) != Darwin ]]; then
-    "$here/vm-ssh.sh" "$command" || status=$?
+    vm_run_locked "$command" || status=$?
     vm_say_not_current
     exit "$status"
 fi
-# Redirect stdin away from the tested programs. SSH closing the pipe ends the sampler.
-while :; do
+# Redirect stdin away from the tested programs. SSH closing the pipe ends the sampler. Neither may keep the lock when this
+# script is killed.
+command=$(vm_locked_command "exec 3<&0 </dev/null; export SUGARPLUM_HARNESS_THERMAL_STREAM=1; $command")
+{ exec 9>&-; while :; do
     state=$("$here/host-thermal.sh" --level) || state=unknown
     printf '%s\n' "$state" || break
     sleep 3
-done | "$here/vm-ssh.sh" "exec 3<&0 </dev/null; export SUGARPLUM_HARNESS_THERMAL_STREAM=1; $command" || status=$?
+done; } | "$here/vm-ssh.sh" "$command" 9>&- || status=$?
+vm_lock_held || status=1
 vm_say_not_current
 exit "$status"

@@ -7,9 +7,11 @@ trap 'rm -rf "$tmp"' EXIT
 work=$tmp/work
 mkdir -p "$tmp/bin" "$tmp/tmp" "$work"/{logs,stage,session,media,bin,backup-x,secrets}
 printf '#!/bin/sh\ncat "%s/ps"\n' "$tmp" >"$tmp/bin/ps"
-chmod +x "$tmp/bin/ps"
+# The lock itself is tested by test-vm-lock.sh. Here it is taken if $tmp/locked exists.
+printf '#!/bin/sh\n[ ! -e "%s/locked" ]\n' "$tmp" >"$tmp/bin/flock"
+chmod +x "$tmp/bin/ps" "$tmp/bin/flock"
 : >"$tmp/ps"
-export PATH=$tmp/bin:$PATH SUGARPLUM_HARNESS_WORK=$work SUGARPLUM_HARNESS_GC_TMP=$tmp/tmp SUGARPLUM_HARNESS_GC_KEEP_RUNS=1
+export HOME=$tmp PATH=$tmp/bin:$PATH SUGARPLUM_HARNESS_WORK=$work SUGARPLUM_HARNESS_GC_TMP=$tmp/tmp SUGARPLUM_HARNESS_GC_KEEP_RUNS=1
 
 fail() { echo "FAIL: $*" >&2; exit 1; }
 gone() { for f; do [[ ! -e $work/$f ]] || fail "kept $f"; done; }
@@ -54,6 +56,12 @@ rc=0; bash "$here/sugarplum-vm-gc.sh" --apply >/dev/null 2>&1 || rc=$?
 kept prefix-apple-lsd prefix-apple-desktop/var/log/libtrace_messages.log
 
 echo 'bash -c bash sugarplum-vm-gc.sh --apply' >"$tmp/ps"
+touch "$tmp/locked"
+printf 'token\tagent=Somebody\tcommand=just vm-test paired\n' >"$tmp/.sugarplum-vm.lock"
+rc=0; out=$(bash "$here/sugarplum-vm-gc.sh" --apply 2>&1) || rc=$?
+[[ $rc == 3 && $out == *'agent=Somebody, command=just vm-test paired'* ]] || fail "a taken lock: exit status $rc, $out"
+kept prefix-apple-lsd prefix-apple-desktop/var/log/libtrace_messages.log
+rm "$tmp/locked"
 bash "$here/sugarplum-vm-gc.sh" --apply >/dev/null
 gone logs/dock-20200101-000000.aaaaaa logs/native-events-20200101-000000.dddddd/incomplete-prefix \
     prefix-apple-desktop/var/log/libtrace_messages.log prefix-apple-desktop/var/log/asl/a.asl \

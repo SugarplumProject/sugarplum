@@ -1,0 +1,42 @@
+# Checks every pull request and every push to main: this repository's own files, and that its submodules are pinned to commits
+# on their `main`. The submodules have checks of their own.
+name: Check
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# A new push to a pull request replaces the older run. On main every commit has a run of its own.
+concurrency:
+  group: check-${{ github.event_name == 'pull_request' && github.ref || github.sha }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  check:
+    name: Harness and links (macOS)
+    runs-on: macos-15
+    timeout-minutes: 30
+    steps:
+      # darling and darling-dyld stay empty (`update = none`).
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          submodules: true
+      - uses: cachix/install-nix-action@f0447bf06aa65bf41cbcb8dc59be1676534b620c # v32.1.1
+      - run: nix develop -c just check-here
+
+  # Fails in a pull request until those of the submodules are merged; then run it again.
+  pins:
+    name: Pins are on main
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: scripts/check-pins.sh

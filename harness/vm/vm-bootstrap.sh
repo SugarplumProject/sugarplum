@@ -6,6 +6,8 @@
 #     --prefixes     also assemble the session prefix (prefix-apple-desktop) now instead of on first use
 #     --installer P  Big Sur installer (see harness/tools/ota-source.sh; default SUGARPLUM_HARNESS_INSTALLER, then InstallAssistant.pkg)
 #     --rebuild      rebuild the Mac-side builds even when they are current
+# After the first step it has the VM for itself (vm-lock.sh) until it ends, also during the steps that only work on the Mac (media,
+# builds). --check takes no lock.
 # Rerunning is safe at any point. Every step decides "done" from the real result (file hashes, tree signatures,
 # cache size and UUID, package and service state), never from a marker alone, and writes through a temporary name and a
 # rename. A second run on a finished VM only checks. An interrupted run resumes at the first unfinished step.
@@ -54,7 +56,7 @@ scratch=
 
 ok() { printf '  ok: %s\n' "$*"; }
 need() { printf '  would: %s\n' "$*"; missing=1; }
-cleanup() { if [[ -n $scratch ]]; then rm -rf "$scratch"; fi; }
+cleanup() { if [[ -n $scratch ]]; then rm -rf "$scratch"; fi; vm_unlock; }
 trap cleanup EXIT
 trap 'exit 130' INT
 trap 'exit 143' TERM
@@ -100,7 +102,7 @@ do_darling() {
     log 'copying the Darling archive (about 135 MB)'
     vmcp "$archive" vm:$b/$archive_name.tar.zst.part
     vmx_loud "cd $b && chmod 755 bin/sudo && mv -f $archive_name.tar.zst.part $archive_name.tar.zst"
-    vmx_loud "cd ~/$b && PATH=\$HOME/$b/bin:\$PATH SUDO_ASKPASS=\$HOME/$b/vm-askpass.sh bash scripts/bootstrap-debian13.sh --from-tarball $archive_name.tar.zst"
+    vm_run_locked "cd ~/$b && PATH=\$HOME/$b/bin:\$PATH SUDO_ASKPASS=\$HOME/$b/vm-askpass.sh bash scripts/bootstrap-debian13.sh --from-tarball $archive_name.tar.zst"
 }
 
 # ---------------------------------------------------------------- packages, seatd
@@ -116,7 +118,7 @@ check_packages() {
 }
 do_packages() {
     ensure_askpass
-    vmx_loud "export SUDO_ASKPASS=\$HOME/sugarplum-work/bootstrap/vm-askpass.sh; sudo -A apt-get update && sudo -A apt-get install -y $(missing_packages)"
+    vm_run_locked "export SUDO_ASKPASS=\$HOME/sugarplum-work/bootstrap/vm-askpass.sh; sudo -A apt-get update && sudo -A apt-get install -y $(missing_packages)"
 }
 check_seatd() {
     missing=0
@@ -139,7 +141,7 @@ check_media() {
     done < <("$root/harness/tools/extract-bootstrap-media.sh" --check || true)
     return "$missing"
 }
-do_media() { "$root/harness/tools/extract-bootstrap-media.sh" ${installer:+"$installer"}; }
+do_media() { "$root/harness/tools/extract-bootstrap-media.sh" ${installer:+"$installer"} 9>&-; }
 
 # ---------------------------------------------------------------- builds
 check_builds() {
@@ -282,7 +284,7 @@ check_prefixes() {
     if [[ $state == ok ]]; then ok "$session_prefix is assembled and current"; else need "assemble ~/$session_prefix with the finder layer (now: ${state:-unknown})"; fi
     return "$missing"
 }
-do_prefixes() { vmx_loud "bash ~/sugarplum-work/stage/sugarplum-vm-prefix.sh ensure finder ~/$session_prefix"; }
+do_prefixes() { vm_run_locked "bash ~/sugarplum-work/stage/sugarplum-vm-prefix.sh ensure finder ~/$session_prefix"; }
 
 # ---------------------------------------------------------------- main
 steps=(vm darling packages seatd autologin media builds files inputs prefixes)
@@ -290,6 +292,7 @@ pending=()
 missing=0
 for step in "${steps[@]}"; do
     echo "== $step"
+    if ((!check_only)) && [[ $step != vm ]]; then vm_lock 'just vm-bootstrap' && vm_lock_held || exit 1; fi
     if "check_$step"; then continue; fi
     if ((check_only)); then pending+=("$step"); continue; fi
     "do_$step"

@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # Sourced by vm-test.sh, vm-stage.sh, vm-deploy.sh and vm-bootstrap.sh: makes the files the VM runs the ones of the current
 # working tree. vm_make_current does it all: it builds what is out of date, copies what differs on the VM and sets
-# VM_MANIFEST. A failed build or copy, or a missing file, ends the script. When everything is current it costs a few seconds:
-# local hashing and one ssh call.
+# VM_MANIFEST. A failed build or copy, or a missing file, ends the script. Between the builds and the copying it takes the VM's
+# lock (vm-lock.sh). When everything is current it costs a few seconds: local hashing and two ssh calls.
 #
 # 1. Builds. vm_build_table is the only list of builds. A build is current when its record in target/vm-builds/NAME has the
 #    signature of its sources (content, not mtime; untracked files count), its toolchain or container image, and its output.
@@ -31,6 +31,8 @@ log() { printf '[%s] %s\n' "$(date +%H:%M:%S)" "$*"; }
 die() { printf '[%s] ERROR: %s\n' "$(date +%H:%M:%S)" "$*" >&2; exit 1; }
 # shellcheck source=vm-trees.sh
 . "$here/vm-trees.sh"
+# shellcheck source=vm-lock.sh
+. "$here/vm-lock.sh"
 
 # The submodules that the VM's files are built from.
 vm_submodules=(rust compat)
@@ -137,7 +139,7 @@ vm_build() { # NAME
     rm -f "target/vm-builds/$name"
     # shellcheck disable=SC2086
     before=$(vm_sig $sources) || die "could not read the sources of $name"
-    bash -c "$command" < /dev/null || die "the build of $name failed: $command"
+    bash -c "$command" < /dev/null 9>&- || die "the build of $name failed: $command"
     for path in $outputs; do
         [[ -s $path ]] || die "the build of $name wrote no $path"
     done
@@ -326,15 +328,20 @@ vm_stage_files() {
         if grep -q '^/' <<< "$differ"; then
             die "the VM's Darling is not the one in dist/$vm_darling.tar.zst (just vm-bootstrap installs it): $(grep '^/' <<< "$differ" | paste -sd' ' -)"
         fi
+        vm_lock_held || exit 1
         vm_copy_files "$manifest" "$differ"
     done
     die "these files still differ on the VM after copying them: $(paste -sd' ' - <<< "$differ")"
 }
 
-vm_make_current() {
+vm_make_current() { # WHAT [CHECK]: the command that has the lock, and a function to call before anything is copied
     vm_load
     if [[ -n $vm_override && ! -s $vm_override ]]; then die "SUGARPLUM_HARNESS_WINDOWSERVER_BIN: there is no file $vm_override on this Mac"; fi
     vm_build_all
+    vm_lock "$1" || exit 1
+    # The sources may have changed during the wait.
+    if ((vm_lock_waited)); then vm_build_all; fi
+    if (($# > 1)); then "$2"; fi
     vm_stage_files
     vm_say_not_current
 }

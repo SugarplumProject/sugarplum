@@ -3,6 +3,7 @@
 #   harness/vm/vm-down.sh [--vm debian|bigsur] [--timeout SECONDS] [--force]
 # Clean path: `sudo shutdown -h now` over SSH (Debian and macOS), wait up to --timeout (default 180 s) for QEMU to exit, then
 # QMP system_powerdown (wait 60 s), then QMP quit. --force goes straight to QMP quit. Does nothing if the VM is not running.
+# Without --force it does not shut the Debian VM down while somebody else uses it (vm-lock.sh).
 set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
 # shellcheck source=vm-env.sh
@@ -17,6 +18,8 @@ while (($#)); do
         *) vm_die "unknown argument '$1' (usage: vm-down.sh [--vm NAME] [--timeout SECONDS] [--force])" ;;
     esac
 done
+# shellcheck source=vm-lock.sh
+. "$here/vm-lock.sh"
 vm_load_dir
 if ! vm_is_running; then echo "$VM_NAME VM is not running"; exit 0; fi
 
@@ -30,6 +33,11 @@ wait_exit() { # wait_exit SECONDS
 
 if ((!force)); then
     vm_load
+    if [[ $VM_NAME == debian ]]; then
+        trap vm_unlock EXIT
+        # 2: the VM is not known to be in use, only the lock does not work, for example because ssh does not. It may need QMP.
+        vm_lock 'just vm-down' || (($? == 2)) || exit 1
+    fi
     echo "asking the guest to shut down"
     # The password goes over ssh stdin to sudo -S, never argv.
     printf '%s\n' "$VM_PASSWORD" | "$here/vm-ssh.sh" 'sudo -S -p "" shutdown -h now' >/dev/null 2>&1 || true
