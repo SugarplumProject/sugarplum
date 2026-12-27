@@ -17,6 +17,7 @@ Guidance for coding agents working on Sugarplum.
   - **GPT 6.3 Astra** is the main session: it acts as orchestrator, and **GPT 6.2 Sol** acts as coder.
   - **GPT 6.2 Sol** is the main session: it is the coder and writes code inline.
   - **Any other model**: write code inline unless the user assigns roles.
+- **Small tasks need no coder**: if writing the spec would take about as much work as the change itself, the orchestrator makes the change directly. If it grows beyond that, hand it off.
 - **Handing off to the coder**: give it the exact files, the ABI or contract to meet, and the checks to run (see [Build & Verification Workflows](#build--verification-workflows)). The coder reports what it changed and what it verified. The orchestrator reviews the diff before committing.
 - The user can override any of this per task.
 
