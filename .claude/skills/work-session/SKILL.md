@@ -96,7 +96,7 @@ The [roles](../../../AGENTS.md#agent-roles-orchestrator--coder) say who writes t
 
 First fetch again. If `main` moved, bring the branch up to date, and read what changed: a new fact may have gone to a place that this branch moved or removed.
 
-Update what the change makes out of date: `HANDOFF.md` (in place, only this issue's lines, since every session edits it), `ROADMAP.md`, `docs/ARE_WE_DESKTOP_YET.md`, `docs/ENVIRONMENT_VARIABLES.md`, and the "Our server" lines in the book.
+Update what the change makes out of date: `HANDOFF.md` (in place, and only if what runs, the VM, a pin or a command changed), `docs/ARE_WE_DESKTOP_YET.md`, `docs/ENVIRONMENT_VARIABLES.md`, and the "Our server" lines in the book.
 
 Then report, in two parts. First the **story** of how the change came about:
 
@@ -124,8 +124,9 @@ Never merge. That is the user's step.
 | A fact about a message between an app and WindowServer | `skylight-protocol/definitions/`, and the entry in the book if our server handles it differently now |
 | How macOS works otherwise | The [queue](https://github.com/SugarplumProject/macos-internals/blob/main/notes/README.md) in `macos-internals/notes/` |
 | What Darling lacks | The same queue, and an issue if it blocks us |
-| The current state and the next step | `HANDOFF.md` |
-| How it was found, if that is worth keeping | `docs/archive/checkpoints.md` |
+| The next step, or what stopped the work | A comment on the issue |
+| A changed VM setup, build pin or command | `HANDOFF.md` |
+| Test results and how it was found, if worth keeping | `docs/archive/checkpoints.md` |
 | A bug, a gap or an idea | An issue |
 
 Queue a note only if it could save somebody time later. A small fix often has none. Rough wording is fine there. Don't polish, sort or merge notes: `/book-notes` does that. If the queue has 15 entries or more, say so in one line of the report in step 7.
