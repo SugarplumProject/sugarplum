@@ -4,13 +4,13 @@ Guidance for coding agents working on Sugarplum.
 
 ## Start Here & Project Goal
 
-- Read [`HANDOFF.md`](HANDOFF.md) first for the latest logs and verified framework state, [`ROADMAP.md`](ROADMAP.md) for priorities and acceptance tests, and [`ANALYSIS.md`](docs/analysis/ANALYSIS.md) for overall architecture context.
+- Read [`HANDOFF.md`](HANDOFF.md) first for what runs, the VM and the commands, [`ROADMAP.md`](ROADMAP.md) for the vision, the release stages and [where everything else is](ROADMAP.md), and [`ANALYSIS.md`](docs/analysis/ANALYSIS.md) for overall architecture context.
 - **Objective**: Run unmodified Apple macOS Big Sur 11.7.11 (`20G1443`, Intel `x86_64`) desktop apps (`Calculator.app` first, then `Finder`, `Dock`, etc.) through Apple's frameworks on [our fork of Darling](https://github.com/SugarplumProject/darling/tree/sugarplum), at the commit pinned in `darling`, on Linux (`Debian 13` `x86_64`), backed by a native Wayland compositor daemon without X11/Xephyr.
 - **Working control**: Original Big Sur Calculator displays `5` after `2 + 3 =` on the Debian 13 VM with Apple AppKit and native Wayland. Preserve the [standalone control](docs/archive/checkpoints.md#big-sur-calculator-on-the-debian-13-vm) and the [paired workflow](docs/archive/checkpoints.md#paired-startup-lock-cycle-on-the-debian-13-vm).
 
 ## Agent Roles (Orchestrator / Coder)
 
-- **Orchestrator**: does research, writes the spec, runs VM tests, and reviews results against [`HANDOFF.md`](HANDOFF.md). It owns evidence and handoff updates.
+- **Orchestrator**: does research, writes the spec, runs VM tests, and reviews results against [`HANDOFF.md`](HANDOFF.md). It owns evidence, issues and handoff updates.
 - **Coder**: writes the project code (Rust crates, overlays, harness scripts) to the orchestrator's spec. It follows every build, verification, dependency, and harness convention in this file and [`docs/RUST_STYLE.md`](https://github.com/SugarplumProject/rust/blob/main/docs/RUST_STYLE.md).
 - **Pick the roles by the model running the session**:
   - **Claude models**: see [`CLAUDE.md`](CLAUDE.md).
@@ -117,7 +117,7 @@ Guidance for coding agents working on Sugarplum.
 ## Replacing Apple Components
 
 - **Try Apple's binary first.** Before writing a replacement for an Apple daemon, framework or app, run Apple's own from the Big Sur media in an isolated prefix. Extract it from the installer if `media/` does not have it: standalone daemons are not in the dyld shared cache, and [`scripts/extract-media.sh`](scripts/extract-media.sh) does not extract them by default.
-- **Record what blocks it** in [`HANDOFF.md`](HANDOFF.md). If you write a replacement, note which blockers it avoids, and try Apple's again once they are cleared.
+- **Record what blocks it** in its issue. If you write a replacement, note which blockers it avoids, and try Apple's again once they are cleared.
 
 ## Darling Changes
 
@@ -128,7 +128,7 @@ Sugarplum runs Apple's own frameworks and apps on Darling's runtime. Darling wor
 - **Deciding where a fix goes**, in order:
   1. If it can be done outside Darling, do it there: an overlay library, one of our Rust services, an inserted library or the harness. This is why the pixel readback is an inserted library, not a change to Darling.
   2. If it must change Darling's core, add one minimal commit per issue to the fork, and give the reason in its message. Write it so upstream could accept it, offer it upstream, and drop it when a pin bump brings in the fix.
-  3. If it is a whole Darling subsystem, such as the ARM64 port, Metal on Vulkan or XPC shared memory, use upstream's work, patch only the blockers our runners hit, and record the dependency in [`ROADMAP.md`](ROADMAP.md). Taking over such a subsystem is a deliberate decision recorded in the roadmap, made only if upstream stalls and the roadmap cannot move without it.
+  3. If it is a whole Darling subsystem, such as the ARM64 port, Metal on Vulkan or XPC shared memory, use upstream's work, patch only the blockers our runners hit, and record the dependency in the issue that needs it ("blocked by"). Taking over such a subsystem is a deliberate decision recorded in an issue of its own, made only if upstream stalls and the roadmap cannot move without it.
 - **Third-party Mac apps** follow the same rules: a failure in a shared runtime piece our session depends on is in scope, preferably fixed upstream. A failure only in a Darling component we bypass is not.
 
 ## Runtime Logging
@@ -138,7 +138,9 @@ Sugarplum runs Apple's own frameworks and apps on Darling's runtime. Darling wor
 
 ## GitHub Issues & Project
 
-The public [Sugarplum project](https://github.com/orgs/SugarplumProject/projects/1) tracks status. [`ROADMAP.md`](ROADMAP.md) and its backlog still own plans and **Done** tests. The orchestrator keeps issues current with `gh`.
+The public [Sugarplum project](https://github.com/orgs/SugarplumProject/projects/1) and its issues are the only place for status, priority, order, dependencies, goal plans, **Done** tests, bugs and gaps. The orchestrator keeps them current with `gh`.
+
+- **Write each fact once.** Don't repeat an issue's status or plan in a Markdown file; link to the issue. A gap found during work becomes an issue, not a line in the handoff.
 
 - **Issues**: follow [`docs/GITHUB_WORKFLOW.md`](docs/GITHUB_WORKFLOW.md) when you start, file or close one. Close an issue only after its **Done** test is verified.
 - **Sessions**: [`/work-session`](.claude/skills/work-session/SKILL.md) takes one issue from the choice to the pull requests, in a worktree and a branch of its own. Agents without skills read the file and follow it.
@@ -161,9 +163,9 @@ The public [Sugarplum project](https://github.com/orgs/SugarplumProject/projects
 - **Documentation integrity**: Save VM probe logs and screenshots locally under gitignored `logs/vm/` (never commit logs or evidence to Git; the owner's one exception is the recorded data in `rust/crates/skylight-protocol/{session,displays,connection}/src/recorded/` and the replay fixtures in `rust/crates/windowserver-base/tests/fixtures/`, tracked in #108; and in public documentation the recorded examples in `skylight-protocol/definitions/` and the screenshots in the book in `macos-internals/`, once they are checked for personal details), record only observed facts, and verify **0 broken local Markdown links** (`just check-links`) before committing.
 - **macOS internals notes**: when you learn something about how macOS works that is interesting or likely to help later development, add it to the queue in [`macos-internals/notes/`](https://github.com/SugarplumProject/macos-internals/blob/main/notes/README.md) in the same task, following its README and the [submodule](#repository-layout) rules. The wording can be rough, but the source can't be missing. [`/book-notes`](.claude/skills/book-notes/SKILL.md) works the entries into the book later. This applies to every role; a coder that only reports back passes the finding to the orchestrator.
 - **WindowServer protocol reference**: the facts about Big Sur WindowServer's Mach (MIG) messages are in [`skylight-protocol/definitions/`](https://github.com/SugarplumProject/skylight-protocol/blob/main/definitions/README.md), and what our server does with each message is in the [book](https://github.com/SugarplumProject/macos-internals/blob/main/src/reference/overview.md) in `macos-internals`, which is built from them. Whenever we learn more about a message or change how the server handles one, update them in the same task ([how](https://github.com/SugarplumProject/macos-internals/blob/main/src/appendix/contributing.md)), and commit the new pins together with the code. A reply copied from a recording gets a sub-issue under #109, closed once the server generates it and we understand its fields.
-- **Are We Desktop Yet?**: when a change to the [`ROADMAP.md`](ROADMAP.md) status affects what a user can do, update [`docs/ARE_WE_DESKTOP_YET.md`](docs/ARE_WE_DESKTOP_YET.md) and its date in the same change. Keep it in plain language and claim only verified behavior. Its headline and "But" line are repeated in [`README.md`](README.md), so change both together. The headline stays "No" until 1.0.
+- **Are We Desktop Yet?**: when a change affects what a user can do, update [`docs/ARE_WE_DESKTOP_YET.md`](docs/ARE_WE_DESKTOP_YET.md) and its date in the same change. Keep it in plain language and claim only verified behavior. Its headline and "But" line are repeated in [`README.md`](README.md), so change both together. The headline stays "No" until 1.0.
 - **Screenshots**: [`README.md`](README.md) shows a short curated list from `docs/screenshots/`. When a user-visible feature starts working or looks clearly different, copy the best real VM capture from `logs/vm/` there (the one exception to not committing evidence), replacing the old image. Use unedited captures without error dialogs, host windows or personal data. A listed feature with no usable capture shows `docs/screenshots/placeholder.svg`; never mock one up.
 - **Preventing Markdown bloat**: Keep root docs short and scannable; do not paste raw logs or append chronological histories to them:
-  - [`HANDOFF.md`](HANDOFF.md) (~100-line soft cap): update **in place** to reflect only the current state, active workflow, and next step. When a checkpoint is superseded or detailed notes are worth keeping, archive them to [`docs/archive/checkpoints.md`](docs/archive/checkpoints.md) (the designated append-only archive) and leave a one-line summary + link in `HANDOFF.md`.
-  - [`ROADMAP.md`](ROADMAP.md) (~200-line soft cap): keep milestones, release stages, and near-term engineering notes here. Put detailed post-milestone-7 or speculative plans in [`docs/roadmap-backlog.md`](docs/roadmap-backlog.md).
+  - [`HANDOFF.md`](HANDOFF.md) (~70 short lines): only what somebody needs to resume: what runs, the VM, the build pins, the workflow and the commands. Update it **in place**. Dated results and details worth keeping go to [`docs/archive/checkpoints.md`](docs/archive/checkpoints.md) (the append-only archive), gaps and next steps to issues.
+  - [`ROADMAP.md`](ROADMAP.md) (~120-line soft cap): the vision, the first milestones, the release stages and startup acceptance. A goal's plan goes in its issue; app tiers, supported releases and names in [`docs/RELEASES.md`](docs/RELEASES.md).
   - [`AGENTS.md`](AGENTS.md) (~160-line soft cap): keep only current conventions and layout; prune obsolete workarounds as soon as they are resolved.

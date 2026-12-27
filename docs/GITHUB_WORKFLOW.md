@@ -1,10 +1,10 @@
 # GitHub issues and project workflow
 
-How the orchestrator keeps the public [Sugarplum project](https://github.com/orgs/SugarplumProject/projects/1) current. The always-on rules are in [AGENTS.md](../AGENTS.md#github-issues--project).
+How the orchestrator keeps the public [Sugarplum project](https://github.com/orgs/SugarplumProject/projects/1) current. The always-on rules are in [AGENTS.md](../AGENTS.md#github-issues--project). GitHub is the only place for status, plans and gaps; [what is where](../ROADMAP.md).
 
 - **Working**: set the issue **In progress** when you start and reference it in commits (`Refs #n`). Only after its **Done** test is verified, write `Closes #n` in the pull request, or close it, with a short comment on what ran. Then move issues it was blocking out of **Blocked**. Work that stops goes back to **Ready** or **Blocked**, with a comment that says where to resume.
 - **New work or defects**: check for an existing issue first. Give a new one a milestone (`0.1.0 Alpha`, `1.0.0-beta.1`, `After 1.0`; none for unscheduled defects), labels (`goal`, `release-gate`, `bug`, `enhancement`, `documentation`, `parity`, `area:*`, [`repo:*`](#the-repo-labels)), and in the project a Status (Backlog, Ready, In progress, Blocked, Done), Priority (P0 current milestone, P1 next release requirement, P2 the rest), Size and, for goals, Roadmap order. Use sub-issues and "blocked by" for dependencies, and split a goal only when work on it starts.
-- **Roadmap changes**: update the matching issues, milestones, order and dependencies in the same task.
+- **Goals**: the issue's body holds the whole plan: what and why, the steps, cost and main risk, and **Done when**. Change the body when the plan changes, and say why in a comment. Dependencies are "blocked by" links, not text. The goals of 1.0 are those in the milestone `1.0.0-beta.1`.
 
 ## The `repo:*` labels
 

@@ -1,6 +1,6 @@
 /*
  * ws-mig.d: read-only DTrace pid probes on WindowServer's SkyLight that record every MIG request it handles and the
- * reply it builds (goal 27, docs/roadmap-backlog.md): the inventory of what a server for Apple's SkyLight must answer.
+ * reply it builds (goal 27, #101): the inventory of what a server for Apple's SkyLight must answer.
  * Used by `scenario.sh --ws-dtrace-script ws-mig.d`, which replaces `pid$target` with WindowServer's pid, runs this as
  * root (SIP must allow it) and writes <out>/ws-dtrace.txt.
  *
