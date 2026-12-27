@@ -98,12 +98,19 @@ First fetch again. If `main` moved, bring the branch up to date, and read what c
 
 Update what the change makes out of date: `HANDOFF.md` (in place, only this issue's lines, since every session edits it), `ROADMAP.md`, `docs/ARE_WE_DESKTOP_YET.md`, `docs/ENVIRONMENT_VARIABLES.md`, and the "Our server" lines in the book.
 
-Then report: what changed and why, how the behavior differs, whether the Done test passed, the files to review in order, the new issues, and the notes. Add the list of commits and pull requests. **Wait for approval.**
+Then report, in two parts. First the **story** of how the change came about:
+
+- Tell it in order, in plain words: what was wrong for the user, what you believed first, what you tried, what turned out differently and which evidence showed it, and how that led to the fix.
+- Keep the wrong turns. They explain why the fix looks as it does, and they save the next person from trying the same.
+- Everything in it happened. If there was no surprise, the story is three sentences long. Don't make up suspense, and keep a guess a guess.
+- Use "I", short sentences and no jargon that isn't explained. Half a page at most, for a small fix a few sentences.
+
+Then the **facts**: what changed and why, how the behavior differs, whether the Done test passed, the files to review in order, the new issues, and the notes. Add the list of commits and pull requests. **Wait for approval.**
 
 After it:
 
 1. Commit and push the branch in each repository, submodules first, then the pins.
-2. Open one pull request in each repository. The one in `sugarplum` is the overview and has the merge order. Ask for merge commits, not squash or rebase, wherever another repository pins the commits.
+2. Open one pull request in each repository. The one in `sugarplum` is the overview: it has the story, without anything private, and the merge order. Ask for merge commits, not squash or rebase, wherever another repository pins the commits.
 3. Write `Closes #N` in the overview only if the Done test passed, else `Refs #N`.
 4. Do the rest of the [GitHub routine](../../../docs/GITHUB_WORKFLOW.md): the new issues with all their fields, and a comment on the issue that says what ran.
 5. Wait for the checks and report them.
