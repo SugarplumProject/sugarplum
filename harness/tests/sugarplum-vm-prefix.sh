@@ -8,7 +8,7 @@
 #           their Versions/Current and Resources links), the overlays (crash trace, eligibility, metadata
 #           probe, SystemVersion.plist, and the readback, preference access, mounted volumes, software OpenCL and
 #           system gaps libraries, which every app runs with), what OpenCL needs beside the cache to compile for the CPU in the app,
-#           dyld-cache-probe as usr/lib/dyld and the patched iokitd
+#           dyld-cache-probe as usr/lib/dyld, its libdyld and iokitd
 #   finder  base + Finder.app and Dock.app (hash-checked), the Finder eligibility variant, CoreTypes, IconServices,
 #           IconFoundation and CoreGlyphs, the System/Volumes/Data forwarders, the stripped FileCoordination plist,
 #           /Users/<user>/FinderTest
@@ -18,14 +18,15 @@
 # Inputs come from ~/sugarplum-work/stage/bootstrap/, staged by harness/vm/vm-bootstrap.sh and, for the overlay trees, `just vm-stage` (each tree has a .sig file).
 # Two kinds of content:
 #  - Immutable inputs, in the stamp (<prefix>/.sugarplum-prefix): layer, AQUA_PREFIX_VERSION, the hash of this script,
-#    the Darling archive hash, the hashes of dyld-cache-probe, iokitd-patched and SystemVersion.plist, and the signature
+#    the Darling archive hash, the hashes of dyld-cache-probe, its libdyld, iokitd-patched and SystemVersion.plist, and the signature
 #    of the Big Sur trees (ui, opencl, core, finder-icons). The Data forwarders, FileCoordination plist and FinderTest derive from
 #    the stock Darling files at assembly time. Same stamp: the prefix is reused untouched. Different stamp: a new prefix is
 #    built in a temporary directory beside the target and swapped in with `mv -T`, then the old one is removed; a live
 #    prefix is never changed in place, and the swap is refused while a Sugarplum session runs (session/windowserver.pid).
 #    A prefix without a stamp is refused.
 #  - Overlay files (crash tracer, metadata probe, the libraries named above, libsystem_eligibility, of which
-#    the finder layer uses the Finder variant), declared once in aqua_prefix_overlays. They are not in the stamp. Every
+#    the finder layer uses the Finder variant, and the files for libraries that must look absent), declared once in
+#    aqua_prefix_overlays. They are not in the stamp, only the list of the absent libraries is. Every
 #    aqua_prefix_ensure compares each one with the staged copy and refreshes those that differ (temporary name, rename), so
 #    a new build of one never rebuilds a prefix and no runner can run a stale one. The refresh is refused while a session
 #    runs.
@@ -181,6 +182,7 @@ aqua_prefix_layer_base() {
     aqua_prefix_link_frameworks "$p"
     install -D -m 0644 "$boot/overlays/System/Library/CoreServices/SystemVersion.plist" "$p/System/Library/CoreServices/SystemVersion.plist"
     install -D -m 0755 "$aqua_prefix_probe/dyld-cache-probe" "$p/usr/lib/dyld"
+    install -D -m 0755 "$aqua_prefix_probe/libdyld-cache-probe.dylib" "$p/usr/lib/system/libdyld.dylib"
     install -D -m 0755 "$stage/iokitd-patched" "$p/usr/sbin/iokitd"
 }
 
@@ -234,13 +236,21 @@ aqua_prefix_stamp() {
     printf 'assembler %s\n' "$(sha256sum "$aqua_prefix_self" | cut -d' ' -f1)"
     printf 'darling-archive %s\n' "${archive:-none}"
     printf 'dyld-cache-probe %s\n' "$(sha256sum "$aqua_prefix_probe/dyld-cache-probe" | cut -d' ' -f1)"
+    printf 'libdyld-cache-probe.dylib %s\n' "$(sha256sum "$aqua_prefix_probe/libdyld-cache-probe.dylib" | cut -d' ' -f1)"
     printf 'iokitd-patched %s\n' "$(sha256sum "$stage/iokitd-patched" | cut -d' ' -f1)"
     printf 'SystemVersion.plist %s\n' "$(sha256sum "$aqua_prefix_boot/overlays/System/Library/CoreServices/SystemVersion.plist" | cut -d' ' -f1)"
+    # The list alone: a library that no longer has to look absent needs a new prefix, as the sync deletes nothing.
+    printf 'absent-libraries %s\n' "$(aqua_prefix_absent | sha256sum | cut -d' ' -f1)"
     for input in $(aqua_prefix_inputs "$layer"); do
         sig=$aqua_prefix_boot/$input.sig
         [[ -s $sig ]] || { aqua_prefix_die "missing $sig; run harness/vm/vm-bootstrap.sh on the Mac to stage the Big Sur media"; return 1; }
         printf '%s %s\n' "$input" "$(cat "$sig")"
     done
+}
+
+# The libraries that must look absent (compat/src/absent-libraries.txt), as paths in the prefix.
+aqua_prefix_absent() {
+    (cd "$aqua_prefix_boot/overlays" && grep -rl '^Not a library on purpose' System usr | LC_ALL=C sort)
 }
 
 # The overlay files of LAYER as "staged source|path in the prefix|mode". The only list; build and sync both use it.
@@ -251,7 +261,8 @@ aqua_prefix_overlays() {
     # Readback (rust/crates/layer-readback) is for the apps' pixels, preference access (compat/src/preference_access.c) for their
     # keyboard layout, mounted volumes (compat/src/mounted_volumes.c) for the save and open panels and Finder, software
     # OpenCL (compat/src/software_opencl.c) for CoreImage, which draws the accent colour of active buttons, and system gaps
-    # (compat/src/system_gaps.c) for saving over a file and scrolling with a touchpad.
+    # (compat/src/system_gaps.c) for saving over a file and scrolling with a touchpad. The
+    # last ones are files that no loader accepts, for libraries that must look absent (compat/src/absent-libraries.txt).
     printf '%s|%s|%s\n' \
         "$o/usr/lib/libsugarplum-layer-readback.dylib" usr/lib/libsugarplum-layer-readback.dylib 0755 \
         "$o/usr/lib/libsugarplum-preference-access.dylib" usr/lib/libsugarplum-preference-access.dylib 0755 \
@@ -261,6 +272,7 @@ aqua_prefix_overlays() {
         "$o/usr/lib/libdarling_crash_trace.dylib" usr/lib/libdarling_crash_trace.dylib 0755 \
         "$o/usr/lib/libaqua-app-metadata-test.dylib" usr/lib/libaqua-app-metadata-test.dylib 0755 \
         "$eligibility" usr/lib/system/libsystem_eligibility.dylib 0755
+    aqua_prefix_absent | while read -r absent; do printf '%s|%s|%s\n' "$o/$absent" "$absent" 0644; done
 }
 
 # Install the overlay files of LAYER that differ from the staged ones (temporary name, then rename). With "nobusy" the
@@ -298,8 +310,8 @@ aqua_prefix_assemble() {
     stamp=$(aqua_prefix_stamp "$layer") || return 1
     stock=$aqua_prefix_stock_root/usr/lib/dyld
     before=$(stat -c %y "$stock")
-    [[ -s $aqua_prefix_probe/dyld-cache-probe && -s $stage/iokitd-patched ]] \
-        || { aqua_prefix_die "dyld-cache-probe or iokitd-patched is not staged; run harness/vm/vm-bootstrap.sh"; return 1; }
+    [[ -s $aqua_prefix_probe/dyld-cache-probe && -s $aqua_prefix_probe/libdyld-cache-probe.dylib && -s $stage/iokitd-patched ]] \
+        || { aqua_prefix_die "dyld-cache-probe, its libdyld or iokitd-patched is not staged; run harness/vm/vm-bootstrap.sh"; return 1; }
     aqua_prefix_log "assembling $prefix (layer $layer)"
     copy=$(mktemp -d "$prefix.XXXXXX")
     # The build runs in its own bash so that errexit stays active inside the layer functions.

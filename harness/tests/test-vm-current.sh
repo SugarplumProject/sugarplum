@@ -59,7 +59,7 @@ builder compat/shims/build-apple-lsd-list.sh apple-lsd-list dist/apple-lsd/list/
 builder compat/shims/build-apple-db.sh apple-db dist/apple-lsd/db/lsd
 builder compat/shims/build-apple-filecoordination.sh apple-filecoordination dist/apple-lsd/filecoordination/filecoordinationd
 builder compat/shims/build-apple-icons.sh apple-icons dist/apple-lsd/icons/iconservicesd
-builder scripts/build-dyld-probe.sh dyld-cache-probe dist/dyld-cache-probe
+builder scripts/build-dyld-probe.sh dyld-cache-probe dist/dyld-cache-probe dist/libdyld-cache-probe.dylib
 builder harness/macos-probe/build.sh trace dist/macos-probe/libsugarplum-trace.dylib
 mkdir -p "$r/scripts/container"
 echo probe > "$r/scripts/container/build-dyld-probe-inner.sh"

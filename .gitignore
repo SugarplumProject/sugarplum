@@ -14,6 +14,7 @@ dist/probes/
 dist/apple-lsd/
 dist/darling/
 dist/dyld-cache-probe
+dist/libdyld-cache-probe.dylib
 dist/*.tar.zst
 /logs/
 

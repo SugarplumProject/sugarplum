@@ -116,6 +116,10 @@ for state in warm cold; do
         refuses "a $state run with two starts of $job" "ICONS job=$job starts=2 service_announcements=1"
         "${state}_run"; echo '[crash_trace] signal=11 code=1' >> "$run/$job.stderr"
         refuses "a $state run in which $job crashed" "ICONS job=$job starts=1 service_announcements=1"
+        "${state}_run"; echo '[crash_trace] signal=15 code=0' >> "$run/$job.stderr"
+        accepts "a $state run that ended $job normally" "ICONS store=$state"
+        echo '[crash_trace] signal=6 code=0' >> "$run/$job.stderr"
+        refuses "a $state run in which $job crashed as it was ended" "ICONS job=$job starts=1 service_announcements=1"
     done
 done
 

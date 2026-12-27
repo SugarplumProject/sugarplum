@@ -1,16 +1,18 @@
 #!/usr/bin/env bash
-# build-dyld-probe.sh - build the experimental dyld (dist/dyld-cache-probe) on the Mac.
+# build-dyld-probe.sh - build the experimental dyld (dist/dyld-cache-probe) and its libdyld (dist/libdyld-cache-probe.dylib)
+# on the Mac.
 # Runs container/build-dyld-probe-inner.sh in the cross-build container against the Darling source and build volumes that
 # scripts/cross-build-darling.sh filled (aqua4darling-src, -build, -ccache), with the commit of our dyld fork that the
-# submodule darling-dyld pins. It only rebuilds the `system_loader` target and restores the dyld sources afterwards; it does
-# not rebuild Darling. Skips when dist/dyld-cache-probe exists unless --force.
-# Deploy the result only into an isolated prefix, never over the stock dyld.
+# submodule darling-dyld pins. It only rebuilds the targets `system_loader` and `system_dyld` and restores the dyld sources afterwards; it does
+# not rebuild Darling. Skips when both files exist unless --force.
+# Deploy the result only into an isolated prefix, never over the stock files.
 set -Eeuo pipefail
 
 IMAGE="sugarplum/cross-build:debian13"
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO_DIR="$(dirname "$SCRIPT_DIR")"
-OUT="$REPO_DIR/dist/dyld-cache-probe"
+DIST="$REPO_DIR/dist"
+FILES=(dyld-cache-probe libdyld-cache-probe.dylib)
 
 log() { printf '[%s] %s\n' "$(date +%H:%M:%S)" "$*"; }
 die() { printf '[%s] ERROR: %s\n' "$(date +%H:%M:%S)" "$*" >&2; exit 1; }
@@ -23,8 +25,8 @@ case ${1:-} in
   *) die "unknown option: $1" ;;
 esac
 
-if [[ -s "$OUT" && "$force" -eq 0 ]]; then
-  log "$OUT exists; use --force to rebuild"
+if [[ -s "$DIST/${FILES[0]}" && -s "$DIST/${FILES[1]}" && "$force" -eq 0 ]]; then
+  log "${FILES[*]} exist in $DIST; use --force to rebuild"
   exit 0
 fi
 
@@ -54,7 +56,9 @@ docker run --rm --platform linux/arm64 -e ZERO_AR_DATE=1 \
   -v "$work:/out" \
   "$IMAGE" bash /scripts/build-dyld-probe-inner.sh /work/darling /work/build /out "$darling" "$probe" "$url"
 
-[[ -s "$work/dyld-cache-probe" ]] || die "the container produced no dyld-cache-probe"
-mv -f "$work/dyld-cache-probe" "$OUT"
-chmod 0755 "$OUT"
-log "wrote $OUT ($(wc -c <"$OUT" | tr -d ' ') bytes)"
+for file in "${FILES[@]}"; do [[ -s "$work/$file" ]] || die "the container produced no $file"; done
+for file in "${FILES[@]}"; do
+  chmod 0755 "$work/$file"
+  mv -f "$work/$file" "$DIST/$file"
+  log "wrote $DIST/$file ($(wc -c <"$DIST/$file" | tr -d ' ') bytes)"
+done

@@ -126,8 +126,11 @@ drop 'Orphaned work directories' ${orphans[@]+"${orphans[@]}"}
 system_logs=()
 for dir in "$work"/prefix-* "$work"/*.??????/prefix; do
     [[ -d $dir && ! -L $dir && " ${copies[*]-} " != *" $dir "* ]] || continue
-    [[ ! -L $dir/var && ! -L $dir/var/log ]] || continue
-    system_logs+=("$dir"/var/log/libtrace_messages.* "$dir"/var/log/system.log* "$dir"/var/log/asl/*.asl)
+    # Darling makes var a link to private/var. Any other link could lead out of the prefix.
+    logs=$dir/var/log
+    if [[ -L $dir/var && $(readlink "$dir/var") == private/var ]]; then logs=$dir/private/var/log; fi
+    [[ ! -L ${logs%/log} && ! -L $dir/private && ! -L $logs && ! -L $logs/asl ]] || continue
+    system_logs+=("$logs"/libtrace_messages.* "$logs"/system.log* "$logs"/asl/*.asl)
 done
 drop 'Prefix system logs' ${system_logs[@]+"${system_logs[@]}"}
 

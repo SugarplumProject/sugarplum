@@ -18,7 +18,8 @@ for job in iconservicesd iconservicesagent; do
     ready=$(grep -aF "[$job (" "$trace" | grep -acF "service with name: $service" || true)
     echo "ICONS job=$job starts=$starts service_announcements=$ready"
     [[ $starts == 1 && $ready == 1 ]]
-    if grep -aqF '[crash_trace] signal=' "$stderr"; then exit 1; fi
+    # Signal 15 is no crash: at the end of the run launchd asks its jobs to quit, and the tracer records that too.
+    if crash=$(grep -aF '[crash_trace] signal=' "$stderr" | grep -v 'signal=15 '); then echo "$job crashed: $crash" >&2; exit 1; fi
 done
 store=warm
 if [[ -f $run/icon-store.txt ]]; then store=$(< "$run/icon-store.txt"); fi

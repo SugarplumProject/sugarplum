@@ -269,6 +269,7 @@
 /usr/lib/libSMC.dylib
 /usr/lib/system/libsystem_m.dylib
 /usr/lib/system/libcorecrypto.dylib
+/usr/lib/system/libcommonCrypto.dylib
 /System/Library/PrivateFrameworks/CoreServicesInternal.framework/CoreServicesInternal
 /System/Library/PrivateFrameworks/CoreServicesInternal.framework/Versions/A/CoreServicesInternal
 /usr/lib/libobjc.A.dylib

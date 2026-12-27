@@ -136,13 +136,14 @@ cat > "$T/bin/cmake" <<'SH'
 #!/bin/sh
 echo "cmake $*"
 cat "$T/old/src/external/dyld/src/a.cpp" "$T/old/src/external/dyld/b.cpp" > "$T/build/src/external/dyld/dyld"
+echo "library gObjCSelectorsV15" > "$T/build/src/external/dyld/libdyld.dylib"
 eval "$(cat "$T/hook" 2>/dev/null)"
 SH
 chmod 755 "$T/bin/cmake"
 export T
 probe() { # DARLING PROBE
     find "$dyld" -type f -exec touch -t 202601010000 {} +
-    rm -f "$T/probe/dyld-cache-probe"
+    rm -f "$T"/probe/*
     status=0
     bash "$here/container/build-dyld-probe-inner.sh" "$old" "$T/build" "$T/probe" "$1" "$2" "$our/darling-dyld.git" > "$T/out" 2>&1 || status=$?
 }
@@ -151,12 +152,13 @@ stock_is_back() {
 }
 probe "$pin" "$probe"
 ((status == 0)) && [[ $(cat "$T/probe/dyld-cache-probe") == $'probe DARLING_DYLD_CACHE_PROBE_IMAGE\nprobe b' ]] || fail 'the probe build'
-said "cmake --build $T/build -j 8 --target system_loader" || fail 'the build command'
+[[ $(cat "$T/probe/libdyld-cache-probe.dylib") == 'library gObjCSelectorsV15' ]] || fail 'the libdyld of the probe'
+said "cmake --build $T/build -j 8 --target system_loader system_dyld" || fail 'the build command'
 stock_is_back 'after the build'
 [[ $(cd "$dyld" && find . -type f -newer "$T/marker" -name '*.cpp' | LC_ALL=C sort | paste -sd' ' -) == './b.cpp ./src/a.cpp' ]] || fail 'the restored files, and only they, must be new'
 echo 'exit 7' > "$T/hook"
 probe "$pin" "$probe"
-((status == 7)) && [[ ! -e $T/probe/dyld-cache-probe ]] || fail "a failed build: status $status"
+((status == 7)) && [[ -z $(ls -A "$T/probe") ]] || fail "a failed build: status $status"
 stock_is_back 'after a failed build'
 echo 'kill -TERM "$PPID"' > "$T/hook"
 probe "$pin" "$probe"

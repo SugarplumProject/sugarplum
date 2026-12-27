@@ -18,7 +18,8 @@ declare -A seen_asns=()
 server_identity() {
     local pid
     pid=$(ps -C mldr -o pid=,args= | awk '$2=="/System/Library/CoreServices/launchservicesd" {print $1}')
-    [[ $pid =~ ^[0-9]+$ ]] || return 1
+    [[ $pid =~ ^[0-9]+$ ]] ||
+        { echo "Not exactly one launchservicesd on the VM: ${pid:-none}" | xargs >&2; return 1; }
     awk '{print $1, $22}' "/proc/$pid/stat"
 }
 

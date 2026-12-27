@@ -22,7 +22,7 @@ Runtime keys use `SUGARPLUM_*` / `DARLING_*` per [ENVIRONMENT_VARIABLES.md](docs
 | --- | --- |
 | Runtime host | Apple Silicon-hosted Debian 13 x86_64 VM with KDE Wayland and `virgl (Apple M3)`. |
 | Build host | Apple Silicon Mac, native arm64 Debian 13 container in OrbStack, cross-compiling to x86_64. |
-| Darling | [Our fork](https://github.com/SugarplumProject/darling/tree/sugarplum) at the commit pinned in `darling`: upstream `24865bfc2675` plus [our fixes](docs/DARLING_FORKS.md). |
+| Darling | [Our fork](https://github.com/SugarplumProject/darling/tree/sugarplum) at the commit pinned in `darling`: upstream `a4b12bd62203` plus [our fixes](docs/DARLING_FORKS.md). |
 | Apple media | Big Sur 11.7.11 (`20G1443`), Intel x86_64 slice. |
 
 ## Active runtime workflow
@@ -32,7 +32,7 @@ Runtime keys use `SUGARPLUM_*` / `DARLING_*` per [ENVIRONMENT_VARIABLES.md](docs
 - `just vm-test` first builds and copies to the VM whatever differs from the working tree, compositor included, and the run fails if it did not use exactly those files ([how](harness/README.md#current-binaries)). Do not copy binaries by hand. Each run ends its check with a `BINARIES` line and saves `binaries.txt` in its logs; quote that line with a result.
 - Runtime logs and screenshots are kept locally in gitignored `logs/vm/` (and build logs in `logs/build/`).
 - Keep the [verified cache selection](config/cache-allowlists/calculator-boundary-selection.txt), [patched dyld](https://github.com/SugarplumProject/darling-dyld/tree/cache-probe), [overlays](https://github.com/SugarplumProject/compat/blob/main/README.md), and Apple UI and ICU/ATS resources together in the isolated runtime setup.
-- The `base` layer installs `iokitd` with the [IOSurfaceRoot fix](https://github.com/SugarplumProject/darling-iokitd/blob/sugarplum/src/IOService.mm) (taken from the Darling archive) as `usr/sbin/iokitd` in each prefix; keep stock `/usr/local/libexec/darling` unchanged.
+- The `base` layer installs our dyld with its `libdyld`, and `iokitd` from the Darling archive as `usr/sbin/iokitd` in each prefix; keep stock `/usr/local/libexec/darling` unchanged.
 
 ## Common commands
 
@@ -51,7 +51,7 @@ Run `just` from the repository root for the [recipe list](Justfile):
 
 ## Build and packaging
 
-- Darling cross-build archive: `dist/darling-6eadb2880c61-x86_64-debian13.tar.zst` (~135 MB, 41,992 entries rooted at `usr/local`, built December 26 from [our forks](docs/DARLING_FORKS.md), sha256 `44fc6d38bd58483f7d5563ca69fe22fa0c659b9bda861f7b91a74d3e20b70afb`). Builds are not byte-reproducible, and the first configure of a build folder leaves unused `/work/build` search paths in the libraries that a later one does not.
+- Darling cross-build archive: `dist/darling-9898db4b29af-x86_64-debian13.tar.zst` (~173 MB, 66,785 entries rooted at `usr/local`, built December 27 from [our forks](docs/DARLING_FORKS.md), sha256 `eb637b7f4a5aab024c12730109d0b864a4a279f283b4bf46ca25631ff475cbc8`). Builds are not byte-reproducible, and the first configure of a build folder leaves unused `/work/build` search paths in the libraries that a later one does not.
 - OrbStack reuses the existing source, build, and ccache volumes `aqua4darling-src`, `aqua4darling-build`, and `aqua4darling-ccache`.
 
 ## Extracted Big Sur media

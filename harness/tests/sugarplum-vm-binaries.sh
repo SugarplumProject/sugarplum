@@ -84,6 +84,6 @@ aqua_binaries_report() {
 # uses it installs it later, when it launches an app.
 aqua_binaries_staged() {
     sed -n 's|^\([0-9a-f]\{64\}\)  sugarplum-work/stage/\(.*/\)\{0,1\}\([^/]*\)$|\1 \3|p' "$1" |
-        sed 's/ dyld-cache-probe$/ dyld/; s/ iokitd-patched$/ iokitd/' |
+        sed 's/ dyld-cache-probe$/ dyld/; s/ libdyld-cache-probe\.dylib$/ libdyld.dylib/; s/ iokitd-patched$/ iokitd/' |
         grep -vE '\.(sh|py|gdb|txt|plist|sb|conf|desktop)$| libsugarplum-trace\.dylib$| sugarplum-windowserver$'
 }

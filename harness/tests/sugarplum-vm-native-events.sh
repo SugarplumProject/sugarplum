@@ -770,12 +770,13 @@ if [[ $mode == textedit-windows ]]; then
     echo 'PASS the second Cmd+S shows no panel'
     aqua_snap "$sock" tw-18-saved-again
     # Saving over the file kept its old version, as every app with versions does. The volume cannot store versions for good, so
-    # they are lost when the document closes, and Apple says so first.
+    # they are lost when the document closes, and Apple says so first. The notice has the file's name without .rtf, because the
+    # save panel hid the extension. With it, some names need another line, and the notice is 16 points taller (#190).
     keys 125 17 -17 -125
-    wait_for 'Cmd+W shows the notice about version storage on the document' 25 alert_appeared 260x362
+    wait_for 'Cmd+W shows the notice about version storage on the document' 25 alert_appeared 260x346
     sleep 1 # as above
     aqua_snap "$sock" tw-19-version-notice
-    mouse "$((alert_x + 130)),$((alert_y + 265))" # the centre of OK
+    mouse "$((alert_x + 130)),$((alert_y + 249))" # the centre of OK
     wait_for 'OK closes the notice and the document' 25 no_windows
     aqua_snap "$sock" tw-20-opened-closed
     snapshot_windows_and_screen deadline
