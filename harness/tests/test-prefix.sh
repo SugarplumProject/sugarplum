@@ -124,6 +124,43 @@ if (rm "$db/info"; discard_old_database "$vault" "$db/shim" "$db/info") > /dev/n
 order=$(grep -nE '^    (\[\[ \$\(realpath -m "\$vault"\) == "\$vault" \]\]|discard_old_database )' "$wrapper" | sed -E 's/^[0-9]+: *([^ ]+).*/\1/' | xargs)
 [[ $order == '[[ discard_old_database' ]] || fail "the order of the steps on the vault: $order"
 
+# Big Sur's filecoordinationd, as the wrapper installs it for every mode: the job starts the daemon's own wrapper, which has the
+# environment of launchservicesd's but not its library, and the log of an earlier run is gone.
+# shellcheck disable=SC2034,SC2154 # the eval'd lines use the first and set the rest
+check_coordination() {
+    local prefix=$tmp/coordination stage=$tmp/coordination-stage wrapper_file=$wrapper wrapper=/usr/local/libexec/apple-launchservicesd.sh
+    local job coordination_job coordination_errlog coordination_wrapper
+    eval "$(sed -n '/^job=/p; /^coordination_job=/p' "$wrapper_file")"
+    mkdir -p "$stage/apple-lsd" "$prefix/${job%/*}" "$prefix/usr/local/libexec" "$prefix/var/log"
+    echo daemon > "$stage/apple-lsd/filecoordinationd"
+    echo shim > "$stage/apple-lsd/libapple-filecoordination-shim.dylib"
+    python3 -I - "$stage/apple-lsd/com.apple.FileCoordination.plist" <<'PY'
+import plistlib, sys
+job = {"Label": "com.apple.FileCoordination", "Program": "/usr/sbin/filecoordinationd", "EnablePressuredExit": True,
+       "MachServices": {"com.apple.FileCoordination": True, "com.apple.ProgressReporting": True}}
+plistlib.dump(job, open(sys.argv[1], "wb"))
+PY
+    printf '%s\n' 'export A=1' 'export DYLD_INSERT_LIBRARIES=/t.dylib:/l/libapple-lsd-shim.dylib' 'exec /launchservicesd' > "$prefix$wrapper"
+    echo old > "$prefix/var/log/apple-filecoordination.stderr"
+    eval "$(sed -n '/^coordination_errlog=/,/^chmod 644 .*coordination_job"$/p' "$wrapper_file")"
+    [[ $(cat "$prefix/usr/local/libexec/apple-filecoordination.sh") == $'export A=1\nexport DYLD_INSERT_LIBRARIES=/t.dylib:/l/libapple-filecoordination-shim.dylib\nexec /usr/sbin/filecoordinationd' ]] \
+        || fail "filecoordinationd's wrapper: $(cat "$prefix/usr/local/libexec/apple-filecoordination.sh")"
+    [[ $(cat "$prefix/usr/sbin/filecoordinationd") == daemon && $(cat "$prefix/usr/local/libexec/libapple-filecoordination-shim.dylib") == shim ]] || fail 'filecoordinationd or its shim is not installed'
+    [[ ! -e $prefix/var/log/apple-filecoordination.stderr ]] || fail 'the log of an earlier filecoordinationd is still there'
+    python3 -I - "$prefix/$coordination_job" <<'PY' || fail "filecoordinationd's job"
+import plistlib, sys
+log = "/var/log/apple-filecoordination.stderr"
+want = {"Label": "com.apple.FileCoordination", "ProgramArguments": ["/bin/bash", "/usr/local/libexec/apple-filecoordination.sh"],
+        "EnablePressuredExit": True, "MachServices": {"com.apple.FileCoordination": True}, "StandardOutPath": log, "StandardErrorPath": log}
+job = plistlib.load(open(sys.argv[1], "rb"))
+sys.exit(None if job == want else repr(job))
+PY
+}
+check_coordination
+# Every mode gets it: it is installed before the wrapper leaves for the session.
+[[ $(grep -nE '^coordination_errlog=|^if \[\[ \$runner == session \]\]; then exit 0; fi$' "$wrapper" | sed 's/^[0-9]*://; s/[= ].*//' | xargs) == 'coordination_errlog if' ]] \
+    || fail 'the session does not get filecoordinationd'
+
 [[ $(aqua_prefix_status base "$prefix" || true) == missing ]] || fail 'status of a missing prefix'
 aqua_prefix_ensure base "$prefix" 2>/dev/null
 [[ $(aqua_prefix_status base "$prefix") == ok ]] || fail 'status after assembly'

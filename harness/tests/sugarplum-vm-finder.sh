@@ -205,7 +205,6 @@ if [[ ${SUGARPLUM_HARNESS_FINDER_DATA_MAPPING:-1} == 1 ]]; then
     aqua_prefix_data_volume "$DPREFIX"
 fi
 timeout -k 2 10 darling shutdown </dev/null >> "$logs/setup.log" 2>&1 || true
-aqua_prefix_progress_plist "$DPREFIX" >> "$logs/setup.log" 2>&1
 apple_skylight_forget_windows com.apple.finder
 apple_skylight_keyboard_layout "$keyboard_layout"
 # The images of launchservicesd, from the same list: the relay tells it which app is in front.

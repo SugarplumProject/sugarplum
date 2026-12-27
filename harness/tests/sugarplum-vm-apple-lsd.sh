@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Configure Apple's process manager for native events, SDDM, Finder and Dock.
-# just vm-test and just vm-stage stage the daemon, RunningBoard and the shim.
+# Configure Apple's process manager and file coordination daemon for native events, SDDM, Finder and Dock.
+# just vm-test and just vm-stage stage the daemons, RunningBoard and the shims.
 # The session case prepares its prefix without starting a second compositor.
 # shellcheck disable=SC2154 # os_log_env comes from sugarplum-vm-os-log.sh
 set -Eeuo pipefail
@@ -41,9 +41,11 @@ if [[ $database == 1 ]]; then
     echo "7edf911d454f62118915abd889929affb2b4d4516b26022fadfdaf5ecaac97c9  $stage/apple-lsd/lsd" | sha256sum -c -
     test -s "$stage/apple-lsd/com.apple.lsd.plist"
 fi
+echo "403019c8ad8fbf1fa37198da87efa396c6ef04b6fdabb09062419e3615dea483  $stage/apple-lsd/filecoordinationd" | sha256sum -c -
 daemon=$stage/apple-lsd/launchservicesd
 job=System/Library/LaunchDaemons/com.apple.coreservices.launchservicesd.plist
 lsd_job=${job%/*}/com.apple.lsd.plist
+coordination_job=${job%/*}/com.apple.FileCoordination.plist
 # Take lsd's job, and its log, out of a prefix that an earlier run with the database used. Darling has no such job itself.
 remove_database_job() { # PREFIX
     rm -f "$1/$lsd_job" "$1/var/log/apple-db.stderr"
@@ -61,7 +63,7 @@ discard_old_database() { # VAULT SHIM CORETYPES_INFO
     echo "$inputs" > "$stamp"
     echo 'The LaunchServices database will be made anew: it was made with another shim or CoreTypes, or there is none'
 }
-for file in launchservicesd RunningBoard libapple-lsd-shim.dylib; do
+for file in launchservicesd RunningBoard libapple-lsd-shim.dylib libapple-filecoordination-shim.dylib com.apple.FileCoordination.plist; do
     test -s "$stage/apple-lsd/$file" || { echo "Missing $file. Run just vm-stage." >&2; exit 1; }
 done
 [[ ! -L $prefix ]]
@@ -116,9 +118,34 @@ PY
 chmod 644 "$prefix/$job"
 rm -f "$hostlog"
 install -m 0755 "$daemon" "$prefix/System/Library/CoreServices/launchservicesd"
+# Apps open and save files through filecoordinationd. Darling's own answers in the message format of a later macOS, so Big
+# Sur's Foundation takes it for crashed and an app cannot save. Run Big Sur's, with the same cache selection.
+coordination_errlog=/var/log/apple-filecoordination.stderr
+coordination_wrapper=/usr/local/libexec/apple-filecoordination.sh
+mkdir -p "$prefix/usr/sbin"
+install -m 0755 "$stage/apple-lsd/filecoordinationd" "$prefix/usr/sbin/filecoordinationd"
+install -m 0755 "$stage/apple-lsd/libapple-filecoordination-shim.dylib" "$prefix/usr/local/libexec/"
+sed -e '$d' -e 's/libapple-lsd-shim/libapple-filecoordination-shim/' "$prefix$wrapper" > "$prefix$coordination_wrapper"
+echo 'exec /usr/sbin/filecoordinationd' >> "$prefix$coordination_wrapper"
+rm -f "$prefix$coordination_errlog"
+# The job leaves out com.apple.ProgressReporting, like the one of the finder layer: Finder waited for an answer from it forever.
+python3 -I - "$stage/apple-lsd/com.apple.FileCoordination.plist" "$prefix/$coordination_job" "$coordination_wrapper" "$coordination_errlog" <<'PY'
+import plistlib, sys
+source, target, wrapper, errlog = sys.argv[1:]
+with open(source, "rb") as f:
+    job = plistlib.load(f)
+assert job["Label"] == "com.apple.FileCoordination" and job.pop("Program") == "/usr/sbin/filecoordinationd"
+del job["MachServices"]["com.apple.ProgressReporting"]
+job["ProgramArguments"] = ["/bin/bash", wrapper]
+job["StandardOutPath"] = job["StandardErrorPath"] = errlog
+with open(target, "wb") as f:
+    plistlib.dump(job, f)
+PY
+chmod 644 "$prefix/$coordination_job"
 # Fail loudly when what the runner is about to launch an app against is not there.
 for file in "$job" System/Library/CoreServices/launchservicesd "${wrapper#/}" "usr/local/libexec/libapple-lsd-shim.dylib" \
-    System/Library/PrivateFrameworks/RunningBoard.framework/Versions/A/RunningBoard; do
+    System/Library/PrivateFrameworks/RunningBoard.framework/Versions/A/RunningBoard \
+    "$coordination_job" usr/sbin/filecoordinationd "${coordination_wrapper#/}" usr/local/libexec/libapple-filecoordination-shim.dylib; do
     [[ -s $prefix/$file ]] || { echo "ERROR: $prefix/$file is missing after the install; refusing to run" >&2; exit 1; }
 done
 if [[ $runner == session ]]; then exit 0; fi

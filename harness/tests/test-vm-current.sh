@@ -57,6 +57,7 @@ printf '#!/bin/sh\necho media/root\n' > "$r/harness/tools/launchservicesd-root.s
 chmod 755 "$r/harness/tools/launchservicesd-root.sh"
 builder compat/shims/build-apple-lsd-list.sh apple-lsd-list dist/apple-lsd/list/apple-lsd-list
 builder compat/shims/build-apple-db.sh apple-db dist/apple-lsd/db/lsd
+builder compat/shims/build-apple-filecoordination.sh apple-filecoordination dist/apple-lsd/filecoordination/filecoordinationd
 builder compat/shims/build-apple-icons.sh apple-icons dist/apple-lsd/icons/iconservicesd
 builder scripts/build-dyld-probe.sh dyld-cache-probe dist/dyld-cache-probe
 builder harness/macos-probe/build.sh trace dist/macos-probe/libsugarplum-trace.dylib
@@ -142,7 +143,7 @@ ran() { ((status == 0)) && said 'RAN native-events'; }
 # The run stopped before the test: the runner's command never reached the VM.
 stopped() { ((status != 0)) && ! grep -q '^export SUGARPLUM_HARNESS' "$T/ssh"; }
 ws=$vm/sugarplum-work/bin/sugarplum-windowserver
-all='apple-db apple-icons apple-lsd apple-lsd-list dyld-cache-probe finder mach-o overlays probes windowserver'
+all='apple-db apple-filecoordination apple-icons apple-lsd apple-lsd-list dyld-cache-probe finder mach-o overlays probes windowserver'
 
 # --- current --------------------------------------------------------------------------------------------------------
 vm_test
@@ -216,7 +217,7 @@ vm_test
 ran && [[ $(builds) == 'finder overlays' ]] || fail "a changed overlay source: built '$(builds)'"
 echo changed >> "$r/compat/shims/a.c"
 vm_test
-ran && [[ $(builds) == 'apple-db apple-icons apple-lsd apple-lsd-list' ]] || fail "a changed shim source: built '$(builds)'"
+ran && [[ $(builds) == 'apple-db apple-filecoordination apple-icons apple-lsd apple-lsd-list' ]] || fail "a changed shim source: built '$(builds)'"
 echo changed >> "$r/harness/probes/a.c"
 vm_test
 ran && [[ $(builds) == probes ]] || fail "a changed test program: built '$(builds)'"

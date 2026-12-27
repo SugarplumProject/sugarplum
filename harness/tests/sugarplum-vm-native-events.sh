@@ -27,7 +27,8 @@
 #     the German layout (the APPLE_SKYLIGHT_LAYOUT line) and shows the text qwertz y" (`PASS|FAIL text layout-de`), by the
 #     pixels of layout-de-typed.png, which is the compositor's own screenshot on either backend. A wrong text does not stop the
 #     run, but it then exits nonzero, also with SUGARPLUM_HARNESS_PIXEL_REPORT=1.
-#   textedit-windows  TextEdit alone, checked through the compositor's window list: Cmd+T shows the Fonts panel (level 3) and a
+#   textedit-windows  TextEdit alone, checked through the compositor's window list: Shift+Cmd+T (Make Plain Text) on the bold
+#     document shows its confirmation alert on it, and Escape closes that (#105). Cmd+T shows the Fonts panel (level 3) and a
 #     second Cmd+T hides it (#99). Then Cmd+W on the edited document shows the save panel on it. The iCloud alert that
 #     may come over it, because Apple's bird does not run, is dismissed with Escape (a KNOWN line); any other window is a FAIL.
 #     Delete closes the panel and the document; Cmd+O shows the open panel, and Escape closes it (#104).
@@ -86,7 +87,9 @@ aqua_prefix_ensure finder "$DPREFIX"
 # The helpers are installed by sugarplum-vm-apple-lsd.sh (just vm-test $mode runs it). Do not launch
 # an app into a prefix that has no launchservicesd job: the app would wait for it forever.
 for f in System/Library/LaunchDaemons/com.apple.coreservices.launchservicesd.plist System/Library/CoreServices/launchservicesd \
-    usr/local/libexec/apple-launchservicesd.sh usr/lib/libsugarplum-{layer-readback,preference-access,mounted-volumes,software-opencl}.dylib; do
+    usr/local/libexec/apple-launchservicesd.sh System/Library/LaunchDaemons/com.apple.FileCoordination.plist usr/sbin/filecoordinationd \
+    usr/local/libexec/{apple-filecoordination.sh,libapple-filecoordination-shim.dylib} \
+    usr/lib/libsugarplum-{layer-readback,preference-access,mounted-volumes,software-opencl}.dylib; do
     [[ -s $DPREFIX/$f ]] || { echo "ERROR: $DPREFIX/$f is missing: run this mode through sugarplum-vm-apple-lsd.sh (just vm-test $mode)" >&2; exit 1; }
 done
 # TextEdit's open panel needs the LaunchServices database.
@@ -167,6 +170,10 @@ cleanup() {
     fi
     cp -f "$DPREFIX$relay_errlog" "$logs/relay-launchd.log" 2>/dev/null || true
     if [[ $mode == textedit-windows ]]; then cp "$DPREFIX/var/log/apple-db.stderr" "$logs/apple-db.stderr" || rc=1; fi
+    # launchd makes it when an app first needs the daemon.
+    if [[ -f $DPREFIX/var/log/apple-filecoordination.stderr ]]; then
+        cp "$DPREFIX/var/log/apple-filecoordination.stderr" "$logs/" || rc=1
+    fi
     # The job's plist does not stay in the prefix: its socket is gone with this run.
     relay_remove "$DPREFIX"
     apple_skylight_report || true
@@ -531,6 +538,14 @@ if [[ $mode == textedit-windows ]]; then
         echo "Fonts panel window $panel_wid level $(wstate level --wid "$panel_wid") (3 expected, floating)"
     }
     panel_gone() { ! wstate present --wid "$panel_wid"; }
+    # An alert of this size on the document, and no other new window. The size tells one alert from another.
+    alert_appeared() { # WIDTHxHEIGHT
+        local line
+        line=$(wstate new --known "$doc_wid") && [[ $line != *$'\n'* ]] || return 1
+        wstate new --known "$doc_wid" --size "$1" --on "$doc_wid" > /dev/null || return 1
+        read -r _ alert_x alert_y _ <<< "$line"
+        echo "Alert window $line"
+    }
     # The save panel: a new window on the document, of the size it has on Big Sur (382x379).
     sheet_appeared() {
         local line
@@ -585,20 +600,62 @@ if [[ $mode == textedit-windows ]]; then
         read -r panel_wid _ <<< "$line"
         echo "Open panel window $line"
     }
+    # The checks of saving and opening a file look at all of TextEdit's windows, so an alert fails them.
+    only_window() { # WID
+        local all
+        all=$(wstate windows) && [[ $all == "$1 "* && $all != *$'\n'* ]]
+    }
+    no_windows() {
+        local all
+        all=$(wstate windows) && [[ -z $all ]]
+    }
+    # The only window is a document, which becomes $doc_wid. An alert (260 points) or a save panel (382) is narrower, and the
+    # open panel is known.
+    document_appeared() {
+        local all wid width
+        all=$(wstate windows) || return 1
+        [[ -n $all && $all != *$'\n'* ]] || return 1
+        read -r wid _ _ width _ <<< "$all"
+        if [[ $wid == "$panel_wid" ]] || ((width < 500)); then return 1; fi
+        doc_wid=$wid
+        echo "Document window $all"
+    }
+    # The save panel of Cmd+S. It has no Delete button and less text than the one of Cmd+W, so any size will do.
+    save_panel_appeared() {
+        local line
+        line=$(wstate new --known "$doc_wid" --on "$doc_wid" | head -n 1) || return 1
+        [[ -n $line ]] || return 1
+        read -r sheet_wid _ <<< "$line"
+        echo "Save panel window $line"
+    }
+    type_text() {
+        # shellcheck disable=SC2046 # path_keys output is word-split on purpose
+        keys $(path_keys "$1")
+        sleep .6
+    }
     wait_for 'the document window is on screen' 20 doc_on_screen
     mouse 500,185
     keys 30 -30 48 -48 46 -46
     sleep .6
     aqua_snap "$sock" tw-1-typed
     echo 'SKIP Cmd+M: minimizing does not work under Darling yet (CoreDockMinimizeItems fails and nothing orders the window out)'
-    echo 'SKIP alert sheet (Shift+Cmd+T): TextEdit stops at file coordination (filecoordinationd crashed) before showing it'
-    # The Fonts panel, ordered in and out with a group order (its level is set in the same transaction).
     if [[ $(aqua_backend) == winit ]]; then
         # KDE takes Meta+T for its tile editor before our window sees it, and leaves the editor open over the next run too.
         # cleanup() restores the shortcuts, also if the request reaches KDE but its reply times out.
         kde_shortcuts_need_restore=1
         block_kde_shortcuts true || step_fail 'KDE keeps its global shortcuts'
     fi
+    # Make Plain Text asks first if the text has a format to lose, so make it bold. TextEdit coordinates its files before it
+    # asks, so the alert comes only if filecoordinationd answers (#105).
+    keys 125 30 -30 48 -48 -125
+    sleep .6
+    keys 125 42 20 -20 -42 -125
+    wait_for 'Shift+Cmd+T shows the plain text alert on the document' 25 alert_appeared 260x262
+    sleep 1 # it is on screen before all of it is drawn
+    aqua_snap "$sock" tw-3-plain-text
+    keys 1 -1
+    wait_for 'Escape closes the plain text alert and leaves the document' 25 only_window "$doc_wid"
+    # The Fonts panel, ordered in and out with a group order (its level is set in the same transaction).
     keys 125 20 -20 -125
     wait_for 'Cmd+T shows the Fonts panel' 25 panel_appeared
     aqua_snap "$sock" tw-4-fonts-panel

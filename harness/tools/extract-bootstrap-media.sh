@@ -13,7 +13,8 @@
 #   20G1443/finder-icons/              CoreTypes, IconServices/IconFoundation resources, CoreGlyphs (extract-finder-icons.sh)
 #   20G1443/opencl/                    what OpenCL needs beside the cache to compile for the CPU in the app: its compiler plugin,
 #                                      vectorizer, pixel formats, headers and x86_64 runtime, and OpenGL's client without a daemon
-#   lsd-probe/out/                     Big Sur lsd and its system job (apple-db)
+#   lsd-probe/out/                     Big Sur lsd and filecoordinationd with their system jobs (apple-db,
+#                                      apple-filecoordination)
 #   icons/out/                         IconServices jobs and sandbox profiles (apple-icons)
 # ipsw lays each extraction out as <dir>/20G1443__MacOS/<path>. Needs ipsw, python3 and (for a pkg or image) hdiutil/xar.
 set -Eeuo pipefail
@@ -173,7 +174,8 @@ fi_glyphs_ready() {
 }
 lsd_ready() {
     local r=$media/lsd-probe/out/${build}__MacOS
-    have "$r/usr/libexec/lsd" "$r/System/Library/LaunchDaemons/com.apple.lsd.plist"
+    have "$r/usr/libexec/lsd" "$r/System/Library/LaunchDaemons/com.apple.lsd.plist" \
+        "$r/usr/sbin/filecoordinationd" "$r/System/Library/LaunchDaemons/com.apple.FileCoordination.plist"
 }
 icons_ready() {
     local r=$media/icons/out/${build}__MacOS/System/Library
@@ -226,7 +228,7 @@ if ((${#pending[@]})); then
             opencl) extract "$media/$build/opencl" "$(opencl_pattern)" ;;
             fi_default) "$here/extract-finder-icons.sh" ;;
             fi_glyphs) "$here/extract-finder-icons.sh" --glyphs ;;
-            lsd) extract "$media/lsd-probe/out" '^usr/libexec/lsd$|^System/Library/LaunchDaemons/com\.apple\.lsd\.plist$' ;;
+            lsd) extract "$media/lsd-probe/out" '^usr/(libexec/lsd|sbin/filecoordinationd)$|^System/Library/LaunchDaemons/com\.apple\.(lsd|FileCoordination)\.plist$' ;;
             icons)
                 extract "$media/icons/out" '/(com[.]apple[.]iconservices[.])?iconservices[a-z]+([.]plist)?$'
                 extract "$media/icons/out" '/Sandbox/Profiles/(com[.]apple[.]iconservices[a-z]+|system)[.]sb$' ;;
@@ -246,7 +248,7 @@ ui_ready || die "media/$build/ui-resources is incomplete"
 opencl_ready || die "media/$build/opencl is incomplete"
 fi_default_ready || die "media/$build/finder-icons is missing CoreTypes or the icon frameworks"
 fi_glyphs_ready || die "media/$build/finder-icons is missing CoreGlyphs"
-lsd_ready || die 'media/lsd-probe/out is missing lsd or its job'
+lsd_ready || die 'media/lsd-probe/out is missing lsd, filecoordinationd or one of their jobs'
 icons_ready || die 'media/icons/out is missing the IconServices jobs or sandbox profiles'
 log "media ready under $media"
 du -sh "$media/$build"/{dyld,root,ui-resources,opencl,finder-icons} "$media/lsd-probe" "$media/icons" 2>/dev/null || true
