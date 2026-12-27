@@ -3,11 +3,22 @@
 # changes count as changes to the tree they are checked out in: one without hooks of its own uses this folder, and rust's
 # hook calls this one. Enable it with `just install-git-hooks`. An agent with its own entry passes; one that is not Claude
 # Code sets SUGARPLUM_AGENT_LOCK_ID to its id for the commit.
+# In this repository itself, it also refuses pins of rust and skylight-protocol that don't go together (check-protocol-pin.sh).
 if ! out=$(bash "$(dirname "$0")/../agent-lock.sh" check 2>&1); then
     cat >&2 <<MESSAGE
 $out
 pre-commit: another AI agent is changing this working tree, so the commit was refused.
 An agent: stop and ask the user. The user, committing by hand: git commit --no-verify.
+MESSAGE
+    exit 1
+fi
+
+here=$(cd "$(dirname "$0")/../.." && pwd -P)
+if [[ $(cd "$(git rev-parse --show-toplevel)" && pwd -P) == "$here" ]] &&
+    ! out=$(bash "$here/scripts/check-protocol-pin.sh" --staged 2>&1); then
+    cat >&2 <<MESSAGE
+$out
+pre-commit: the pins of rust and skylight-protocol don't go together, so the commit was refused.
 MESSAGE
     exit 1
 fi

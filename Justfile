@@ -18,7 +18,7 @@ check-quick: check-here
     scripts/in-submodule.sh skylight-protocol just check
     scripts/in-submodule.sh macos-internals just check
 
-# This repository's own checks: Markdown links and the harness tools' offline tests
+# This repository's own checks: Markdown links, the harness tools' offline tests, and the pins of the message definitions
 check-here: check-links (_checked-out "rust" "skylight-protocol")
     python3 harness/tools/skylight-mig-table.py --self-test
     python3 harness/tools/skylight-mig-table.py --check skylight-protocol/20G1443.tsv
@@ -38,6 +38,8 @@ check-here: check-links (_checked-out "rust" "skylight-protocol")
     bash harness/tests/test-vm-current.sh
     bash scripts/test-agent-lock.sh
     bash scripts/test-darling-sources.sh
+    bash scripts/test-protocol-pin.sh
+    bash scripts/check-protocol-pin.sh
 
 # Check the local links and heading anchors of every Markdown file that is tracked or could be (no web links)
 check-links:
