@@ -64,7 +64,10 @@ build-windowserver *args: (_checked-out "rust")
     recordings=logs/vm/bigsur/scenarios-20261221
     # The recordings test of --test runs if the Big Sur recordings are here.
     if [[ -z ${SUGARPLUM_HARNESS_MIG_RECORDINGS:-} && -d $recordings ]]; then export SUGARPLUM_HARNESS_MIG_RECORDINGS=$recordings; fi
-    bash rust/scripts/build-windowserver.sh "$@" dist/windowserver
+    # --test needs the message definitions that rust's development shell names.
+    shell=()
+    if [[ ${1:-} == --test ]]; then shell=(nix develop ./rust -c); fi
+    ${shell[@]+"${shell[@]}"} bash rust/scripts/build-windowserver.sh "$@" dist/windowserver
 
 # The Linux tests of the compositor and its crates, run in a linux/amd64 container
 test-linux: (build-windowserver "--test")
