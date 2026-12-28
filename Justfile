@@ -38,8 +38,7 @@ check-here: check-commit (_checked-out "rust" "skylight-protocol")
         'bash scripts/test-protocol-pin.sh' \
         'bash scripts/check-protocol-pin.sh' \
         'python3 harness/macos-probe/mig-samples.py --self-test' \
-        'python3 harness/tools/skylight-mig-table.py --check skylight-protocol/20G1443.tsv' \
-        'python3 harness/tools/skylight-mig-table.py --check-rust rust/crates/skylight-protocol/base/src/table.rs'
+        'python3 harness/tools/skylight-mig-table.py --check skylight-protocol/20G1443.tsv'
 
 # The checks that take seconds and need no submodule; the commit hook runs them
 check-commit: check-links
@@ -73,10 +72,8 @@ build-windowserver *args: (_checked-out "rust")
     recordings=logs/vm/bigsur/scenarios-20261221
     # The recordings test of --test runs if the Big Sur recordings are here.
     if [[ -z ${SUGARPLUM_HARNESS_MIG_RECORDINGS:-} && -d $recordings ]]; then export SUGARPLUM_HARNESS_MIG_RECORDINGS=$recordings; fi
-    # --test needs the message definitions that rust's development shell names.
-    shell=()
-    if [[ ${1:-} == --test ]]; then shell=(nix develop ./rust -c); fi
-    ${shell[@]+"${shell[@]}"} bash rust/scripts/build-windowserver.sh "$@" dist/windowserver
+    # The build generates code from the message definitions that rust's development shell names.
+    nix develop ./rust -c bash rust/scripts/build-windowserver.sh "$@" dist/windowserver
 
 # The Linux tests of the compositor and its crates, run in a linux/amd64 container
 test-linux: (build-windowserver "--test")
