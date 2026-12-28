@@ -862,6 +862,18 @@ The 2× menu reference run (`133146.YtJ1Yv`, nominal) supplied visually checked 
 
 DRM `paired` at 1× (`134017.GmbmDF`, fair) passed with 1280×800 screenshots, restored tty1 and left stock dyld unchanged. VM cleanup freed 286 MB. The 3× magnification, padded buffer and letterbox cases have Linux regression tests. The live VM output used 2× scaling.
 
+## Fractional host scale and 1× on Apple's SkyLight
+
+**December 28, 2026 (#6).** Verification only, on `4528de5`: no code changed. KDE's screen on the VM (2560×1600) was set to 1.5× for the first two runs and back to 2× after them. One run each, nested in KDE (winit), all `BINARIES CURRENT` (manifest `8adce3814cad`), `APPLE_SKYLIGHT_RESULT ok`, fair thermals, stock dyld unchanged.
+
+- **1.5× (`paired`, `finder-browse`):** both passed, with `host_scale=1.5 scale=1.5 backing_scale=2`.
+  - **Size:** the menu bar is 36 pixels high in the window captures, its 24 points times 1.5. KDE's own title bar is 42 pixels there and 56 at 2×, so both follow the host's scale.
+  - **Sharpness:** text and icons look sharp. They are drawn at 2× and scaled down.
+  - **Clicks:** the input helper calibrates itself from the server's log, so its passes alone do not show that the mapping is right. The slope it found, 0.02602 points per step, matches the screen: 2560 / 1.5 / 65535 = 0.02604.
+- **1× (`SUGARPLUM_WINDOWSERVER_SCALE=1`, `paired`, `finder-browse`):** both passed, the first `ok` runs of these modes on record at 1× since the apps moved to Apple's SkyLight. The host stayed at 2× and showed the desktop at 1.82×, so the text is soft there, as expected.
+
+Not covered: other fractional scales, and the DRM backend, where `Layout::fit` uses whole-number scales only. Choosing a scale is part of [goal 14](https://github.com/SugarplumProject/sugarplum/issues/12). Evidence is under `logs/vm/issue-6-scales-20261228/`.
+
 ## Calculator on Apple's SkyLight
 
 **Checkpoint 117, December 21 to 23, 2026 (#101).** The history of goal 27 up to the mixed session, moved here from the handoff. Since December 24 the modes named here have other names: `calculator-apple-skylight` is now `calculator`, and `paired-mixed` is replaced by `paired`, with both apps on Apple's SkyLight.
