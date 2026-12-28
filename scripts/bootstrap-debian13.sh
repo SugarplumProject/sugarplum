@@ -32,7 +32,8 @@ DEPS=(
   libfontconfig1-dev libbsd-dev libxrandr-dev libxcursor-dev libgif-dev
   libpulse-dev libavformat-dev libavcodec-dev libswresample-dev libdbus-1-dev
   libxkbfile-dev libssl-dev llvm-dev libvulkan-dev libcurl4-openssl-dev
-  libedit-dev
+  libedit-dev librsvg2-dev libpipewire-0.3-dev libgbm1 ocl-icd-libopencl1
+  python3-yaml
   mesa-utils vulkan-tools
   zstd
 )
@@ -410,6 +411,8 @@ smoke_cli() {
     timeout 180 darling shell uname -a || echo "(uname failed with exit $?)"
     echo "\$ darling shell sw_vers"
     timeout 60 darling shell sw_vers || echo "(sw_vers failed with exit $?; tolerated)"
+    # Otherwise its daemons keep running, and a test run that looks for its own launchservicesd finds two.
+    timeout 30 darling shutdown || echo "(shutdown failed with exit $?; tolerated)"
   } </dev/null 2>&1 | tee -a "$CLI_LOG" || true
   # Judge by log content: the commands ran inside a pipeline subshell.
   if grep -q 'Darwin' "$CLI_LOG"; then

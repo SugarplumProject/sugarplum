@@ -28,6 +28,7 @@ SH
 chmod +x "$tmp/bin/darling"
 export PATH=$tmp/bin:$PATH
 echo probe > "$stage/dist/experiments/big-sur-cache/dyld-cache-probe"
+echo libprobe > "$stage/dist/experiments/big-sur-cache/libdyld-cache-probe.dylib"
 echo iokitd > "$stage/iokitd-patched"
 echo archive-hash  x > "$work/bootstrap/a.tar.zst.sha256"
 b=$stage/bootstrap
@@ -42,6 +43,8 @@ echo icu > "$b/ui/usr/share/icu/icudt66l.dat"
 echo runtime > "$b/opencl/System/Library/Frameworks/OpenCL.framework/Versions/A/Resources/runtime.x86_64.bc"
 for f in System/Library/CoreServices/SystemVersion.plist usr/lib/libdarling_crash_trace.dylib usr/lib/libsugarplum-layer-readback.dylib \
     usr/lib/libsugarplum-preference-access.dylib usr/lib/libsugarplum-mounted-volumes.dylib usr/lib/libsugarplum-software-opencl.dylib usr/lib/libsugarplum-system-gaps.dylib usr/lib/libaqua-app-metadata-test.dylib usr/lib/system/libsystem_eligibility.dylib; do echo "$f" > "$b/overlays/$f"; done
+absent=(System/Library/PrivateFrameworks/Gone.framework/Versions/A/Gone usr/lib/libgone.dylib)
+for f in "${absent[@]}"; do mkdir -p "$b/overlays/${f%/*}"; echo 'Not a library on purpose, for the test' > "$b/overlays/$f"; done
 echo ui1 > "$b/ui.sig"; echo cl1 > "$b/opencl.sig"; echo ov1 > "$b/overlays.sig"
 # shellcheck source=harness/tests/sugarplum-vm-prefix.sh
 source "$here/sugarplum-vm-prefix.sh"
@@ -124,8 +127,17 @@ echo info2 > "$db/info"
 if (rm "$db/info"; discard_old_database "$vault" "$db/shim" "$db/info") > /dev/null 2>&1; then fail 'a missing CoreTypes is accepted'; fi
 [[ -e $store ]] || fail 'a missing CoreTypes discards the database'
 # It looks at the vault only after the check that no link leads out of the prefix.
-order=$(grep -nE '^    (\[\[ \$\(realpath -m "\$vault"\) == "\$vault" \]\]|discard_old_database )' "$wrapper" | sed -E 's/^[0-9]+: *([^ ]+).*/\1/' | xargs)
+order=$(grep -nE '^    (\[\[ .*\$\(realpath -m "\$vault"\) == "\$vault" \]\]|discard_old_database )' "$wrapper" | sed -E 's/^[0-9]+: *([^ ]+).*/\1/' | xargs)
 [[ $order == '[[ discard_old_database' ]] || fail "the order of the steps on the vault: $order"
+# The check itself, on a prefix as Darling makes it, one with a real var, and two with a link that leads out.
+vault_check=$(sed -n '/^    vault=\$prefix\/private\/var\//p; /^    \[\[ \$(realpath -m "\$prefix\/var")/,/exit 1; }$/p' "$wrapper")
+vault_accepted() { (prefix=$1; eval "$vault_check") 2>/dev/null; }
+links=$(realpath "$tmp")/links
+mkdir -p "$links"/{good,real/var,out,inner}/private "$links"/{good,real,inner}/private/var "$links/elsewhere"
+ln -s private/var "$links/good/var"; ln -s ../elsewhere "$links/out/var"
+ln -s private/var "$links/inner/var"; ln -s ../../../elsewhere "$links/inner/private/var/folders"
+vault_accepted "$links/good" || fail 'the vault of a normal prefix is refused'
+for bad in real out inner; do if vault_accepted "$links/$bad"; then fail "the vault is accepted: $bad"; fi; done
 
 # Big Sur's filecoordinationd, as the wrapper installs it for every mode: the job starts the daemon's own wrapper, which has the
 # environment of launchservicesd's but not its library, and the log of an earlier run is gone.
@@ -176,8 +188,10 @@ fw=$prefix/System/Library/Frameworks/AppKit.framework
 for f in libsugarplum-layer-readback libsugarplum-preference-access libsugarplum-mounted-volumes libsugarplum-software-opencl libsugarplum-system-gaps libdarling_crash_trace libaqua-app-metadata-test system/libsystem_eligibility; do
     cmp -s "$b/overlays/usr/lib/$f.dylib" "$prefix/usr/lib/$f.dylib" || fail "the base layer lacks $f"
 done
+for f in "${absent[@]}"; do cmp -s "$b/overlays/$f" "$prefix/$f" || fail "$f does not look absent in the base layer"; done
 [[ ! -e $prefix/$sky ]] || fail 'the base layer has something at the path of SkyLight'
 [[ $(cat "$prefix/usr/lib/dyld") == probe ]] || fail 'dyld probe installed as usr/lib/dyld'
+[[ $(cat "$prefix/usr/lib/system/libdyld.dylib") == libprobe ]] || fail 'the libdyld of the probe is not installed'
 echo runtime-state > "$prefix/var-log-marker"
 inode=$(stat -c %i "$prefix/.sugarplum-prefix")
 aqua_prefix_ensure base "$prefix" 2>/dev/null
@@ -198,6 +212,9 @@ if aqua_prefix_ensure base "$prefix" 2>/dev/null; then fail 'refreshed an overla
 kill "$spid"; rm -f "$work/session/windowserver.pid"
 aqua_prefix_ensure base "$prefix" 2>/dev/null
 [[ $(cat "$prefix/$tracer") == busy-tracer ]] || fail 'overlay refresh after the session'
+# A library that no longer has to look absent: its file must go.
+mv "$b/overlays/${absent[1]}" "$tmp/no-longer-absent"
+[[ $(aqua_prefix_status base "$prefix" || true) == stale ]] || fail 'a shorter list of absent libraries leaves the prefix current'
 echo ui2 > "$b/ui.sig"
 mkdir -p "$work/session"; sleep 30 & spid=$!; echo "$spid" > "$work/session/windowserver.pid"
 if aqua_prefix_ensure base "$prefix" 2>/dev/null; then fail 'rebuilt while a session runs'; fi
@@ -207,6 +224,7 @@ kill "$spid"; rm -f "$work/session/windowserver.pid"
 mkdir -p "$prefix/versions.genstore/staging"; touch "$prefix/versions.genstore/old.rtf"; chmod 500 "$prefix/versions.genstore"
 aqua_prefix_ensure base "$prefix" 2>/dev/null
 [[ ! -e $prefix/var-log-marker && $(aqua_prefix_status base "$prefix") == ok ]] || fail 'stale prefix was not swapped'
+[[ ! -e $prefix/${absent[1]} && -e $prefix/${absent[0]} ]] || fail 'a library that no longer has to look absent is still hidden'
 [[ -z $(ls -d "$work"/prefix-test.* 2>/dev/null) ]] || fail 'temporary directories left behind'
 
 echo cl2 > "$b/opencl.sig"
@@ -231,7 +249,8 @@ chmod 644 "$b/overlays/usr/lib/libdarling_crash_trace.dylib"
 [[ ! -e $prefix && -z $(ls -d "$work"/prefix-test.* 2>/dev/null) ]] || fail 'failed assembly left files'
 finder_overlays=$(aqua_prefix_overlays finder | cut -d'|' -f2 | xargs)
 [[ $finder_overlays == "$(aqua_prefix_overlays base | cut -d'|' -f2 | xargs)" ]] || fail "the overlays of the finder layer: $finder_overlays"
-aqua_prefix_overlays finder | grep -q '/finder-overlay/libsystem_eligibility.dylib|usr/lib/system/libsystem_eligibility.dylib|' || fail 'the finder layer lacks the Finder variant of libsystem_eligibility'
+# Not grep -q, which stops reading at the match and so fails the pipeline.
+aqua_prefix_overlays finder | grep '/finder-overlay/libsystem_eligibility.dylib|usr/lib/system/libsystem_eligibility.dylib|' > /dev/null || fail 'the finder layer lacks the Finder variant of libsystem_eligibility'
 
 # A prefix of version 2 has two files at SkyLight's path, and its layer can have a name that is gone. It is built again
 # without them, not refreshed.

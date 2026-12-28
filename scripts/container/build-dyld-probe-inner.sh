@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # build-dyld-probe-inner.sh SRC BUILD OUT DARLING PROBE URL - runs inside the cross-build container for
-# scripts/build-dyld-probe.sh. Builds the dyld of the commit PROBE (from the repository URL) with the sources and the build
-# directory of Darling at the commit DARLING, and writes OUT/dyld-cache-probe. The files that PROBE changes are put in place
-# for the build only: the stock ones come back however it ends, with a fresh mtime so that the next stock build relinks dyld.
+# scripts/build-dyld-probe.sh. Builds the dyld and libdyld of the commit PROBE (from the repository URL) with the sources and the build
+# directory of Darling at the commit DARLING, and writes OUT/dyld-cache-probe and OUT/libdyld-cache-probe.dylib. The files that PROBE changes are put in place
+# for the build only: the stock ones come back however it ends, with a fresh mtime so that the next stock build relinks them.
 set -Eeuo pipefail
 [[ $# -eq 6 ]] || { sed -n '2p' "$0" >&2; exit 2; }
 src=$1 build=$2 out=$3 darling=$4 probe=$5 url=$6
@@ -42,9 +42,13 @@ trap 'exit 130' INT
 trap 'exit 143' TERM
 for file in "${files[@]}"; do git -C "$dyld" show "$probe:$file" > "$dyld/$file"; done
 
-cmake --build "$build" -j 8 --target system_loader
+cmake --build "$build" -j 8 --target system_loader system_dyld
 output=$(find "$build/src/external/dyld" -type f -name dyld -print -quit)
 [[ -n $output ]] || die "the build left no dyld in $build/src/external/dyld"
+grep -aqF 'DARLING_DYLD_CACHE_PROBE_IMAGE' "$output" || die 'the built dyld lacks the cache probe'
+library=$(find "$build/src/external/dyld" -type f -name libdyld.dylib -print -quit)
+[[ -n $library ]] || die "the build left no libdyld.dylib in $build/src/external/dyld"
+grep -aqF 'gObjCSelectorsV15' "$library" || die "the built libdyld lacks the selector table of Big Sur's cache"
 cp "$output" "$out/dyld-cache-probe"
-file "$out/dyld-cache-probe"
-grep -aqF 'DARLING_DYLD_CACHE_PROBE_IMAGE' "$out/dyld-cache-probe" || die 'the built dyld lacks the cache probe'
+cp "$library" "$out/libdyld-cache-probe.dylib"
+file "$out/dyld-cache-probe" "$out/libdyld-cache-probe.dylib"

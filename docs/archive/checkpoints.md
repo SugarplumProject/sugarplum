@@ -922,6 +922,20 @@ Moved from the handoff on December 26, when our own SkyLight was removed.
 
 **Finder (December 24):** the server now answers `ManagedDisplaySetRoleWindow` (stored) and `TrackingRegionSetForceConfig` (checked, then dropped). The Finder runner fails if an app loads any SkyLight but Apple's. One run each, all `BINARIES CURRENT`, nominal to fair thermals, stock dyld unchanged: `finder-browse` (winit, `ok`), `paired` (winit, `ok`), `dock-launch` (still on ours), and `menus` (DRM), which finished its whole sequence but only with `SUGARPLUM_HARNESS_PIXEL_REPORT=1`. Logs `logs/vm/debian13-vm/goal27-finder-20261224/`.
 
+### Darling update of December 27
+
+Darling moved from upstream `24865bfc2675` to `a4b12bd62203` (#131). Our darlingserver and iokitd fixes are upstream now; two `mldr` commits and one for absolute addresses are left, and one in dyld.
+
+**What the update broke, and where it is fixed:**
+
+- Every app failed at its first Objective-C call: the new libdyld reads only the selector table of newer systems. Our dyld build now comes with its own libdyld.
+- Darling ships stubs for libraries that it did not have before, and Apple's code uses them if they load. The prefix hides 29 of them (`compat/src/absent-libraries.txt`).
+- Finder's Go to Folder never ended, because `fsgetpath` does not know the root of the Linux disk (`mounted_volumes.c`).
+- TextEdit could not save a document that it had opened: Big Sur's `sandbox_check` reads every answer as a denial (`preference_access.c`).
+- The harness took the SIGTERM of `darling shutdown` for a crash, and `/var` for a folder. The notice about version storage is 16 points shorter, because Darling now keeps the flag that hides a file's extension.
+
+**Runs:** December 27 and 28, DRM, one pass each, all `BINARIES CURRENT`, nominal to fair thermals, stock dyld unchanged after the installation: `calculator`, `paired`, `finder-browse`, `menus`, `dock-launch`, `controlcenter`, `systemuiserver`, `scroll`, `layout-de`, `mach-relay`, `sddm-session`, `desktop-session` and `memory-entry` (5 of 5, two of them failed before, #106), then `textedit-windows`, `db`, `icons`, `bundles` and `lifecycle`. `finder` and `dock` ran until their time limit with `ok`, as before. `suite` did not run, so this says nothing about how reliable startup is. Logs `logs/vm/debian13-vm/issue131-20261227/`.
+
 ## Roadmap notes up to December 27
 
 Moved from `ROADMAP.md` when goal plans and status moved to GitHub (#171).

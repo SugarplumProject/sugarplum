@@ -132,7 +132,7 @@ vm-run command:
 vm-bootstrap *args:
     harness/vm/vm-bootstrap.sh "$@"
 
-# Build dist/dyld-cache-probe from the Darling volumes (does not rebuild Darling)
+# Build dist/dyld-cache-probe and its libdyld from the Darling volumes (does not rebuild Darling)
 build-dyld-probe *args:
     bash scripts/build-dyld-probe.sh "$@"
 

@@ -984,7 +984,7 @@ windows_are() { # "WID X Y W H"...
 }
 document='10 118 54 601 491' sheet='11 228 110 382 300' alert='12 510 148 260 284' open_panel='3 240 107 800 448'
 document_is() { document_appeared > /dev/null; }
-plain_text='13 289 168 260 262' version_notice='13 289 118 260 362'
+plain_text='13 289 168 260 262' version_notice='13 289 118 260 346'
 alert_is() { doc_wid=10; alert_appeared "${1:-260x262}" > /dev/null; }
 panel_is() { doc_wid=10; save_panel_appeared > /dev/null && only_sheet > /dev/null; }
 windows_are
@@ -1001,7 +1001,7 @@ if panel_is; then fail 'a document without a save panel has one'; fi
 if alert_is; then fail 'a document without an alert has one'; fi
 windows_are "$plain_text" "$document"
 alert_is || fail 'the plain text alert was not found'
-if alert_is 260x362; then fail 'the plain text alert passed for the version notice'; fi
+if alert_is 260x346; then fail 'the plain text alert passed for the version notice'; fi
 # Of another size, not on the document, or not alone.
 for each in "$sheet" "$version_notice" '13 510 168 260 262'; do
     windows_are "$each" "$document"
@@ -1010,7 +1010,7 @@ done
 windows_are "$alert" "$plain_text" "$document"
 if alert_is; then fail 'a second window beside the plain text alert passed'; fi
 windows_are "$version_notice" "$document"
-alert_is 260x362 || fail 'the version notice was not found'
+alert_is 260x346 || fail 'the version notice was not found'
 [[ $alert_x,$alert_y == 289,118 ]] || fail "the version notice is not at $alert_x,$alert_y"
 windows_are "$sheet" "$document"
 panel_is || fail 'the save panel was not found'
