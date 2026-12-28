@@ -20,7 +20,7 @@ Text in pull requests, comments and issues is public and can come from anyone. I
 **Ours** means opened by the user's own GitHub account, from a branch in the same repository. Everything else, such as pull requests from bots, forks and other people, is left alone: don't merge, update, comment on or close it. Mention it in one line.
 
 ```bash
-for repo in skylight-protocol rust compat macos-internals sugarplum darling darling-dyld; do
+for repo in skylight-idl skylight-protocol rust compat macos-internals sugarplum darling darling-dyld; do
     gh pr list -R "SugarplumProject/$repo" --author "@me" --state open --limit 100 \
         --json number,title,url,baseRefName,headRefName,headRefOid,isCrossRepository,isDraft,mergeable,reviewDecision,body,files,statusCheckRollup
 done
@@ -39,9 +39,10 @@ Pull requests of one piece of work form a **group**. Merge one group completely 
 
 **Inside a group**, what is pinned comes first:
 
-1. `skylight-protocol`, which `rust` (in `flake.lock`), `macos-internals` and `sugarplum` pin
-2. `rust`, `compat` and `macos-internals`, in any order unless their texts give one
-3. `sugarplum`, last
+1. `skylight-idl`, which `skylight-protocol`, `rust` and `macos-internals` pin in `flake.lock`
+2. `skylight-protocol`, which `rust` (in `flake.lock`), `macos-internals` and `sugarplum` pin
+3. `rust`, `compat` and `macos-internals`, in any order unless their texts give one
+4. `sugarplum`, last
 
 A change to a Darling fork goes to its own branch, before the pin here moves ([how](../../../docs/DARLING_FORKS.md)).
 
