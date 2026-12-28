@@ -5,8 +5,8 @@
 # staged by just vm-test) into the app; its JSONL lands in $attempt_dir/trace. The command line is
 # unchanged without it. The tracer setup is shared with the Finder and Dock runners (sugarplum-vm-trace.sh).
 # shellcheck disable=SC2154,SC2034
-# shellcheck source=sugarplum-vm-os-log.sh
-source "$stage/sugarplum-vm-os-log.sh"
+# shellcheck source=runtime/os-log.sh
+source "$stage/runtime/os-log.sh"
 # shellcheck source=sugarplum-vm-trace.sh
 source "$stage/sugarplum-vm-trace.sh"
 core=/System/Library/Frameworks/AppKit.framework/Versions/C/AppKit:/System/Library/PrivateFrameworks/RemoteViewServices.framework/Versions/A/RemoteViewServices

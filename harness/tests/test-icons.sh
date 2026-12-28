@@ -4,13 +4,14 @@
 #     store only if the agent stored the icon of each app after Dock missed it. Either way each service must start once,
 #     announce itself and not crash;
 #  2. sugarplum-vm-dock.sh writes the state of the store that the check reads;
-#  3. sugarplum-vm-icons.sh turns debug-level os_log on for the services in the prefix of the icons mode, and in the others
+#  3. runtime/icons.sh turns debug-level os_log on for the services in the prefix of the icons mode, and in the others
 #     only for SUGARPLUM_HARNESS_OS_LOG_DEBUG=1. It inserts the software OpenCL library into the agent, which draws, alone.
 # Needs Bash 5.
 # shellcheck disable=SC2016 # literal text of the runners
 set -Eeuo pipefail
 ((BASH_VERSINFO[0] >= 5)) || { echo "FAIL: needs Bash 5 (this is $BASH_VERSION); run it from the dev shell" >&2; exit 1; }
 here=$(cd "$(dirname "$0")" && pwd)
+runtime=$(cd "$here/../../runtime" && pwd)
 fail() { echo "FAIL: $*" >&2; exit 1; }
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
@@ -147,8 +148,8 @@ order=$(grep -oE '\$logs/icon-store.txt|^timeout -k 3 25 darling shell uname' "$
 
 # --- 3. the wrappers of the services ----------------------------------------------------------------------------------
 stage=$tmp/home/sugarplum-work/stage
-mkdir -p "$stage/apple-lsd"
-cp "$here/sugarplum-vm-os-log.sh" "$stage/"
+mkdir -p "$stage/apple-lsd" "$stage/runtime"
+cp "$runtime/os-log.sh" "$stage/runtime/"
 for file in libapple-icons-shim.dylib libapple-icons-cache.dylib system.sb com.apple.iconservicesagent.sb \
     com.apple.iconservicesd.sb iconservicesagent iconservicesd; do
     : > "$stage/apple-lsd/$file"
@@ -170,7 +171,7 @@ for name in icons dock-launch desktop; do
         rm -rf "$prefix"
         mkdir -p "$prefix/usr/local/libexec" "$prefix/System/Library/"{CoreServices,LaunchDaemons} "$prefix/var/log"
         HOME=$tmp/home DPREFIX=$prefix SUGARPLUM_HARNESS_OS_LOG_DEBUG=$switch \
-            bash "$here/sugarplum-vm-icons.sh" "$tmp/first-wrapper.sh" || fail "sugarplum-vm-icons.sh failed for $name"
+            bash "$runtime/icons.sh" "$tmp/first-wrapper.sh" || fail "runtime/icons.sh failed for $name"
         want=$switch
         if [[ $name == icons ]]; then want=1; fi
         for job in iconservicesd iconservicesagent; do

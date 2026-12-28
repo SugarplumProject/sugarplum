@@ -95,7 +95,7 @@ ws_pid=$!
 echo "$ws_pid" > "$pidfile"
 slog "windowserver pid=$ws_pid"
 # The compositor owns the session lifetime. Start both clients on its socket.
-bash "$work/stage/sugarplum-vm-desktop.sh" "$logdir" "$sock" "$ws_pid" "$keyboard_layout" >> "$log" 2>&1 &
+bash "$work/stage/runtime/desktop.sh" "$logdir" "$sock" "$ws_pid" "$keyboard_layout" >> "$log" 2>&1 &
 desktop=$!
 rc=0
 # A trapped signal ends the wait early with 128+n, so wait again after one. Don't ask kill -0 whether to: bash may have

@@ -136,7 +136,7 @@ apple_skylight_keyboard_layout() { # LAYOUT
         return 1
     fi
     mkdir -p -- "$preferences" || return 1
-    python3 -I "$stage/sugarplum-vm-keyboard-layout.py" "$1" "$preferences"
+    python3 -I "$stage/runtime/keyboard-layout.py" "$1" "$preferences"
 }
 # The report on the apps, from the compositor's and the relay's logs and the apps' output.
 apple_skylight_report() {

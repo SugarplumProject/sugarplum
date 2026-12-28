@@ -11,8 +11,8 @@ count=${1:-200}
 label=${2:-run}
 work=$HOME/sugarplum-work
 export DPREFIX=${DPREFIX:-$work/prefix-calculator-vm}
-# shellcheck source=harness/tests/sugarplum-vm-prefix.sh
-source "${stage:-$work/stage}/sugarplum-vm-prefix.sh"
+# shellcheck source=runtime/prefix.sh
+source "${stage:-$work/stage}/runtime/prefix.sh"
 aqua_prefix_ensure base "$DPREFIX"
 stock=/usr/local/libexec/darling/usr/lib/dyld
 log=$work/logs/cache-reserve-$label-$(date +%Y%m%d-%H%M%S).log

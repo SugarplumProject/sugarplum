@@ -40,8 +40,8 @@ exec > >(tee "$logs/harness.log") 2>&1
 
 # shellcheck source=harness/tests/sugarplum-vm-backend.sh
 source "$stage/sugarplum-vm-backend.sh"
-# shellcheck source=harness/tests/sugarplum-vm-prefix.sh
-source "$stage/sugarplum-vm-prefix.sh"
+# shellcheck source=runtime/prefix.sh
+source "$stage/runtime/prefix.sh"
 # shellcheck source=harness/tests/sugarplum-vm-relay.sh
 source "$stage/sugarplum-vm-relay.sh"
 # shellcheck source=harness/tests/sugarplum-vm-apple-skylight.sh

@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
-# SDDM desktop clients: sugarplum-vm-desktop.sh LOGDIR SOCKET COMPOSITOR_PID KEYBOARD_LAYOUT. The parent stops this supervisor
+# SDDM desktop clients: runtime/desktop.sh LOGDIR SOCKET COMPOSITOR_PID KEYBOARD_LAYOUT. The parent stops this supervisor
 # before shutting down Darling, and then removes the Mach relay that is installed here. Dock, Finder, and Calculator, which
 # RunningBoard starts, are on Apple's own SkyLight.
-# shellcheck disable=SC2154 # selection comes from sugarplum-vm-apps.sh
+# shellcheck disable=SC2154 # selection comes from runtime/apps.sh
 set -Eeuo pipefail
 work=$HOME/sugarplum-work
 stage=$work/stage
@@ -19,12 +19,12 @@ test -S "$sock"
 test -s "$DPREFIX/usr/local/libexec/sugarplum-runningboardd"
 dsmos_key=$(< "$work/secrets/dsmos-key")
 test "${#dsmos_key}" = 64
-source "$stage/sugarplum-vm-apps.sh"
+source "$stage/runtime/apps.sh"
 # shellcheck source=harness/tests/sugarplum-vm-relay.sh
 source "$stage/sugarplum-vm-relay.sh"
 # shellcheck source=harness/tests/sugarplum-vm-apple-skylight.sh
 source "$stage/sugarplum-vm-apple-skylight.sh"
-source "$stage/sugarplum-vm-dock-setup.sh"
+source "$stage/runtime/dock-setup.sh"
 # The apps' layout, and the relay with launchservicesd's images, as in sugarplum-vm-dock.sh. launchd loads the relay's job as
 # Darling boots, and it connects to the compositor then.
 apple_skylight_keyboard_layout "$keyboard_layout"

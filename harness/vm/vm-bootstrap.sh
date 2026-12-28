@@ -162,9 +162,9 @@ do_builds() {
 
 # ---------------------------------------------------------------- autologin
 # SDDM autologin into KDE Plasma for the VM user, so a rebooted VM is ready for the DRM runners. The file is rendered from
-# session/sddm/sugarplum-autologin.conf; comment lines are not compared, so an equivalent hand-written file passes.
+# harness/vm/sugarplum-autologin.conf; comment lines are not compared, so an equivalent hand-written file passes.
 autologin_dst=/etc/sddm.conf.d/autologin.conf
-autologin_conf() { sed "s/@VM_USER@/$VM_USER/" "$root/session/sddm/sugarplum-autologin.conf"; }
+autologin_conf() { sed "s/@VM_USER@/$VM_USER/" "$root/harness/vm/sugarplum-autologin.conf"; }
 check_autologin() {
     missing=0
     local have
@@ -196,7 +196,7 @@ check_files() {
 do_files() { vm_stage_files; }
 
 # ---------------------------------------------------------------- inputs: Big Sur trees, cache, key
-# Trees: "name|source directory|VM destination". The bootstrap trees are the inputs of sugarplum-vm-prefix.sh.
+# Trees: "name|source directory|VM destination". The bootstrap trees are the inputs of runtime/prefix.sh.
 prepare_trees() {
     if [[ -d $scratch/trees ]]; then return 0; fi
     local core=media/$build/root/System/Library/CoreServices
@@ -280,11 +280,11 @@ check_prefixes() {
     missing=0
     if ((!prefixes)); then ok 'skipped (assemble the session prefix on first use, or pass --prefixes)'; return 0; fi
     local state
-    state=$(vmx "bash ~/sugarplum-work/stage/sugarplum-vm-prefix.sh check finder ~/$session_prefix" || true)
+    state=$(vmx "bash ~/sugarplum-work/stage/runtime/prefix.sh check finder ~/$session_prefix" || true)
     if [[ $state == ok ]]; then ok "$session_prefix is assembled and current"; else need "assemble ~/$session_prefix with the finder layer (now: ${state:-unknown})"; fi
     return "$missing"
 }
-do_prefixes() { vm_run_locked "bash ~/sugarplum-work/stage/sugarplum-vm-prefix.sh ensure finder ~/$session_prefix"; }
+do_prefixes() { vm_run_locked "bash ~/sugarplum-work/stage/runtime/prefix.sh ensure finder ~/$session_prefix"; }
 
 # ---------------------------------------------------------------- main
 steps=(vm darling packages seatd autologin media builds files inputs prefixes)

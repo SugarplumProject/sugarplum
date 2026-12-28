@@ -2,13 +2,13 @@
 # Configure Apple's process manager and file coordination daemon for native events, SDDM, Finder and Dock.
 # just vm-test and just vm-stage stage the daemons, RunningBoard and the shims.
 # The session case prepares its prefix without starting a second compositor.
-# shellcheck disable=SC2154 # os_log_env comes from sugarplum-vm-os-log.sh
+# shellcheck disable=SC2154 # os_log_env comes from runtime/os-log.sh
 set -Eeuo pipefail
 umask 022
 work=$HOME/sugarplum-work
 stage=$work/stage
 probe=$stage/dist/experiments/big-sur-cache
-# Each mode assembles its own prefix from scratch with the layer it needs (sugarplum-vm-prefix.sh).
+# Each mode assembles its own prefix from scratch with the layer it needs (runtime/prefix.sh).
 prefix=$work/prefix-apple-session
 layer=base
 # 1 for a mode that also runs Big Sur's lsd, which keeps the LaunchServices database. The others have none.
@@ -74,10 +74,10 @@ for file in launchservicesd RunningBoard libapple-lsd-shim.dylib libapple-fileco
     test -s "$stage/apple-lsd/$file" || { echo "Missing $file. Run just vm-stage." >&2; exit 1; }
 done
 [[ ! -L $prefix ]]
-# shellcheck source=harness/tests/sugarplum-vm-prefix.sh
-source "$stage/sugarplum-vm-prefix.sh"
-# shellcheck source=sugarplum-vm-os-log.sh
-source "$stage/sugarplum-vm-os-log.sh"
+# shellcheck source=runtime/prefix.sh
+source "$stage/runtime/prefix.sh"
+# shellcheck source=runtime/os-log.sh
+source "$stage/runtime/os-log.sh"
 # shellcheck source=harness/tests/sugarplum-vm-relay.sh
 source "$stage/sugarplum-vm-relay.sh"
 aqua_prefix_ensure "$layer" "$prefix"
@@ -193,7 +193,7 @@ with open(target, "wb") as f:
 PY
     chmod 644 "$prefix/$lsd_job"
     if [[ ${1:-} == icons || ${1:-} == dock-launch ]]; then
-        bash "$stage/sugarplum-vm-icons.sh" "$prefix$wrapper"
+        bash "$stage/runtime/icons.sh" "$prefix$wrapper"
         if [[ $1 == dock-launch ]]; then
             test -s "$stage/apple-lsd/libapple-dock-prefs-shim.dylib"
             install -m 0755 "$stage/apple-lsd/libapple-dock-prefs-shim.dylib" "$prefix/usr/local/libexec/libapple-dock-prefs-shim.dylib"

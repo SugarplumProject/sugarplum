@@ -6,8 +6,8 @@ work=$HOME/sugarplum-work
 stage=$work/stage/apple-lsd
 # The check of the icons mode reads debug-level messages of both services (sugarplum-vm-check-icons.sh). In the other
 # prefixes they stay quiet unless SUGARPLUM_HARNESS_OS_LOG_DEBUG asks for them.
-# shellcheck source=harness/tests/sugarplum-vm-os-log.sh
-source "$work/stage/sugarplum-vm-os-log.sh"
+# shellcheck source=runtime/os-log.sh
+source "$work/stage/runtime/os-log.sh"
 icons_os_log_env=("${os_log_env[@]}")
 if [[ $DPREFIX == "$work/prefix-apple-icons" ]]; then icons_os_log_env=(OS_ACTIVITY_MODE=debug); fi
 install -m 0755 "$stage"/libapple-icons-{shim,cache}.dylib "$DPREFIX/usr/local/libexec/"
@@ -31,7 +31,7 @@ if [[ $1 == /System/Library/CoreServices/iconservicesagent ]]; then
     export DARLING_DYLD_CACHE_PROBE_IMAGE=${DARLING_DYLD_CACHE_PROBE_IMAGE//:\/usr\/lib\/system\/libquarantine.dylib/}
     # CoreImage's compiler. Without it the agent crashes when it scales the picture on a document's icon.
     export DARLING_DYLD_CACHE_PROBE_IMAGE=$DARLING_DYLD_CACHE_PROBE_IMAGE:/usr/lib/libFosl_dynamic.dylib
-    # It draws on the CPU through OpenCL, like the apps (sugarplum-vm-prefix.sh installs this library).
+    # It draws on the CPU through OpenCL, like the apps (runtime/prefix.sh installs this library).
     export DYLD_INSERT_LIBRARIES=$DYLD_INSERT_LIBRARIES:/usr/lib/libsugarplum-software-opencl.dylib
 fi
 echo "Starting $* pid=$$" >&2

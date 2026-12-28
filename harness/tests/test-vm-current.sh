@@ -17,7 +17,7 @@ unset "${!SUGARPLUM_@}"
 
 # --- the fake repository --------------------------------------------------------------------------------------------
 r=$T/repo
-mkdir -p "$r"/{harness/{vm,tools,tests,probes,macos-probe},session/sddm,compat/{src,shims},rust/{crates/ws/src,scripts},scripts,config/cache-allowlists,docs}
+mkdir -p "$r"/{harness/{vm,tools,tests,probes,macos-probe},runtime/session/sddm,compat/{src,shims},rust/{crates/ws/src,scripts},scripts,config/cache-allowlists,docs}
 cp "$repo"/harness/vm/*.sh "$r/harness/vm/"
 cp "$repo/harness/tools/tree-sig.py" "$r/harness/tools/"
 cp "$repo"/scripts/{in-submodule,submodule-pin}.sh "$r/scripts/"
@@ -25,8 +25,8 @@ cp "$here/sugarplum-vm-binaries.sh" "$r/harness/tests/"
 printf '%s\n' SUGARPLUM_HARNESS_DEBIAN_VM_USER=tester "SUGARPLUM_HARNESS_DEBIAN_VM_PASSWORD=\"a pass'word\"" SUGARPLUM_HARNESS_DEBIAN_VM_PORT=1 > "$r/.env"
 echo 'one' > "$r/rust/crates/ws/src/main.rs"
 for f in rust/{Cargo.toml,Cargo.lock,flake.nix,flake.lock} compat/build-lib.sh compat/src/a.c compat/shims/a.c harness/probes/a.c \
-    harness/tests/sugarplum-vm-a.gdb harness/tests/sugarplum-vm-a.py session/sugarplum-session.sh \
-    session/sddm/sugarplum.desktop session/sddm/sugarplum-sddm.conf harness/macos-probe/a.c \
+    harness/tests/sugarplum-vm-a.gdb harness/tests/sugarplum-vm-a.py runtime/{a.sh,a.py} runtime/session/sugarplum-session.sh \
+    runtime/session/sddm/sugarplum.desktop runtime/session/sddm/sugarplum-sddm.conf harness/macos-probe/a.c \
     config/cache-allowlists/{dock-images,calculator-boundary-selection}.txt docs/a.md; do echo "$f" > "$r/$f"; done
 # Each build logs its name, does what the file $T/hook says, and writes what it was built from.
 cat > "$T/build-lib.sh" <<'SH'
@@ -301,12 +301,12 @@ ran && [[ $(staged) == sugarplum-mach-relay ]] && sh "$vm/sugarplum-work/stage/v
 echo old > "$vm/sugarplum-work/stage/bootstrap/overlays/usr/lib/libgone.dylib"
 vm_test
 ran && [[ ! -e $vm/sugarplum-work/stage/bootstrap/overlays/usr/lib/libgone.dylib ]] || fail 'an overlay that is not built any more is still on the VM'
-mv "$r/session/sddm/sugarplum.desktop" "$T/"
+mv "$r/runtime/session/sddm/sugarplum.desktop" "$T/"
 vm_test
 stopped && said 'sugarplum.desktop is missing' || fail 'a missing file did not stop the test'
 run "$r/harness/vm/vm-stage.sh"
 ((status != 0)) || fail 'vm-stage passed without a file'
-mv "$T/sugarplum.desktop" "$r/session/sddm/"
+mv "$T/sugarplum.desktop" "$r/runtime/session/sddm/"
 echo other > "$T/vmroot/usr/local/bin/darlingserver"
 vm_test
 stopped && said 'just vm-bootstrap installs it): /usr/local/bin/darlingserver' || fail "another Darling on the VM did not stop the test"
@@ -400,9 +400,11 @@ for f in "$here"/sugarplum-vm-*.sh; do
         grep -q '^ *\(logs=[^ ]* \)\{0,1\}aqua_check_binaries ' "$f" || fail "${f##*/} starts the compositor without aqua_check_binaries"
     fi
 done
-# A script that a runner sources or runs from the stage exists here under that name, so vm_file_table, which stages every
-# harness/tests/sugarplum-vm-*, has it.
-for f in $(grep -ohE '\$\{?stage(:-[^}]*)?\}?/sugarplum-vm-[a-z0-9-]+\.(sh|py|gdb)' "$here"/sugarplum-vm-*.sh | sed 's|.*/||' | sort -u); do
-    [[ -s $here/$f ]] || fail "a runner uses \$stage/$f, which is not in harness/tests"
+# A script that a runner or a runtime script sources or runs from the stage exists here under that name, so vm_file_table, which
+# stages every harness/tests/sugarplum-vm-* and runtime/*, has it.
+for f in $(grep -ohE '\$\{?stage(:-[^}]*)?\}?/(sugarplum-vm-|runtime/)[a-z0-9-]+\.(sh|py|gdb)' "$here"/sugarplum-vm-*.sh "$repo"/runtime/*.sh |
+    sed -E 's/.*(sugarplum-vm-|runtime)/\1/' | sort -u); do
+    if [[ $f == runtime/* ]]; then file=$repo/$f; else file=$here/$f; fi
+    [[ -s $file ]] || fail "a runner uses \$stage/$f, which is not in harness/tests or runtime"
 done
 echo 'vm-current: ok'

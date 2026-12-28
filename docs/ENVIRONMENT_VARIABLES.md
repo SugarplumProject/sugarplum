@@ -77,7 +77,7 @@ The SDDM session and the `dock-launch` runner write `SUGARPLUM_RBS_CHILD_LOG` in
 
 | Variable | Values and default |
 | --- | --- |
-| `SUGARPLUM_HARNESS_KEYBOARD_LAYOUT` | The apps' keyboard layout, as an XKB name with an optional variant (`layout:variant`). The runners and the [SDDM session launcher](../session/sugarplum-session.sh) write it to the prefix's HIToolbox preferences, where the apps on Apple's SkyLight get theirs from ([known layouts](../harness/tests/sugarplum-vm-keyboard-layout.py); US for any other). Default `us`; the launcher tries `XKB_DEFAULT_LAYOUT` with `XKB_DEFAULT_VARIANT` first. `layout-de` and `suite` choose their own. Forwarded by `just vm-test`; the SDDM session gets it through the file `~/sugarplum-work/session/keyboard-layout`, which the runner writes for one run and removes at its end. |
+| `SUGARPLUM_HARNESS_KEYBOARD_LAYOUT` | The apps' keyboard layout, as an XKB name with an optional variant (`layout:variant`). The runners and the [SDDM session launcher](../runtime/session/sugarplum-session.sh) write it to the prefix's HIToolbox preferences, where the apps on Apple's SkyLight get theirs from ([known layouts](../runtime/keyboard-layout.py); US for any other). Default `us`; the launcher tries `XKB_DEFAULT_LAYOUT` with `XKB_DEFAULT_VARIANT` first. `layout-de` and `suite` choose their own. Forwarded by `just vm-test`; the SDDM session gets it through the file `~/sugarplum-work/session/keyboard-layout`, which the runner writes for one run and removes at its end. |
 | `SUGARPLUM_HARNESS_LSD_EXTRA_IMAGES` | Optional colon-separated cache images appended to the Apple daemon’s image list on the VM. |
 | `SUGARPLUM_HARNESS_MODE` | `paired` (default), `calculator`, `layout-de`, `textedit-windows` or `scroll` in the native runner. `menus` runs the three-app check in the Finder runner and selects DRM, and so does `menu-perf` for the menu timings. `just vm-test` sets it from its argument. |
 | `SUGARPLUM_HARNESS_ATTEMPTS` | Launch attempts per app. Default `1`: a failed start fails the run. |
@@ -92,7 +92,7 @@ The SDDM session and the `dock-launch` runner write `SUGARPLUM_RBS_CHILD_LOG` in
 
 | Variable | Values and default |
 | --- | --- |
-| `SUGARPLUM_HARNESS_WORK` | Work directory of [`sugarplum-session.sh`](../session/sugarplum-session.sh) and [`sugarplum-vm-gc.sh`](../harness/tests/sugarplum-vm-gc.sh). Default `$HOME/sugarplum-work`. For the offline tests only. |
+| `SUGARPLUM_HARNESS_WORK` | Work directory of [`sugarplum-session.sh`](../runtime/session/sugarplum-session.sh) and [`sugarplum-vm-gc.sh`](../harness/tests/sugarplum-vm-gc.sh). Default `$HOME/sugarplum-work`. For the offline tests only. |
 | `SUGARPLUM_HARNESS_WINDOWSERVER_BIN` | Also read by the session launcher (default `$SUGARPLUM_HARNESS_WORK/bin/sugarplum-windowserver`). |
 | `SUGARPLUM_HARNESS_SDDM_DEADLINE` | Seconds the [`sugarplum-vm-sddm-session.sh check`](../harness/tests/sugarplum-vm-sddm-session.sh) run may take before its steps time out. Default `300`. The watchdog waits 30 s longer. |
 | `SUGARPLUM_HARNESS_MENU_EXTRA` | `both` (default), `eject` or `timemachine`. Selects the Big Sur menu extras to load and test together or individually during `just vm-test systemuiserver`. |
@@ -165,7 +165,7 @@ Used by [`harness/macos-probe/`](../harness/macos-probe/README.md) inside the Bi
 | `SUGARPLUM_HARNESS_INSTALLER` | Big Sur 20G1443 installer for [`ota-source.sh`](../harness/tools/ota-source.sh): `InstallAssistant.pkg`, a createinstallmedia `.iso`/`.dmg`, a `SharedSupport.dmg`, an `Install macOS*.app` folder or the OTA zip. Default `InstallAssistant.pkg` in the repository root. Read by [`extract-finder-icons.sh`](../harness/tools/extract-finder-icons.sh), [`extract-bootstrap-media.sh`](../harness/tools/extract-bootstrap-media.sh) and `vm-bootstrap.sh` (`--installer` overrides it). |
 | `SUGARPLUM_HARNESS_OTA_ZIP` | An already open OTA zip. `ota-source.sh` uses it without mounting anything; `extract-bootstrap-media.sh` sets it so its children share one mount. |
 | `SUGARPLUM_HARNESS_TMPDIR` | Directory (default `media/`) where `ota-source.sh` unpacks `SharedSupport.dmg` from a pkg. Needs about 13 GB free. |
-| `SUGARPLUM_HARNESS_DARLING_ROOT` | Stock Darling root read by [`sugarplum-vm-prefix.sh`](../harness/tests/sugarplum-vm-prefix.sh). Default `/usr/local/libexec/darling`. Only [`test-prefix.sh`](../harness/tests/test-prefix.sh) changes it. |
+| `SUGARPLUM_HARNESS_DARLING_ROOT` | Stock Darling root read by [`runtime/prefix.sh`](../runtime/prefix.sh). Default `/usr/local/libexec/darling`. Only [`test-prefix.sh`](../harness/tests/test-prefix.sh) changes it. |
 
 [`cross-build-darling.sh`](../scripts/cross-build-darling.sh) passes `SUGARPLUM_CROSS_BUILD_JOBS`, `SUGARPLUM_CROSS_BUILD_URL`, `SUGARPLUM_CROSS_BUILD_COMMIT`, `SUGARPLUM_CROSS_BUILD_MODE`, `SUGARPLUM_CROSS_BUILD_TARGETS`, `SUGARPLUM_CROSS_BUILD_PREFIX` and `SUGARPLUM_CROSS_BUILD_BASE_IMAGE_DIGEST` into its container. Use its command-line options instead of setting these on the Mac.
 

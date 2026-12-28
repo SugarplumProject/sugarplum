@@ -8,7 +8,7 @@
 #   APP=calculator HOST_PID=<timeout pid> PID=<darwin pid> WID=<window id> POS=<x,y> ELAPSED_US=<n>
 # Exits 1 when no session windowserver is live or the window never appears. Overlays are not reinstalled.
 # Run from ~/sugarplum-work/stage on the VM.
-# shellcheck disable=SC2034,SC2154 # shared with sugarplum-vm-apps.sh and sugarplum-vm-apple-skylight.sh
+# shellcheck disable=SC2034,SC2154 # shared with runtime/apps.sh and sugarplum-vm-apple-skylight.sh
 set -Eeuo pipefail
 umask 077
 work=$HOME/sugarplum-work
@@ -17,8 +17,8 @@ probe=$stage/dist/experiments/big-sur-cache
 media=$stage/media/20G1443
 session=$work/session
 sock=$session/windowserver.sock
-# shellcheck source=harness/tests/sugarplum-vm-apps.sh
-source "$stage/sugarplum-vm-apps.sh"
+# shellcheck source=runtime/apps.sh
+source "$stage/runtime/apps.sh"
 # shellcheck source=harness/tests/sugarplum-vm-apple-skylight.sh
 source "$stage/sugarplum-vm-apple-skylight.sh"
 app=${1:-}

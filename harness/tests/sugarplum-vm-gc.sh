@@ -41,7 +41,7 @@ if ((apply)); then
 fi
 
 processes=$(ps -A -o args=)
-busy=$(grep -E 'sugarplum-vm-[a-z-]+\.(sh|py)|(^|/)darlingserver |/sugarplum-windowserver |/sugarplum-session' <<<"$processes" |
+busy=$(grep -E '(sugarplum-vm-|runtime/)[a-z-]+\.(sh|py)|(^|/)darlingserver |/sugarplum-windowserver |/sugarplum-session' <<<"$processes" |
     grep -v 'sugarplum-vm-gc')
 if [[ -n $busy ]]; then
     echo "VM in use:"

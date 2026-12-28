@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Sourced by the VM runners that launch Apple apps under Darling (sugarplum-vm-apps.sh, the Finder and Dock runners).
+# Sourced by the VM runners that launch Apple apps under Darling (runtime/apps.sh, the Finder and Dock runners).
 # trace_setup <dir> prepares SUGARPLUM_HARNESS_SKYLIGHT_TRACE=1: it installs the staged Big Sur tracer
 # (libsugarplum-trace.dylib, built and staged by just vm-test when the variable is set) into $DPREFIX/usr/lib, creates <dir> and sets
 #   trace_inserts  suffix for DYLD_INSERT_LIBRARIES (":/usr/lib/libsugarplum-trace.dylib")

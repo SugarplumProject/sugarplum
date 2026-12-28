@@ -32,7 +32,7 @@
 #    runs.
 # Per-run state (logs, LaunchServices database, caches) is in neither. The runners still install the daemons and shims
 # on every launch.
-# Run directly: sugarplum-vm-prefix.sh check|ensure LAYER PREFIX (check exits 0 ok, 3 missing, 4 stale, 5 unstamped).
+# Run directly: runtime/prefix.sh check|ensure LAYER PREFIX (check exits 0 ok, 3 missing, 4 stale, 5 unstamped).
 # The stock dyld mtime must not change while assembling. Callers may set work and stage; they default to ~/sugarplum-work.
 # shellcheck disable=SC2154
 
@@ -366,7 +366,7 @@ aqua_prefix_ensure_stamp() {
         ok) return 0 ;;
         missing) ;;
         unstamped)
-            aqua_prefix_die "$prefix has no .sugarplum-prefix stamp, so it was not assembled by sugarplum-vm-prefix.sh; I will not touch it. Move or delete it (stop its darling first) and run again."
+            aqua_prefix_die "$prefix has no .sugarplum-prefix stamp, so it was not assembled by runtime/prefix.sh; I will not touch it. Move or delete it (stop its darling first) and run again."
             return 1 ;;
         stale)
             if aqua_prefix_busy; then

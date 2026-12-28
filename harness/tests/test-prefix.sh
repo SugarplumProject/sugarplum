@@ -1,11 +1,12 @@
 #!/usr/bin/env bash
-# Offline checks (any host with GNU coreutils) of sugarplum-vm-prefix.sh with a fake darling: the base layer is
+# Offline checks (any host with GNU coreutils) of runtime/prefix.sh with a fake darling: the base layer is
 # assembled from fake inputs, a second ensure leaves it untouched, a changed input or assembler version rebuilds and
 # swaps it (old one removed, no temporary leftovers), a running session or a missing stamp refuses the swap, framework
 # links appear, no prefix keeps a file at SkyLight's path, and the stock dyld mtime check holds. The finder layer needs Apple's Finder bytes, so only its overlay
 # list is covered. Also how the OpenCL files are chosen from the installer and prepared for the prefixes (the second on macOS).
 set -Eeuo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
+runtime=$(cd "$here/../../runtime" && pwd)
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
 export HOME=$tmp/home work=$tmp/home/sugarplum-work stage=$tmp/home/sugarplum-work/stage
@@ -48,8 +49,8 @@ for f in "${absent[@]}"; do mkdir -p "$b/overlays/${f%/*}"; echo 'Not a library 
 echo ui1 > "$b/ui.sig"; echo cl1 > "$b/opencl.sig"; echo ov1 > "$b/overlays.sig"
 mkdir -p "$stage"
 cp "$here/sugarplum-vm-image.sh" "$stage/"
-# shellcheck source=harness/tests/sugarplum-vm-prefix.sh
-source "$here/sugarplum-vm-prefix.sh"
+# shellcheck source=runtime/prefix.sh
+source "$runtime/prefix.sh"
 fail() { echo "FAIL: $*" >&2; exit 1; }
 prefix=$work/prefix-test
 

@@ -2,8 +2,8 @@
 """Choose the keyboard layout of the apps on Apple's SkyLight, by writing com.apple.HIToolbox.plist.
 
 Usage:
-  sugarplum-vm-keyboard-layout.py LAYOUT PREFERENCES_DIR
-  sugarplum-vm-keyboard-layout.py --self-test
+  runtime/keyboard-layout.py LAYOUT PREFERENCES_DIR
+  runtime/keyboard-layout.py --self-test
 
 LAYOUT is an XKB name as SUGARPLUM_HARNESS_KEYBOARD_LAYOUT has it, `layout` or `layout:variant`. PREFERENCES_DIR is the user's
 Library/Preferences in the prefix; apple_skylight_keyboard_layout in sugarplum-vm-apple-skylight.sh checks that it is. HIToolbox

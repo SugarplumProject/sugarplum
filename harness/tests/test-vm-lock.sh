@@ -60,7 +60,7 @@ mkdir "$T/mac"
 
 # --- the fake worktrees ---------------------------------------------------------------------------------------------
 a=$T/one b=$T/two vm=$T/vm lock=$T/vm/.sugarplum-vm.lock
-mkdir -p "$a"/{harness/{vm,tests},session/sddm,scripts,config/cache-allowlists,dist,rust,compat} "$vm" "$T/bin" "$T/vmbin"
+mkdir -p "$a"/{harness/{vm,tests},scripts,config/cache-allowlists,dist,rust,compat} "$vm" "$T/bin" "$T/vmbin"
 cp "$repo"/harness/vm/*.sh "$a/harness/vm/"
 cp "$repo"/scripts/{submodule-pin,agent-lock}.sh "$a/scripts/"
 cp "$here/sugarplum-vm-gc.sh" "$a/harness/tests/"
@@ -386,9 +386,10 @@ hand_and_down() {
     ((status == 1)) && said out 'Log out first' && [[ $(tree) == "$before" ]] && ! happened '^start' || fail "deploy during a session: status $status"
     rm "$vm/sugarplum-work/session/windowserver.pid"
     # The garbage collector and the desktop session are not runners.
-    printf 'while [[ ! -e $T/finish ]]; do sleep .1; done\n' > "$vm/sugarplum-vm-desktop.sh"
+    mkdir "$vm/runtime"
+    printf 'while [[ ! -e $T/finish ]]; do sleep .1; done\n' > "$vm/runtime/desktop.sh"
     reset talking
-    start first "$a/harness/vm/vm-ssh.sh" 'bash ~/sugarplum-vm-desktop.sh'
+    start first "$a/harness/vm/vm-ssh.sh" 'bash ~/runtime/desktop.sh'
     run "$b/harness/vm/vm-run.sh" true
     ((status == 0)) || fail 'the desktop session blocks'
     touch "$T/finish"

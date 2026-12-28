@@ -44,10 +44,10 @@ if [[ ! $dock_timeout =~ ^[0-9]+$ ]] || ((dock_timeout < 10 || dock_timeout > 60
     echo "SUGARPLUM_HARNESS_DOCK_TIMEOUT must be an integer from 10 to 600 (got '$dock_timeout')" >&2
     exit 2
 fi
-# shellcheck source=harness/tests/sugarplum-vm-prefix.sh
-source "$stage/sugarplum-vm-prefix.sh"
-# shellcheck source=sugarplum-vm-os-log.sh
-source "$stage/sugarplum-vm-os-log.sh"
+# shellcheck source=runtime/prefix.sh
+source "$stage/runtime/prefix.sh"
+# shellcheck source=runtime/os-log.sh
+source "$stage/runtime/os-log.sh"
 # shellcheck source=sugarplum-vm-trace.sh
 source "$stage/sugarplum-vm-trace.sh"
 # shellcheck source=harness/tests/sugarplum-vm-binaries.sh
@@ -213,7 +213,7 @@ sample_host() {
     fi
 }
 sample_host
-if [[ ${dock_mode:-} == dock-launch ]]; then source "$stage/sugarplum-vm-dock-setup.sh"; fi
+if [[ ${dock_mode:-} == dock-launch ]]; then source "$stage/runtime/dock-setup.sh"; fi
 apple_skylight_forget_windows com.apple.calculator com.apple.finder com.apple.TextEdit
 apple_skylight_keyboard_layout "$keyboard_layout"
 # The images of launchservicesd, from the same list: the relay tells it which app is in front.
@@ -260,8 +260,8 @@ fi
 if [[ -n ${database_mode:-} ]]; then
     db_library=:/usr/local/libexec/libapple-db-shim.dylib
 fi
-# shellcheck source=harness/tests/sugarplum-vm-apps.sh
-source "$stage/sugarplum-vm-apps.sh"
+# shellcheck source=runtime/apps.sh
+source "$stage/runtime/apps.sh"
 readback_setup "$logs"
 # Not debug for the bitmap module: it would write every frame of Dock's screen-sized window to a file.
 dock_log=info,${SUGARPLUM_HARNESS_APP_LOG:-sugarplum_layer_readback=debug,sugarplum_layer_readback::bitmap=info}
@@ -269,7 +269,7 @@ SUGARPLUM_HARNESS_APP_LOG=${SUGARPLUM_HARNESS_APP_LOG:-sugarplum_layer_readback=
 trace_setup "$logs/trace"
 # The database check counts Dock's debug-level "Loaded LS database" message, so a database run turns debug os_log on
 # for the Dock process alone, whatever SUGARPLUM_HARNESS_OS_LOG_DEBUG says (launchservicesd, lsd and
-# the other apps stay quiet; for the icon services see sugarplum-vm-icons.sh).
+# the other apps stay quiet; for the icon services see runtime/icons.sh).
 dock_os_log_env=("${os_log_env[@]}")
 if [[ -n ${database_mode:-} ]]; then dock_os_log_env=(OS_ACTIVITY_MODE=debug); fi
 timeout -k 3 "$dock_timeout" darling shell /usr/bin/env STUB_VERBOSE=1 "SUGARPLUM_LOG=$dock_log" \

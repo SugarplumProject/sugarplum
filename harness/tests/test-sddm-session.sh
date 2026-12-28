@@ -1,20 +1,21 @@
 #!/usr/bin/env bash
 # Offline checks (run on the Mac) of the SDDM session files: bash -n and shellcheck, the desktop file keys, and
 # sugarplum-session.sh against a fake windowserver and a fake darling on PATH in a temp work dir
-# (SUGARPLUM_HARNESS_WORK, SUGARPLUM_HARNESS_WINDOWSERVER_BIN, DPREFIX), and sugarplum-vm-desktop.sh with the real scripts it
+# (SUGARPLUM_HARNESS_WORK, SUGARPLUM_HARNESS_WINDOWSERVER_BIN, DPREFIX), and runtime/desktop.sh with the real scripts it
 # sources, a fake stage and a fake darling. Needs Bash 5. macOS notes: the scripts use /usr/bin/env bash (the
 # system /bin/bash is 3.2; Homebrew bash 5 is used when first on PATH, and the launcher also runs under 3.2),
 # BSD tools only, and GNU timeout or gtimeout (coreutils) is shimmed onto PATH as `timeout` when missing.
 # shellcheck disable=SC2016,SC2030,SC2031,SC2034,SC2154,SC2329 # literal text of the runner, and variables and stubs its lines read
 set -Eeuo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
+runtime=$(cd "$here/../../runtime" && pwd)
 tmp=$(mktemp -d)
 cleanup() { [[ -z ${pid:-} ]] || kill "$pid" 2>/dev/null || true; rm -rf "$tmp"; }
 trap cleanup EXIT
 fail() { echo "FAIL: $*" >&2; exit 1; }
 
-scripts=("$here/../../session/sugarplum-session.sh" "$here/sugarplum-vm-session-app.sh" "$here/sugarplum-vm-sddm-session.sh"
-         "$here/sugarplum-vm-desktop.sh" "$here/sugarplum-vm-desktop-test.sh" "$here/sugarplum-vm-apps.sh" "$here/sugarplum-vm-dock-setup.sh" "$here/test-sddm-session.sh")
+scripts=("$runtime/session/sugarplum-session.sh" "$here/sugarplum-vm-session-app.sh" "$here/sugarplum-vm-sddm-session.sh"
+         "$runtime/desktop.sh" "$here/sugarplum-vm-desktop-test.sh" "$runtime/apps.sh" "$runtime/dock-setup.sh" "$here/test-sddm-session.sh")
 for f in "${scripts[@]}"; do
     bash -n "$f"
 done
@@ -26,28 +27,28 @@ else
     echo 'shellcheck not installed; skipped'
 fi
 
-desktop=$here/../../session/sddm/sugarplum.desktop
+desktop=$runtime/session/sddm/sugarplum.desktop
 for want in 'Name=Sugarplum' 'Exec=/usr/local/bin/sugarplum-session' 'TryExec=/usr/local/bin/sugarplum-session' \
     'DesktopNames=sugarplum' 'Type=Application' '[Desktop Entry]'; do
     grep -qxF -- "$want" "$desktop" || fail "desktop file lacks '$want'"
 done
 grep -q '^Comment=.' "$desktop" || fail 'desktop file lacks Comment'
-conf=$here/../../session/sddm/sugarplum-sddm.conf
+conf=$runtime/session/sddm/sugarplum-sddm.conf
 grep -qxF '[Users]' "$conf" || fail 'conf lacks [Users]'
 grep -qxF 'ReuseSession=false' "$conf" || fail 'conf lacks ReuseSession=false'
 grep -q '^#' "$conf" || fail 'conf lacks an explanatory comment'
-auto=$here/../../session/sddm/sugarplum-autologin.conf
+auto=$here/../vm/sugarplum-autologin.conf
 for want in '[Autologin]' 'User=@VM_USER@' 'Session=plasma' 'Relogin=false'; do
     grep -qxF -- "$want" "$auto" || fail "autologin conf lacks '$want'"
 done
 [[ $(sed 's/@VM_USER@/someone/' "$auto" | sed -n 's/^User=//p') == someone ]] || fail 'autologin user is not substituted'
 echo 'desktop file and conf ok'
 
-mkdir "$tmp/bin" "$tmp/work" "$tmp/out" "$tmp/work/stage"
+mkdir "$tmp/bin" "$tmp/work" "$tmp/out" "$tmp/work/stage" "$tmp/work/stage/runtime"
 cp "$here/sugarplum-vm-relay.sh" "$tmp/work/stage/"
 printf '#!/bin/sh\n' > "$tmp/work/stage/sugarplum-mach-relay"
 # Installs the relay, as the real one does, before it says that it is up.
-cat > "$tmp/work/stage/sugarplum-vm-desktop.sh" <<'STUB'
+cat > "$tmp/work/stage/runtime/desktop.sh" <<'STUB'
 #!/usr/bin/env bash
 [[ -d $1 && $2 == "$SUGARPLUM_HARNESS_WORK/session/windowserver.sock" ]] || exit 1
 kill -0 "$3" || exit 1
@@ -114,7 +115,7 @@ export PATH=$tmp/bin:$PATH FAKE_OUT=$tmp/out
 export SUGARPLUM_HARNESS_WORK=$tmp/work SUGARPLUM_HARNESS_WINDOWSERVER_BIN=$tmp/ws DPREFIX=$tmp/prefix
 export DISPLAY=:9 WAYLAND_DISPLAY=wayland-9 XDG_SESSION_ID=42 XDG_VTNR=3 XDG_SESSION_TYPE=wayland XDG_SEAT=seat0
 unset SUGARPLUM_HARNESS_KEYBOARD_LAYOUT XKB_DEFAULT_LAYOUT XKB_DEFAULT_VARIANT
-launcher=$here/../../session/sugarplum-session.sh
+launcher=$runtime/session/sugarplum-session.sh
 work=$tmp/work
 
 # 1. The fake exits with status 3 right away.
@@ -306,8 +307,9 @@ dstage=$dwork/stage
 dprefix=$dwork/prefix-apple-desktop
 dlogs=$desk/logs
 selection_dir=$dstage/dist/experiments/big-sur-cache
-mkdir -p "$selection_dir" "$dwork/secrets" "$dprefix/usr/local/libexec" "$desk/bin" "$desk/no-sleep"
-cp "$here"/sugarplum-vm-{desktop,apps,os-log,trace,relay,apple-skylight,dock-setup}.sh "$here/sugarplum-vm-keyboard-layout.py" "$dstage/"
+mkdir -p "$selection_dir" "$dstage/runtime" "$dwork/secrets" "$dprefix/usr/local/libexec" "$desk/bin" "$desk/no-sleep"
+cp "$here"/sugarplum-vm-{trace,relay,apple-skylight}.sh "$dstage/"
+cp "$runtime"/*.{sh,py} "$dstage/runtime/"
 printf '#!/bin/sh\n' | tee "$dstage/sugarplum-mach-relay" > "$dprefix/usr/local/libexec/sugarplum-runningboardd"
 printf '/A/One\n/B/Two\n' > "$selection_dir/calculator-boundary-selection.txt"
 echo /F/Finder > "$dstage/finder-images.txt"
@@ -343,7 +345,7 @@ run_desktop() { # NAME=VALUE...: the output is in $desk/out, the status in $desk
     pid=$!
     desktop_status=0
     env HOME="$desk" DPREFIX="$dprefix" DESK_OUT="$dlogs" PATH="$desk/bin:$PATH" "$@" \
-        bash "$dstage/sugarplum-vm-desktop.sh" "$dlogs" "$desk/ws.sock" "$pid" de > "$desk/out" 2>&1 || desktop_status=$?
+        bash "$dstage/runtime/desktop.sh" "$dlogs" "$desk/ws.sock" "$pid" de > "$desk/out" 2>&1 || desktop_status=$?
     compositor=stopped
     if [[ $(ps -o stat= -p "$pid" || true) == [!Z]* ]]; then compositor=up; kill "$pid"; fi
     wait "$pid" 2>/dev/null || true
@@ -402,7 +404,7 @@ starts=$(grep -E '^ *start_desktop_client (SystemUIServer|ControlCenter) ' "$her
     work=$dwork stage=$dstage probe=$selection_dir logs=$dlogs sock=$desk/ws.sock
     dsmos_key=$(cat "$dwork/secrets/dsmos-key")
     images=/C/Cache:/A/One:/B/Two:/S/Images paths='"/M/Eject.menu"'
-    source "$dstage/sugarplum-vm-apps.sh"
+    source "$dstage/runtime/apps.sh"
     source "$dstage/sugarplum-vm-apple-skylight.sh"
     eval "$starts"
     wait

@@ -17,9 +17,14 @@
 set -Eeuo pipefail
 ((BASH_VERSINFO[0] >= 5)) || { echo "FAIL: needs Bash 5 (this is $BASH_VERSION); run it from the dev shell" >&2; exit 1; }
 here=$(cd "$(dirname "$0")" && pwd)
+runtime=$(cd "$here/../../runtime" && pwd)
 fail() { echo "FAIL: $*" >&2; exit 1; }
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
+# The runners and what they share with the session, as they are staged.
+staged=$tmp/staged
+mkdir "$staged"
+ln -s "$here"/sugarplum-vm-* "$runtime" "$staged/"
 
 # --- 1. the Mach relay runner's checks ------------------------------------------------------------------------------
 # shellcheck source=harness/tests/sugarplum-vm-relay.sh
@@ -132,7 +137,6 @@ relay_uninstall "$tmp/prefix-cache"
 # launcher does it (test-sddm-session.sh).
 for runner in $(grep -lE '^ *relay_install ' "$here"/sugarplum-vm-*.sh); do
     runner=${runner##*/}
-    [[ $runner != sugarplum-vm-desktop.sh ]] || continue
     body=$(sed -n '/^cleanup() {/,/^}/p' "$here/$runner")
     [[ $body == *'relay_remove "$DPREFIX"'* || $body == *'relay_uninstall "$DPREFIX"'* ]] || fail "$runner: cleanup() does not remove the relay plist"
     grep -q '^trap cleanup EXIT' "$here/$runner" || fail "$runner: cleanup is not the EXIT trap"
@@ -161,12 +165,12 @@ grep -q '^images+=:$apple_skylight$' "$finder" || fail "Finder does not get Appl
 # launch() gives an app the three libraries, last, and the readback library's socket and log.
 launched() { # the command line it starts
     (
-        probe=$tmp stage=$here sock=/run/ws.sock work=/w attempt_dir=$tmp/launched app_pids=()
+        probe=$tmp stage=$staged sock=/run/ws.sock work=/w attempt_dir=$tmp/launched app_pids=()
         printf '/A/One\n' > "$tmp/calculator-boundary-selection.txt"
         mkdir -p "$attempt_dir"
         timeout() { printf '%s\n' "$@"; }
-        # shellcheck source=harness/tests/sugarplum-vm-apps.sh
-        source "$here/sugarplum-vm-apps.sh"
+        # shellcheck source=runtime/apps.sh
+        source "$runtime/apps.sh"
         launch calculator /C/Calculator /A/One > /dev/null
         wait
         cat "$attempt_dir/app.log"
@@ -184,8 +188,8 @@ echo job > "$tmp/database/System/Library/LaunchDaemons/com.apple.lsd.plist"
 grep -qxF "$inserts:/usr/local/libexec/libapple-db-shim.dylib:/usr/lib/libsugarplum-layer-readback.dylib:/usr/lib/libsugarplum-preference-access.dylib:/usr/lib/libsugarplum-mounted-volumes.dylib:/usr/lib/libsugarplum-software-opencl.dylib:/usr/lib/libsugarplum-system-gaps.dylib" \
     <<< "$(DPREFIX=$tmp/database launched)" || fail 'launch() does not insert the database library with a database'
 # Every app draws its layers itself, and shows its save and open panels itself.
-for each in apps:2 dock:1 dock-launch:1 finder:1; do
-    [[ $(grep -c -e ' -NSWindowHostsLayersInWindowServer NO -NSUseRemoteSavePanel NO ' "$here/sugarplum-vm-${each%:*}.sh") == "${each#*:}" ]] || fail "sugarplum-vm-${each%:*}.sh starts an app without AppKit's two settings"
+for each in "$runtime/apps:2" "$here"/sugarplum-vm-{dock,dock-launch,finder}:1; do
+    [[ $(grep -c -e ' -NSWindowHostsLayersInWindowServer NO -NSUseRemoteSavePanel NO ' "${each%:*}.sh") == "${each#*:}" ]] || fail "${each%:*}.sh starts an app without AppKit's two settings"
 done
 # The runners give the apps their layout before Darling's launchd is up.
 for runner in "$finder" "$here/sugarplum-vm-native-events.sh" "$here/sugarplum-vm-dock.sh"; do
@@ -194,7 +198,7 @@ for runner in "$finder" "$here/sugarplum-vm-native-events.sh" "$here/sugarplum-v
 done
 # So does the Dock runner in every mode, and it gives Dock what an app on Apple's SkyLight needs.
 dock=$here/sugarplum-vm-dock.sh
-order=$(sed -n '/^trap cleanup EXIT/,$p' "$dock" | grep -oE '^(apple_skylight_forget_windows|apple_skylight_keyboard_layout|relay_install|aqua_backend_enter|timeout -k 3 25 darling shell uname|relay_wait|aqua_check_binaries|readback_setup "\$logs"|timeout -k 3 "\$dock_timeout" darling shell)|source "\$stage/sugarplum-vm-dock-setup' | awk '{print $1}' | xargs)
+order=$(sed -n '/^trap cleanup EXIT/,$p' "$dock" | grep -oE '^(apple_skylight_forget_windows|apple_skylight_keyboard_layout|relay_install|aqua_backend_enter|timeout -k 3 25 darling shell uname|relay_wait|aqua_check_binaries|readback_setup "\$logs"|timeout -k 3 "\$dock_timeout" darling shell)|source "\$stage/runtime/dock-setup' | awk '{print $1}' | xargs)
 [[ $order == 'source apple_skylight_forget_windows apple_skylight_keyboard_layout relay_install aqua_backend_enter timeout relay_wait aqua_check_binaries readback_setup timeout' ]] || fail "the order of the Dock runner's steps: $order"
 dock_launch=$(sed -n '/^timeout -k 3 "$dock_timeout"/,/^app=/p' "$dock")
 for each in '"${readback_env[@]}"' '$trace_inserts$readback_inserts"' 'DYLD_PRINT_LIBRARIES=1'; do
@@ -215,9 +219,9 @@ skylight_images=$(source "$here/sugarplum-vm-apple-skylight.sh"; echo "$apple_sk
 grep -q '^images=.*:$apple_skylight$' "$here/sugarplum-vm-mach-relay.sh" || fail "the mach-relay probe does not get Apple's SkyLight"
 # Calculator gets its environment from the file dock-setup.sh writes for RunningBoard, in dock-launch and in the desktop session.
 rbs_stage=$tmp/rbs-stage
-mkdir -p "$rbs_stage/dist/experiments/big-sur-cache"
+mkdir -p "$rbs_stage/dist/experiments/big-sur-cache" "$rbs_stage/runtime"
 printf '/A/One\n/B/Two\n' > "$rbs_stage/dist/experiments/big-sur-cache/calculator-boundary-selection.txt"
-cp "$here/sugarplum-vm-os-log.sh" "$rbs_stage/"
+cp "$runtime/os-log.sh" "$rbs_stage/runtime/"
 rbs_env() { # [APP_LOG]: the file dock-setup.sh writes
     (
         unset SUGARPLUM_HARNESS_APP_LOG SUGARPLUM_HARNESS_OS_LOG_DEBUG SUGARPLUM_HARNESS_DOCK_SWEEP
@@ -226,8 +230,8 @@ rbs_env() { # [APP_LOG]: the file dock-setup.sh writes
         mkdir -p "$DPREFIX" "$logs"
         # shellcheck source=harness/tests/sugarplum-vm-apple-skylight.sh
         source "$here/sugarplum-vm-apple-skylight.sh"
-        # shellcheck source=harness/tests/sugarplum-vm-dock-setup.sh
-        source "$here/sugarplum-vm-dock-setup.sh"
+        # shellcheck source=runtime/dock-setup.sh
+        source "$runtime/dock-setup.sh"
         cat "$DPREFIX/var/db/sugarplum-runningboard.env"
     )
 }
@@ -294,7 +298,7 @@ use_mode() { mode=$1; eval "$(sed -n '/^case \$mode in/,/^esac/p' "$native")"; }
 use_mode calculator
 [[ ${apple_skylight_expected_unhandled[*]} == HWCaptureWindowListToIOSurface ]] || fail 'the expected-unhandled list is not the one routine'
 [[ $(grep '^apple_skylight_expected_unhandled=(' "$finder") == 'apple_skylight_expected_unhandled=(HWCaptureWindowListToIOSurface)' ]] || fail "Finder's expected-unhandled list is not the one routine"
-stage=$here
+stage=$staged
 logs=$tmp/skylight
 mkdir -p "$logs"
 list() { # FILE PID WID ONSCREEN W H
@@ -516,7 +520,7 @@ typed_text() { # BACKEND SIZE SHOWN: what the mode prints, with its exit status 
     (
         set -Eeuo pipefail
         export PATH=$tmp/text-bin:$PATH text_logs=$tmp/text-logs text_size=$2 shown=$3
-        SUGARPLUM_HARNESS_BACKEND=$1 SUGARPLUM_HARNESS_WINDOWSERVER_BIN=$tmp/text-bin/shot stage=$here logs=$text_logs sock=unused
+        SUGARPLUM_HARNESS_BACKEND=$1 SUGARPLUM_HARNESS_WINDOWSERVER_BIN=$tmp/text-bin/shot stage=$staged logs=$text_logs sock=unused
         mode=layout-de failed_checks=0
         source "$here/sugarplum-vm-backend.sh"
         source "$here/sugarplum-vm-pixels.sh"
@@ -566,7 +570,7 @@ scroll_mode() { # WRONG: what the mode prints, with its exit status last
     set +e
     (
         set -Eeuo pipefail
-        wrong=$1 mode=scroll failed_checks=0 stage=$here logs=$tmp/scroll ws=$tmp/scroll/wayland.log
+        wrong=$1 mode=scroll failed_checks=0 stage=$staged logs=$tmp/scroll ws=$tmp/scroll/wayland.log
         text_pid=300 text_wid=106 calc_pid=200 calc_wid=107
         echo $((60 * 14 - 380)) > "$logs/top"
         echo 'x: scroll pid=1 wid=1 x=0 y=-9 phase=None, from before the run' > "$ws"
@@ -1046,9 +1050,9 @@ unset -f fetch_windows
 home=$tmp/home
 fake_stage=$home/sugarplum-work/stage
 bin=$tmp/bin
-mkdir -p "$fake_stage" "$home/sugarplum-work/logs" "$bin"
+mkdir -p "$fake_stage/runtime" "$home/sugarplum-work/logs" "$bin"
 cp "$here/sugarplum-vm-thermal.sh" "$here/sugarplum-vm-binaries.sh" "$fake_stage/"
-printf 'aqua_prefix_ensure() { return 0; }\n' > "$fake_stage/sugarplum-vm-prefix.sh"
+printf 'aqua_prefix_ensure() { return 0; }\n' > "$fake_stage/runtime/prefix.sh"
 # A probe that behaves like memory-entry-probe on the host file: patterns A and B (B only if FAKE_PROBE_MISSING_B is unset).
 cat > "$fake_stage/memory-entry-probe" <<'PROBE'
 #!/usr/bin/env bash

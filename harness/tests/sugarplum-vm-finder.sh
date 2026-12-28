@@ -22,10 +22,10 @@ XDG_RUNTIME_DIR=/run/user/$(id -u)
 export XDG_RUNTIME_DIR WAYLAND_DISPLAY=wayland-0 WINIT_UNIX_BACKEND=wayland QT_QPA_PLATFORM=wayland
 export DBUS_SESSION_BUS_ADDRESS=unix:path=$XDG_RUNTIME_DIR/bus
 unset DISPLAY
-# shellcheck source=harness/tests/sugarplum-vm-prefix.sh
-source "$stage/sugarplum-vm-prefix.sh"
-# shellcheck source=sugarplum-vm-os-log.sh
-source "$stage/sugarplum-vm-os-log.sh"
+# shellcheck source=runtime/prefix.sh
+source "$stage/runtime/prefix.sh"
+# shellcheck source=runtime/os-log.sh
+source "$stage/runtime/os-log.sh"
 # shellcheck source=sugarplum-vm-trace.sh
 source "$stage/sugarplum-vm-trace.sh"
 # shellcheck source=harness/tests/sugarplum-vm-binaries.sh

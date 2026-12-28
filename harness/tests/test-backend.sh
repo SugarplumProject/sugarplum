@@ -5,8 +5,10 @@ set -Eeuo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
-mkdir "$tmp/bin" "$tmp/logs"
-stage=$here
+mkdir "$tmp/bin" "$tmp/logs" "$tmp/stage"
+# The runners and what they share with the session, as they are staged.
+ln -s "$here"/sugarplum-vm-* "$here/../../runtime" "$tmp/stage/"
+stage=$tmp/stage
 logs=$tmp/logs
 export stage logs SUDO_ASKPASS=/bin/true
 fail() { echo "FAIL: $*" >&2; exit 1; }

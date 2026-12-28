@@ -93,8 +93,8 @@ case $mode in
     *) echo "ERROR: no such mode: $mode (paired, calculator, layout-de, textedit-windows or scroll)" >&2; exit 2 ;;
 esac
 export DPREFIX=${DPREFIX:-$work/prefix-apple-skylight}
-# shellcheck source=harness/tests/sugarplum-vm-prefix.sh
-source "$stage/sugarplum-vm-prefix.sh"
+# shellcheck source=runtime/prefix.sh
+source "$stage/runtime/prefix.sh"
 aqua_prefix_ensure finder "$DPREFIX"
 system=$(image_system "$DPREFIX")
 # The helpers are installed by sugarplum-vm-apple-lsd.sh (just vm-test $mode runs it). Do not launch
@@ -269,8 +269,8 @@ test -S "$sock"
 darling_setup
 relay_wait "$logs/mach-relay.log" || { echo "the relay did not start (see relay-launchd.log)"; exit 1; }
 aqua_check_binaries "$ws_pid" "$DPREFIX"
-# shellcheck source=harness/sugarplum-vm-apps.sh
-source "$stage/sugarplum-vm-apps.sh"
+# shellcheck source=runtime/apps.sh
+source "$stage/runtime/apps.sh"
 export SUGARPLUM_HARNESS_APP_LOG=${SUGARPLUM_HARNESS_APP_LOG:-sugarplum_layer_readback=debug}
 # shellcheck source=harness/sugarplum-vm-readiness.sh
 source "$stage/sugarplum-vm-readiness.sh"

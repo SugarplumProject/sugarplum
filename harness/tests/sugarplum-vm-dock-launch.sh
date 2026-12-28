@@ -2,15 +2,15 @@
 # Checkpoint 86 Part 2A Dock click-to-launch probe and reactivation/focus integration helper.
 # Sourced by sugarplum-vm-dock.sh for --apple-lsd dock-launch.
 # Caller sets work, stage, logs, sock, probe, dsmos_key, DPREFIX, app, app_pids, ws, images.
-# In run_dock_launch Dock, Finder and Calculator, which RunningBoard starts with the environment sugarplum-vm-dock-setup.sh
+# In run_dock_launch Dock, Finder and Calculator, which RunningBoard starts with the environment runtime/dock-setup.sh
 # wrote, are on Apple's own SkyLight. For them the caller also has the Mach relay running and sugarplum-vm-apple-skylight.sh
 # sourced, and reads finder_host_pid (Finder's host process), apps (Dock and the ones started) and windows_up (1 once Finder,
 # the last to start, has a drawn window).
 # sugarplum-vm-desktop-test.sh sources this file for the other functions, which need none of that.
 # shellcheck disable=SC2154,SC2034
 
-# shellcheck source=harness/sugarplum-vm-apps.sh
-source "$stage/sugarplum-vm-apps.sh"
+# shellcheck source=runtime/apps.sh
+source "$stage/runtime/apps.sh"
 # shellcheck source=harness/sugarplum-vm-readiness.sh
 source "$stage/sugarplum-vm-readiness.sh"
 # shellcheck source=harness/sugarplum-vm-input.sh

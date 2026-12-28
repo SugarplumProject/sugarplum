@@ -191,16 +191,15 @@ vm_build_all() {
 # the VM must already have, because vm-bootstrap.sh installs it (Darling).
 vm_file_table() {
     local stage=sugarplum-work/stage probe=sugarplum-work/stage/dist/experiments/big-sur-cache o=dist/overlays f
-    for f in harness/tests/sugarplum-vm-*.sh harness/tests/sugarplum-vm-*.py session/sugarplum-session.sh; do
-        echo "$f|$stage/${f##*/}|700"
-    done
+    for f in harness/tests/sugarplum-vm-*.sh harness/tests/sugarplum-vm-*.py; do echo "$f|$stage/${f##*/}|700"; done
+    for f in runtime/*.sh runtime/*.py runtime/session/*.sh; do echo "$f|$stage/$f|700"; done
     for f in harness/tests/sugarplum-vm-*.gdb config/cache-allowlists/*-images.txt; do echo "$f|$stage/${f##*/}|644"; done
-    for f in sugarplum.desktop sugarplum-sddm.conf; do echo "session/sddm/$f|$stage/sddm/$f|644"; done
+    for f in runtime/session/sddm/{sugarplum.desktop,sugarplum-sddm.conf}; do echo "$f|$stage/$f|644"; done
     echo "config/cache-allowlists/calculator-boundary-selection.txt|$probe/calculator-boundary-selection.txt|644"
     echo "$o/System/Library/CoreServices/SystemVersion.plist|$probe/overlays/System/Library/CoreServices/SystemVersion.plist|644"
     echo "dist/dyld-cache-probe|$probe/dyld-cache-probe|755"
     echo "dist/libdyld-cache-probe.dylib|$probe/libdyld-cache-probe.dylib|755"
-    # What sugarplum-vm-prefix.sh refreshes every prefix from.
+    # What runtime/prefix.sh refreshes every prefix from.
     for f in $(find $o/System $o/usr -type f ! -name .DS_Store | LC_ALL=C sort); do
         echo "$f|$stage/bootstrap/overlays/${f#"$o"/}|$(vm_file_mode "$f")"
     done
