@@ -14,6 +14,7 @@ work=$HOME/sugarplum-work
 stage=$work/stage
 if [[ ${1:-} == --apple-lsd ]]; then
     export DPREFIX=$work/prefix-apple-lsd-finder
+    if [[ -n ${SUGARPLUM_HARNESS_IMAGE:-} ]]; then export DPREFIX=$work/prefix-image; fi
 else
     export DPREFIX=$work/prefix-finder-diag
 fi
@@ -34,8 +35,9 @@ source "$stage/sugarplum-vm-relay.sh"
 # shellcheck source=harness/tests/sugarplum-vm-apple-skylight.sh
 source "$stage/sugarplum-vm-apple-skylight.sh"
 aqua_prefix_ensure finder "$DPREFIX"
+system=$(image_system "$DPREFIX")
 exe=/System/Library/CoreServices/Finder.app/Contents/MacOS/Finder
-echo "5d7d0db44dbe733892220377c67e7417ba4b918abde4d347433a0f24badd1e82  $DPREFIX$exe" | sha256sum -c -
+echo "5d7d0db44dbe733892220377c67e7417ba4b918abde4d347433a0f24badd1e82  $system$exe" | sha256sum -c -
 keyfile=$work/secrets/dsmos-key
 if [[ ! -f $keyfile || $(wc -c < "$keyfile") -ne 64 ]]; then
     echo "$keyfile is missing or not 64 bytes; run harness/vm-stage-dsmos-key.sh on the Mac" >&2
@@ -201,7 +203,7 @@ fi
 echo "goto_path=$SUGARPLUM_HARNESS_GOTO_PATH"
 mkdir -p "$DPREFIX$folder/Subfolder"
 touch "$DPREFIX$folder"/{Alpha,Bravo}.txt
-if [[ ${SUGARPLUM_HARNESS_FINDER_DATA_MAPPING:-1} == 1 ]]; then
+if [[ ${SUGARPLUM_HARNESS_FINDER_DATA_MAPPING:-1} == 1 && $system == "$DPREFIX" ]]; then
     aqua_prefix_data_volume "$DPREFIX"
 fi
 timeout -k 2 10 darling shutdown </dev/null >> "$logs/setup.log" 2>&1 || true

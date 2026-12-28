@@ -20,4 +20,5 @@ Our changes are commits in our forks, one per fix, on the branch `sugarplum`: ou
 ## Building
 
 - `just build-darling` builds Darling from the pin into `dist/` (about 50 minutes on the development Mac), and `just vm-bootstrap` installs it on the VM. When the upstream commit changes, start with an empty build folder: move the contents of the volume `aqua4darling-build` aside first. The build does not write its generated wrappers again, and the old ones fail to link. `just build-darling --sync-only` only fetches the sources.
+- `just build-darling --prefix /opt/sugarplum/current` builds it for the system images of [goal 18](https://github.com/SugarplumProject/sugarplum/issues/17), in a build volume of its own. The path is compiled in, and the setuid launcher uses no other.
 - `just build-dyld-probe` builds the experimental dyld and its libdyld. It checks that its branch starts at the stock dyld commit that Darling pins, so rebase it when that commit moves.

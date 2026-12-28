@@ -29,6 +29,7 @@ check-here: check-commit (_checked-out "rust" "skylight-protocol")
         'bash scripts/test-agent-lock.sh' \
         'bash harness/tests/test-vm-lock.sh' \
         'bash harness/tests/test-prefix.sh' \
+        'bash harness/tests/test-image.sh' \
         'bash harness/tests/test-relay-harness.sh' \
         'bash scripts/test-darling-sources.sh' \
         'bash harness/tests/test-readiness.sh' \

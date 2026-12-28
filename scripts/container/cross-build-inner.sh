@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # cross-build-inner.sh - runs inside the arm64 Debian 13 container as root.
 # Cross-compiles Darling for x86_64 Linux. Driven by env:
-#   SUGARPLUM_CROSS_BUILD_{JOBS,URL,COMMIT,MODE (full|sync|configure|targets),TARGETS,BASE_IMAGE_DIGEST}
+#   SUGARPLUM_CROSS_BUILD_{JOBS,URL,COMMIT,MODE (full|sync|configure|targets),TARGETS,PREFIX,BASE_IMAGE_DIGEST}
 set -Eeuo pipefail
 
 JOBS="${SUGARPLUM_CROSS_BUILD_JOBS:-$(nproc)}"
@@ -9,6 +9,7 @@ URL="${SUGARPLUM_CROSS_BUILD_URL:?URL is required}"
 COMMIT="${SUGARPLUM_CROSS_BUILD_COMMIT:?COMMIT is required}"
 MODE="${SUGARPLUM_CROSS_BUILD_MODE:-full}"
 TARGETS="${SUGARPLUM_CROSS_BUILD_TARGETS:-}"
+PREFIX="${SUGARPLUM_CROSS_BUILD_PREFIX:-/usr/local}"
 BASE_IMAGE_DIGEST="${SUGARPLUM_CROSS_BUILD_BASE_IMAGE_DIGEST:-unknown}"
 
 SRC=/work/darling
@@ -63,7 +64,7 @@ configure() {
     -DDARLING_ARCHS=x86_64 \
     -DCMAKE_ASM-ATT_COMPILER=x86_64-linux-gnu-as \
     -DHOST_CC=clang -DHOST_CXX=clang++ \
-    -DCMAKE_INSTALL_PREFIX=/usr/local
+    -DCMAKE_INSTALL_PREFIX="$PREFIX"
   step_time "configure" "$t0"
 
   log "CMakeCache assertions"
@@ -96,6 +97,7 @@ package() {
   t0="$(date +%s)"
   sha12="$(git -C "$SRC" rev-parse HEAD | cut -c1-12)"
   base="darling-$sha12-x86_64-debian13"
+  if [[ "$PREFIX" != /usr/local ]]; then base+="$(tr / - <<<"$PREFIX")"; fi
 
   log "staging install"
   rm -rf "$STAGE"
@@ -103,17 +105,16 @@ package() {
   DESTDIR="$STAGE" cmake --install "$BUILD"
 
   local extra
-  extra="$(cd "$STAGE" && find . -mindepth 1 -maxdepth 1 ! -name usr; \
-           [[ -d usr ]] && find usr -mindepth 1 -maxdepth 1 ! -name local)"
+  extra="$(cd "$STAGE" && find . \( ! -type d -o -empty \) ! -path ".$PREFIX/*")"
   if [[ -n "$extra" ]]; then
-    echo "unexpected entries in the stage (only usr/local is allowed):" >&2
+    echo "unexpected entries in the stage (only $PREFIX is allowed):" >&2
     echo "$extra" >&2
     die "stage layout check failed"
   fi
 
   log "verifying staged binaries"
   for f in darling darlingserver mldr; do
-    p="$(find "$STAGE/usr/local" -type f -name "$f" | head -n1)"
+    p="$(find "$STAGE$PREFIX" -type f -name "$f" | head -n1)"
     if [[ -z "$p" ]]; then echo "MISSING in stage: $f" >&2; bad=1; continue; fi
     local desc
     desc="$(file "$p")"
@@ -121,11 +122,11 @@ package() {
     if ! grep -qE 'ELF 64-bit LSB.*x86-64' <<<"$desc"; then echo "NOT x86-64 ELF: $p" >&2; bad=1; fi
     elf_lines+="${p#"$STAGE"/}: ${desc#*: }"$'\n'
   done
-  [[ -u "$STAGE/usr/local/bin/darling" ]] || { echo "bin/darling is not setuid" >&2; bad=1; }
+  [[ -u "$STAGE$PREFIX/bin/darling" ]] || { echo "bin/darling is not setuid" >&2; bad=1; }
   [[ "$bad" -eq 0 ]] || die "staged install verification failed"
 
   log "packing /out/$base.tar.zst"
-  tar --numeric-owner --xattrs -C "$STAGE" -cf - usr/local | zstd -T0 -10 -f -o "$OUT/$base.tar.zst"
+  tar --numeric-owner --xattrs -C "$STAGE" -cf - "${PREFIX#/}" | zstd -T0 -10 -f -o "$OUT/$base.tar.zst"
   ( cd "$OUT" && sha256sum "$base.tar.zst" >"$base.tar.zst.sha256" )
 
   local end_epoch end_human
@@ -150,7 +151,7 @@ package() {
     echo "## ELF binaries (path relative to stage)"
     printf '%s' "$elf_lines"
     echo
-    echo "## capabilities to re-apply on the target (paths relative to /usr/local)"
+    echo "## capabilities to re-apply on the target (paths relative to $PREFIX)"
     echo "setcap: libexec/darling/usr/sbin/fseventsd cap_sys_admin+ep"
   } >"$OUT/$base.manifest.txt"
   step_time "package" "$t0"

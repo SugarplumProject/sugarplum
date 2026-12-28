@@ -37,6 +37,13 @@ case ${1:-native-events} in
         if [[ $1 == dock || $1 == lifecycle || $1 == bundles ]]; then runner=dock; fi ;;
     *) exit 2 ;;
 esac
+# The daemons, their jobs and the shims are in the image, so there is nothing to install.
+if [[ -n ${SUGARPLUM_HARNESS_IMAGE:-} ]]; then
+    [[ $database == 0 && $runner != session ]] || { echo "$1 does not run from an image yet" >&2; exit 2; }
+    export DPREFIX=$work/prefix-image
+    if [[ $runner == native-events ]]; then exec bash "$stage/sugarplum-vm-native-events.sh"; fi
+    exec bash "$stage/sugarplum-vm-$runner.sh" --apple-lsd "$1"
+fi
 if [[ $database == 1 ]]; then
     echo "7edf911d454f62118915abd889929affb2b4d4516b26022fadfdaf5ecaac97c9  $stage/apple-lsd/lsd" | sha256sum -c -
     test -s "$stage/apple-lsd/com.apple.lsd.plist"

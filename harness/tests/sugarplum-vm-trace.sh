@@ -15,7 +15,7 @@ trace_setup() {
         echo "SUGARPLUM_HARNESS_SKYLIGHT_TRACE=1 but $stage/libsugarplum-trace.dylib is missing: set the variable on the Mac for just vm-test, which builds and stages it" >&2
         return 1
     }
-    install -m 0755 "$stage/libsugarplum-trace.dylib" "$DPREFIX/usr/lib/libsugarplum-trace.dylib"
+    install -D -m 0755 "$stage/libsugarplum-trace.dylib" "$DPREFIX/usr/lib/libsugarplum-trace.dylib"
     trace_inserts=:/usr/lib/libsugarplum-trace.dylib
     mkdir -p "$dir"
     trace_env=("SUGARPLUM_HARNESS_TRACE_DIR=/Volumes/SystemRoot$dir")

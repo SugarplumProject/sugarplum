@@ -51,7 +51,7 @@ archive_name=$vm_darling
 archive=$root/dist/$archive_name.tar.zst
 cache_size=2449473536
 cache_uuid=189a6052c4843fd580ef60e6747735c8
-vm_packages=(seatd gdb python3 imagemagick x11-apps)
+vm_packages=(seatd gdb python3 imagemagick x11-apps rsync)
 scratch=
 
 ok() { printf '  ok: %s\n' "$*"; }

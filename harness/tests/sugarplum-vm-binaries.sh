@@ -41,7 +41,22 @@ aqua_binaries_report() {
         stale=1
     fi
     # Prints `path: FAILED` for each file that differs.
-    (cd ~ && LC_ALL=C sha256sum --quiet -c "$manifest" 2>&1) || stale=1
+    # An image is mounted over Darling's system directory, and has our dyld and iokitd in the place of the stock ones.
+    (cd ~ && if [[ -n ${SUGARPLUM_HARNESS_IMAGE:-} ]]; then grep -vE '  /usr/local/libexec/darling/usr/(lib/dyld|sbin/iokitd)$' "$manifest"; else cat "$manifest"; fi |
+        LC_ALL=C sha256sum --quiet -c - 2>&1) || stale=1
+
+    # An image can have a Darling of its own, which the manifest does not list. Its archive is named after the commit.
+    local image_darling='' pin
+    if [[ -n ${SUGARPLUM_HARNESS_IMAGE:-} && -s /opt/sugarplum/images/$SUGARPLUM_HARNESS_IMAGE/for-current ]]; then
+        image_darling=$(< "/opt/sugarplum/images/$SUGARPLUM_HARNESS_IMAGE/for-current")
+        pin=$(sed -n 's/^# submodule darling //p' "$manifest")
+        if [[ -n $pin && $image_darling == "darling-${pin:0:12}-"* ]]; then
+            echo "BINARY OK Darling of image $SUGARPLUM_HARNESS_IMAGE: $image_darling"
+        else
+            echo "BINARY STALE Darling of image $SUGARPLUM_HARNESS_IMAGE: $image_darling, not of the pinned ${pin:-unknown}"
+            stale=1
+        fi
+    fi
 
     if [[ -n $pid ]]; then
         hash=$(sha256sum < "$aqua_binaries_proc/$pid/exe" | cut -d' ' -f1) || hash=unreadable
@@ -64,7 +79,7 @@ aqua_binaries_report() {
                 echo "BINARY STALE $hash $path"
                 stale=1
             fi
-        done < <(find "$prefix" -xdev -type f \( "${find_names[@]:1}" \) 2>/dev/null | sort)
+        done < <(find "$prefix" ${SUGARPLUM_HARNESS_IMAGE:+"/opt/sugarplum/images/$SUGARPLUM_HARNESS_IMAGE/libexec/darling"} -xdev -type f ! -path "*/usr/share/file/*" \( "${find_names[@]:1}" \) 2>/dev/null | sort)
     fi
 
     grep '^# NOT THE CURRENT TREE' "$manifest" | cut -c3- || true

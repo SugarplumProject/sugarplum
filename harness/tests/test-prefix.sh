@@ -46,6 +46,8 @@ for f in System/Library/CoreServices/SystemVersion.plist usr/lib/libdarling_cras
 absent=(System/Library/PrivateFrameworks/Gone.framework/Versions/A/Gone usr/lib/libgone.dylib)
 for f in "${absent[@]}"; do mkdir -p "$b/overlays/${f%/*}"; echo 'Not a library on purpose, for the test' > "$b/overlays/$f"; done
 echo ui1 > "$b/ui.sig"; echo cl1 > "$b/opencl.sig"; echo ov1 > "$b/overlays.sig"
+mkdir -p "$stage"
+cp "$here/sugarplum-vm-image.sh" "$stage/"
 # shellcheck source=harness/tests/sugarplum-vm-prefix.sh
 source "$here/sugarplum-vm-prefix.sh"
 fail() { echo "FAIL: $*" >&2; exit 1; }

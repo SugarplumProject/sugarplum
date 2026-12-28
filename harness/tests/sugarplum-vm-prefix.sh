@@ -380,7 +380,12 @@ aqua_prefix_ensure_stamp() {
     aqua_prefix_assemble "$layer" "$prefix"
 }
 
+# With SUGARPLUM_HARNESS_IMAGE the system is in the image (sugarplum-vm-image.sh), and the prefix starts empty.
+# shellcheck source=harness/tests/sugarplum-vm-image.sh
+source "$stage/sugarplum-vm-image.sh"
+
 aqua_prefix_ensure() {
+    if [[ -n ${SUGARPLUM_HARNESS_IMAGE:-} ]]; then image_prefix_ensure "$2"; return; fi
     aqua_prefix_ensure_stamp "$1" "$2" && aqua_prefix_sync_overlays "$1" "$2" && aqua_prefix_skylight_expect "$2"
 }
 
