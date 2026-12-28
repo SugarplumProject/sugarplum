@@ -77,7 +77,7 @@ apple-db|mac|dist/apple-lsd/db|compat/shims compat/build-lib.sh|compat/shims/bui
 apple-filecoordination|mac|dist/apple-lsd/filecoordination|compat/shims compat/build-lib.sh|compat/shims/build-apple-filecoordination.sh media/lsd-probe/out/20G1443__MacOS dist/apple-lsd
 apple-icons|mac|dist/apple-lsd/icons|compat/shims compat/build-lib.sh|compat/shims/build-apple-icons.sh media/icons/out/20G1443__MacOS dist/apple-lsd
 probes|mac|dist/probes/memory-entry-probe dist/probes/skylight-client-probe dist/probes/freadlink-probe dist/probes/finder-services-probe|harness/probes|harness/probes/build.sh dist/probes
-dyld-cache-probe|$cross|dist/dyld-cache-probe|scripts/build-dyld-probe.sh scripts/container/build-dyld-probe-inner.sh|scripts/build-dyld-probe.sh --force # $vm_dyld_pin in $vm_darling_pin
+dyld-cache-probe|$cross|dist/dyld-cache-probe dist/libdyld-cache-probe.dylib|scripts/build-dyld-probe.sh scripts/container/build-dyld-probe-inner.sh|scripts/build-dyld-probe.sh --force # $vm_dyld_pin in $vm_darling_pin
 darling|none|dist/darling|dist/$vm_darling.tar.zst|rm -rf dist/darling && mkdir dist/darling && tar --zstd --no-same-permissions -xf dist/$vm_darling.tar.zst -C dist/darling ${vm_darling_files[*]}
 EOF
     if [[ ${SUGARPLUM_HARNESS_SKYLIGHT_TRACE:-} == 1 ]]; then
@@ -186,6 +186,7 @@ vm_file_table() {
     echo "config/cache-allowlists/calculator-boundary-selection.txt|$probe/calculator-boundary-selection.txt|644"
     echo "$o/System/Library/CoreServices/SystemVersion.plist|$probe/overlays/System/Library/CoreServices/SystemVersion.plist|644"
     echo "dist/dyld-cache-probe|$probe/dyld-cache-probe|755"
+    echo "dist/libdyld-cache-probe.dylib|$probe/libdyld-cache-probe.dylib|755"
     # What sugarplum-vm-prefix.sh refreshes every prefix from.
     for f in $(find $o/System $o/usr -type f ! -name .DS_Store | LC_ALL=C sort); do
         echo "$f|$stage/bootstrap/overlays/${f#"$o"/}|$(vm_file_mode "$f")"

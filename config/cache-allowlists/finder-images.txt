@@ -128,3 +128,4 @@
 /System/Library/PrivateFrameworks/ContextKit.framework/Versions/A/ContextKit
 /System/Library/PrivateFrameworks/ContextKitExtraction.framework/Versions/A/ContextKitExtraction
 /System/Library/PrivateFrameworks/Categories.framework/Categories
+/System/Library/PrivateFrameworks/LoggingSupport.framework/Versions/A/LoggingSupport

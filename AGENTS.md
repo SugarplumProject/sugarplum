@@ -54,7 +54,7 @@ Guidance for coding agents working on Sugarplum.
   - A change to several repositories is one commit in each, with the same `Refs SugarplumProject/sugarplum#N`. If a push to a submodule fails, don't push the pin.
   - Name issues in full in their files and commit messages (`SugarplumProject/sugarplum#128`). Issues exist only in this repository.
   - Link to their files with web links, because GitHub does not follow relative links into a submodule.
-- **Gitignored (never commit)**: `media/`, `logs/`, `*.pkg`, `*.dmg`, `*.ota.zip`, `*.xwd`, `*.shm`, `*.sock`, `**/target/`, `dist/windowserver/`, `dist/overlays/`, `dist/mach-o/`, `dist/probes/`, `dist/apple-lsd/`, `dist/darling/`, `dist/dyld-cache-probe`, `dist/mldr/`, `dist/logs/`, `dist/*.tar.zst`, `__pycache__/`.
+- **Gitignored (never commit)**: `media/`, `logs/`, `*.pkg`, `*.dmg`, `*.ota.zip`, `*.xwd`, `*.shm`, `*.sock`, `**/target/`, `dist/windowserver/`, `dist/overlays/`, `dist/mach-o/`, `dist/probes/`, `dist/apple-lsd/`, `dist/darling/`, `dist/dyld-cache-probe`, `dist/libdyld-cache-probe.dylib`, `dist/mldr/`, `dist/logs/`, `dist/*.tar.zst`, `__pycache__/`.
 
 ## Build & Verification Workflows
 
@@ -91,8 +91,8 @@ Guidance for coding agents working on Sugarplum.
    - After changing the compositor, also run it with `--check` (Linux Clippy, rustdoc and test binaries) or `--test` (`just test-linux`: the same, then every test binary in a `linux/amd64` container, nonzero exit on a failure); `just check` does not build that crate, but CI does.
 
 4. **Experimental `dyld-cache-probe`**:
-   - Rebuilt via `just build-dyld-probe` ([`scripts/build-dyld-probe.sh`](scripts/build-dyld-probe.sh), which builds the pinned commit of `darling-dyld` in the Darling volumes).
-   - Deploy **only** into the isolated experiment prefix (`$DPREFIX/usr/lib/dyld`), never into `/usr/local/libexec/darling/usr/lib/dyld`.
+   - Rebuilt with its libdyld via `just build-dyld-probe` ([`scripts/build-dyld-probe.sh`](scripts/build-dyld-probe.sh), which builds the pinned commit of `darling-dyld` in the Darling volumes).
+   - Deploy **only** into the isolated experiment prefix (`$DPREFIX/usr/lib/dyld` and `usr/lib/system/libdyld.dylib`), never into `/usr/local/libexec/darling/usr/lib/dyld`.
 
 ## Wayland & IPC / SHM Contract
 

@@ -87,7 +87,6 @@ private=/System/Library/PrivateFrameworks
 images=/System/Library/Frameworks/AppKit.framework/Versions/C/AppKit:$private/RemoteViewServices.framework/Versions/A/RemoteViewServices
 images+=:$(paste -sd: "$probe/calculator-boundary-selection.txt")
 if [[ -n ${SUGARPLUM_HARNESS_LSD_EXTRA_IMAGES:-} ]]; then images+=:$SUGARPLUM_HARNESS_LSD_EXTRA_IMAGES; fi
-# The prefix writes /var/log to var/log, not private/var/log.
 errlog=/var/log/apple-launchservicesd.stderr
 hostlog=$prefix$errlog
 mkdir -p "$prefix/${job%/*}" "$prefix/var/log"
@@ -161,8 +160,10 @@ if [[ $database == 1 ]]; then
     # Big Sur __user_local_dirname(0, 0, ...) on the configured VM.
     # Darwin's vault creation operation returns ENOTSUP on this prefix.
     # Use a private ordinary directory for this isolated test database.
-    vault=$prefix/var/folders/zz/zyxvpxvq6csfxvn_n0000000000000/0/com.apple.LaunchServices.dv
-    [[ $(realpath -m "$vault") == "$vault" ]]
+    vault=$prefix/private/var/folders/zz/zyxvpxvq6csfxvn_n0000000000000/0/com.apple.LaunchServices.dv
+    # No other link may lead out of the prefix.
+    [[ $(realpath -m "$prefix/var") == "$prefix/private/var" && $(realpath -m "$vault") == "$vault" ]] ||
+        { echo "$prefix/var is not a link to private/var, or there is a link in $vault" >&2; exit 1; }
     (umask 077; mkdir -p "$vault")
     discard_old_database "$vault" "$prefix/usr/local/libexec/libapple-db-shim.dylib" \
         "$prefix/System/Library/CoreServices/CoreTypes.bundle/Contents/Info.plist"
