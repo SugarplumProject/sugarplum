@@ -4,7 +4,7 @@
 
 **But** on our Linux development VM, you can log in to Finder and the Dock, launch Calculator and switch between apps.
 
-_Last updated: December 27, 2026._
+_Last updated: December 28, 2026._
 
 ## What is this?
 
@@ -31,7 +31,7 @@ All of this has been checked on one virtual machine running Debian 13.
 - **Dock** shows up, launches Calculator, and brings it back after you switch to Finder.
 - **Menu bar** follows the app you're using, and menu commands work in Finder, TextEdit and Calculator.
 - **Scrolling** works with a mouse wheel and with two fingers on a touchpad. It scrolls what is under the pointer, even in a window behind the one you're using. Turning the wheel faster scrolls further, as on a Mac. We checked it in TextEdit.
-- **High-resolution screens** can show the desktop at 2×. Windows and the menu bar keep their size while text looks sharper.
+- **High-resolution screens** can show the desktop at 2×. Windows and the menu bar keep their size while text looks sharper. In a window on a Linux desktop set to 1.5×, it also has the right size and sharp text.
 - **Eject and Time Machine** appear together in a test session. You can open and close either menu while Finder stays active. The VM shows “No Drives” and “Time Machine Not Configured”. Ejecting a disk and using Time Machine are untested.
 - **Control Center** and **Wi-Fi** open below their icons alongside the clock, Eject and Time Machine in the test session. Click the same icon again to close the panel. Finder keeps its menus and the clock shows the VM’s local time. Changing Linux settings from these panels is untested.
 
@@ -41,7 +41,7 @@ All of this has been checked on one virtual machine running Debian 13.
 - **Older versions of a document.** They are kept only while the document is open. TextEdit warns you when you close it.
 - **Installing it.** Setting it up takes developer work.
 - **Real computers.** The desktop hasn't been tested outside the virtual machine.
-- **Display settings.** You can't yet choose a fractional scale such as 1.5× in the Displays pane.
+- **Display settings.** You can't yet choose a scale in the Displays pane, and the full-screen session only uses whole-number scales, not 1.5×.
 - **Scrolling settings.** The direction is always the Mac's “natural” one, and you can't change it yet. After a flick on a touchpad, the page doesn't keep gliding as it does on a Mac.
 - **Finder icons.** Text files have no visible icon in Finder, and it lists iCloud Drive twice.
 - **Most other apps and system features.** If it isn't listed under "What works today", assume it doesn't.
