@@ -4,8 +4,8 @@
 #     store only if the agent stored the icon of each app after Dock missed it. Either way each service must start once,
 #     announce itself and not crash;
 #  2. sugarplum-vm-dock.sh writes the state of the store that the check reads;
-#  3. runtime/icons.sh turns debug-level os_log on for the services in the prefix of the icons mode, and in the others
-#     only for SUGARPLUM_HARNESS_OS_LOG_DEBUG=1. It inserts the software OpenCL library into the agent, which draws, alone.
+#  3. runtime/icons.sh turns debug-level os_log on for the services only for SUGARPLUM_RUNTIME_OS_LOG_DEBUG=1, which
+#     sugarplum-vm-apple-lsd.sh sets for the icons mode. It inserts the software OpenCL library into the agent, which draws, alone.
 # Needs Bash 5.
 # shellcheck disable=SC2016 # literal text of the runners
 set -Eeuo pipefail
@@ -147,14 +147,11 @@ order=$(grep -oE '\$logs/icon-store.txt|^timeout -k 3 25 darling shell uname' "$
 [[ $order == 'icon-store.txt uname' ]] || fail "the store state is not recorded once, before Darling boots: $order"
 
 # --- 3. the wrappers of the services ----------------------------------------------------------------------------------
-stage=$tmp/home/sugarplum-work/stage
-mkdir -p "$stage/apple-lsd" "$stage/runtime"
-cp "$runtime/os-log.sh" "$stage/runtime/"
-for file in libapple-icons-shim.dylib libapple-icons-cache.dylib system.sb com.apple.iconservicesagent.sb \
-    com.apple.iconservicesd.sb iconservicesagent iconservicesd; do
-    : > "$stage/apple-lsd/$file"
-done
-python3 -I - "$stage/apple-lsd" <<'PY'
+payload=$tmp/payload apple=$tmp/apple
+mkdir -p "$payload/shims" "$apple/daemons"
+: | tee "$payload"/shims/libapple-icons-{shim,cache}.dylib "$apple"/daemons/{system,com.apple.iconservicesagent,com.apple.iconservicesd}.sb \
+    "$apple"/daemons/iconservices{agent,d}
+python3 -I - "$apple/daemons" <<'PY'
 import plistlib, sys
 from pathlib import Path
 for name, more in (("iconservicesd", {"UserName": "_iconservices"}), ("iconservicesagent", {})):
@@ -162,39 +159,47 @@ for name, more in (("iconservicesd", {"UserName": "_iconservices"}), ("iconservi
     job = {"Label": label, "ProgramArguments": ["/System/Library/CoreServices/" + name], **more}
     Path(sys.argv[1], label + ".plist").write_bytes(plistlib.dumps(job))
 PY
-# As sugarplum-vm-apple-lsd.sh writes it with the switch on: its line must not reach the wrappers.
+# As runtime/daemons.sh writes it with the switch on: its line must not reach the wrappers.
 printf '%s\n' 'export DYLD_SHARED_REGION=private' 'export DYLD_INSERT_LIBRARIES=/x.dylib' \
     'export OS_ACTIVITY_MODE=debug' 'exec daemon' > "$tmp/first-wrapper.sh"
-for name in icons dock-launch desktop; do
-    for switch in 0 1; do
-        prefix=$tmp/home/sugarplum-work/prefix-apple-$name
-        rm -rf "$prefix"
-        mkdir -p "$prefix/usr/local/libexec" "$prefix/System/Library/"{CoreServices,LaunchDaemons} "$prefix/var/log"
-        HOME=$tmp/home DPREFIX=$prefix SUGARPLUM_HARNESS_OS_LOG_DEBUG=$switch \
-            bash "$runtime/icons.sh" "$tmp/first-wrapper.sh" || fail "runtime/icons.sh failed for $name"
-        want=$switch
-        if [[ $name == icons ]]; then want=1; fi
-        for job in iconservicesd iconservicesagent; do
-            wrapper=$prefix/usr/local/libexec/$job.sh
-            got=$(grep -cx 'export OS_ACTIVITY_MODE=debug' "$wrapper" || true)
-            [[ $got == "$want" ]] || fail "$job in prefix-apple-$name with the switch at $switch: $got debug lines, not $want"
-            [[ $(head -1 "$wrapper") == 'export DYLD_SHARED_REGION=private' && $(tail -1 "$wrapper") == 'exec "$@"' ]] ||
-                fail "$job's wrapper in prefix-apple-$name is not complete"
-            # What the wrapper gives its service, with an exec that only says it.
-            # shellcheck disable=SC1090,SC2030,SC2034,SC2329 # the wrapper calls exec, and sets its variables in this subshell alone
-            inserted=$(
-                exec() { echo "$DYLD_INSERT_LIBRARIES"; }
-                DARLING_DYLD_CACHE_PROBE_IMAGE=/image
-                set -- "/System/Library/CoreServices/$job"
-                source "$wrapper" 2>/dev/null
-            ) || fail "$job's wrapper in prefix-apple-$name does not run"
-            want_libraries=/usr/lib/libdarling_crash_trace.dylib:/usr/local/libexec/libapple-icons-shim.dylib
-            if [[ $job == iconservicesagent ]]; then
-                want_libraries+=:/usr/local/libexec/libapple-icons-cache.dylib:/usr/lib/libsugarplum-software-opencl.dylib
-            fi
-            [[ $inserted == "$want_libraries" ]] || fail "the libraries of $job in prefix-apple-$name: $inserted"
-            if grep -qE '/x\.dylib|exec daemon' "$wrapper"; then fail "$job's wrapper has lines of the first wrapper that it must drop"; fi
-        done
+prefix=$tmp/prefix
+for switch in 0 1; do
+    rm -rf "$prefix"
+    mkdir -p "$prefix/usr/local/libexec" "$prefix/System/Library/"{CoreServices,LaunchDaemons} "$prefix/var/log"
+    SUGARPLUM_RUNTIME_PAYLOAD=$payload SUGARPLUM_RUNTIME_APPLE=$apple SUGARPLUM_RUNTIME_OS_LOG_DEBUG=$switch \
+        bash "$runtime/icons.sh" "$prefix" "$tmp/first-wrapper.sh" || fail "runtime/icons.sh failed with the switch at $switch"
+    for job in iconservicesd iconservicesagent; do
+        wrapper=$prefix/usr/local/libexec/$job.sh
+        got=$(grep -cx 'export OS_ACTIVITY_MODE=debug' "$wrapper" || true)
+        [[ $got == "$switch" ]] || fail "$job with the switch at $switch: $got debug lines"
+        [[ $(head -1 "$wrapper") == 'export DYLD_SHARED_REGION=private' && $(tail -1 "$wrapper") == 'exec "$@"' ]] ||
+            fail "$job's wrapper is not complete"
+        # What the wrapper gives its service, with an exec that only says it.
+        # shellcheck disable=SC1090,SC2030,SC2034,SC2329 # the wrapper calls exec, and sets its variables in this subshell alone
+        inserted=$(
+            exec() { echo "$DYLD_INSERT_LIBRARIES"; }
+            DARLING_DYLD_CACHE_PROBE_IMAGE=/image
+            set -- "/System/Library/CoreServices/$job"
+            source "$wrapper" 2>/dev/null
+        ) || fail "$job's wrapper does not run"
+        want_libraries=/usr/lib/libdarling_crash_trace.dylib:/usr/local/libexec/libapple-icons-shim.dylib
+        if [[ $job == iconservicesagent ]]; then
+            want_libraries+=:/usr/local/libexec/libapple-icons-cache.dylib:/usr/lib/libsugarplum-software-opencl.dylib
+        fi
+        [[ $inserted == "$want_libraries" ]] || fail "the libraries of $job: $inserted"
+        if grep -qE '/x\.dylib|exec daemon' "$wrapper"; then fail "$job's wrapper has lines of the first wrapper that it must drop"; fi
     done
 done
+# What sugarplum-vm-apple-lsd.sh installs in each mode, by its own lines, and whether the services then log debug messages.
+installed() { # MODE [SWITCH]
+    (
+        export prefix=/p SUGARPLUM_RUNTIME_OS_LOG_DEBUG=${2:-0}
+        for step in icons apps desktop; do eval "daemons_install_$step() { echo \"$step:\$SUGARPLUM_RUNTIME_OS_LOG_DEBUG\"; }"; done
+        set -- "$1"
+        eval "$(sed -n '/^    case \$1 in$/,/^    esac$/p' "$here/sugarplum-vm-apple-lsd.sh")"
+    ) | xargs
+}
+[[ $(installed icons) == 'icons:1 apps:0' ]] || fail "the icons mode installs: $(installed icons)"
+[[ $(installed dock-launch) == desktop:0 && $(installed dock-launch 1) == desktop:1 ]] || fail "dock-launch installs: $(installed dock-launch)"
+[[ $(installed db) == apps:0 && $(installed bundles) == apps:0 && -z $(installed finder) ]] || fail 'another mode installs the wrong things'
 echo 'icons: ok'

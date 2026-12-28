@@ -4,14 +4,16 @@ set -euo pipefail
 umask 077
 work=$HOME/sugarplum-work
 stage=$work/stage
+# shellcheck source=harness/tests/sugarplum-vm-runtime.sh
+source "$stage/sugarplum-vm-runtime.sh"
 export DPREFIX=$work/prefix-finder-diag
 # shellcheck source=runtime/prefix.sh
-source "$stage/runtime/prefix.sh"
+source "$payload/runtime/prefix.sh"
 aqua_prefix_ensure finder "$DPREFIX"
 test -x "$stage/finder-services-probe"
 images=/System/Library/Frameworks/AppKit.framework/Versions/C/AppKit:/System/Library/PrivateFrameworks/RemoteViewServices.framework/Versions/A/RemoteViewServices
-images+=:$(paste -sd: "$stage/dist/experiments/big-sur-cache/calculator-boundary-selection.txt")
-images+=:$(paste -sd: "$stage/finder-images.txt")
+images+=:$(paste -sd: "$payload/images/calculator-boundary-selection.txt")
+images+=:$(paste -sd: "$payload/images/finder-images.txt")
 stock=/usr/local/libexec/darling/usr/lib/dyld
 before=$(stat -c %y "$stock")
 log=$(mktemp "$work/logs/finder-services-$(date +%Y%m%d-%H%M%S).XXXXXX")

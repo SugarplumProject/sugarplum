@@ -57,9 +57,13 @@ echo x >"$tmp/tmp/sugarplum/surfaces/1-1.shm"
 bash "$here/sugarplum-vm-gc.sh" >/dev/null
 kept logs/dock-20200101-000000.aaaaaa prefix-apple-lsd stage/darling.tar.zst
 
-echo 'darlingserver /x 1000' >"$tmp/ps"
-rc=0; bash "$here/sugarplum-vm-gc.sh" --apply >/dev/null 2>&1 || rc=$?
-[[ $rc == 3 ]] || fail "busy VM exit status $rc"
+# The desktop session's scripts count too.
+for process in 'darlingserver /x 1000' 'bash /home/u/sugarplum-work/stage/sugarplum-vm-dock.sh' 'bash /opt/sugarplum/payload/runtime/desktop.sh /l' \
+    'python3 /opt/sugarplum/payload/runtime/keyboard-layout.py us /p' '/bin/bash /usr/local/bin/sugarplum-session'; do
+    echo "$process" >"$tmp/ps"
+    rc=0; bash "$here/sugarplum-vm-gc.sh" --apply >/dev/null 2>&1 || rc=$?
+    [[ $rc == 3 ]] || fail "with '$process' the exit status is $rc"
+done
 kept prefix-apple-lsd prefix-apple-desktop/var/log/libtrace_messages.log
 
 echo 'bash -c bash sugarplum-vm-gc.sh --apply' >"$tmp/ps"

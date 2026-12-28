@@ -1,14 +1,15 @@
 #!/usr/bin/env bash
-# SDDM desktop clients: runtime/desktop.sh LOGDIR SOCKET COMPOSITOR_PID KEYBOARD_LAYOUT. The parent stops this supervisor
+# The clients of the desktop session: desktop.sh LOGDIR SOCKET COMPOSITOR_PID KEYBOARD_LAYOUT. The launcher stops this supervisor
 # before shutting down Darling, and then removes the Mach relay that is installed here. Dock, Finder, and Calculator, which
 # RunningBoard starts, are on Apple's own SkyLight.
-# shellcheck disable=SC2154 # selection comes from runtime/apps.sh
+# shellcheck disable=SC2154 # selection comes from apps.sh
 set -Eeuo pipefail
-work=$HOME/sugarplum-work
-stage=$work/stage
+# shellcheck source=runtime/paths.sh
+source "${BASH_SOURCE[0]%/*}/paths.sh"
+export DPREFIX=$SUGARPLUM_RUNTIME_PREFIX
 logs=$1 sock=$2 ws=$3 keyboard_layout=$4
-probe=$stage/dist/experiments/big-sur-cache
-[[ $DPREFIX == "$work/prefix-apple-desktop" && ! -L $DPREFIX ]]
+images=$SUGARPLUM_RUNTIME_PAYLOAD/images
+[[ ! -L $DPREFIX ]]
 trap 'kill -TERM "$ws" 2>/dev/null || true' ERR
 trap 'exit 0' TERM HUP INT
 for ((i=0; i<150; i++)); do
@@ -17,28 +18,26 @@ for ((i=0; i<150; i++)); do
 done
 test -S "$sock"
 test -s "$DPREFIX/usr/local/libexec/sugarplum-runningboardd"
-dsmos_key=$(< "$work/secrets/dsmos-key")
+dsmos_key=$(< "$SUGARPLUM_RUNTIME_KEY")
 test "${#dsmos_key}" = 64
-source "$stage/runtime/apps.sh"
-# shellcheck source=harness/tests/sugarplum-vm-relay.sh
-source "$stage/sugarplum-vm-relay.sh"
-# shellcheck source=harness/tests/sugarplum-vm-apple-skylight.sh
-source "$stage/sugarplum-vm-apple-skylight.sh"
-source "$stage/runtime/dock-setup.sh"
-# The apps' layout, and the relay with launchservicesd's images, as in sugarplum-vm-dock.sh. launchd loads the relay's job as
+# shellcheck source=runtime/relay.sh
+source "${BASH_SOURCE[0]%/*}/relay.sh"
+# shellcheck source=runtime/dock-setup.sh
+source "${BASH_SOURCE[0]%/*}/dock-setup.sh"
+# The apps' layout, and the relay with launchservicesd's images. launchd loads the relay's job as
 # Darling boots, and it connects to the compositor then.
 apple_skylight_keyboard_layout "$keyboard_layout"
-relay_install "$DPREFIX" "$sock" "$logs/mach-relay.log" "$(paste -sd: "$probe/calculator-boundary-selection.txt")"
+relay_install "$DPREFIX" "$sock" "$logs/mach-relay.log" "$(paste -sd: "$images/calculator-boundary-selection.txt")"
 timeout -k 3 25 darling shell uname -a </dev/null
 version=/System/Library/CoreServices/SystemVersion.plist
-timeout -k 2 10 darling shell /bin/cp -f "/Volumes/SystemRoot$probe/overlays$version" "$version" </dev/null
+timeout -k 2 10 darling shell /bin/cp -f "/Volumes/SystemRoot$SUGARPLUM_RUNTIME_PAYLOAD/overlays$version" "$version" </dev/null
 timeout -k 2 10 darling shell sw_vers </dev/null | tee "$logs/version.log"
 grep -Eq '^BuildVersion:[[:space:]]+20G1443$' "$logs/version.log"
 # `false` and not `exit`, for the ERR trap to end the session.
 relay_wait "$logs/mach-relay.log" || { echo 'the Mach relay did not start (see relay-launchd.log): ending the session' >&2; false; }
 
-finder_images="$selection:$(paste -sd: "$stage/finder-images.txt")"
-start_desktop_client Dock "$finder_images:$(paste -sd: "$stage/dock-images.txt"):$apple_skylight" \
+finder_images="$selection:$(paste -sd: "$images/finder-images.txt")"
+start_desktop_client Dock "$finder_images:$(paste -sd: "$images/dock-images.txt"):$apple_skylight" \
     :/usr/local/libexec/libapple-icons-cache.dylib:/usr/local/libexec/libapple-dock-prefs-shim.dylib
 start_desktop_client Finder "$finder_images:$apple_skylight" '' -QuitMenuItem YES
 wait

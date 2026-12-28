@@ -3,7 +3,7 @@
 # sugarplum-vm-desktop-test.sh sources it too, for menu_launch and the pixel checks it brings (sugarplum-vm-pixels.sh).
 # shellcheck disable=SC2154,SC2034
 # shellcheck source=runtime/apps.sh
-source "$stage/runtime/apps.sh"
+source "$payload/runtime/apps.sh"
 # shellcheck source=harness/sugarplum-vm-readiness.sh
 source "$stage/sugarplum-vm-readiness.sh"
 # shellcheck source=harness/tests/sugarplum-vm-pixels.sh

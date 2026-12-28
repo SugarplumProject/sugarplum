@@ -5,7 +5,7 @@
 #    shared cache. The runtime settings are those of
 #    the Calculator runners (private shared region, the Calculator image list, the crash tracer) plus $apple_skylight of
 #    sugarplum-vm-apple-skylight.sh in the image list: SkyLight and what it needs that list lacks;
-#  - a LaunchDaemon plist runs stage/sugarplum-mach-relay with MachServices com.apple.windowserver.active (the names in
+#  - a LaunchDaemon plist runs stage/payload/bin/sugarplum-mach-relay with MachServices com.apple.windowserver.active (the names in
 #    SERVICE_NAMES of rust/crates/mach-relay/src/relay.rs; add com.apple.windowserver to both if a run shows the client looks it up);
 #  - sugarplum-windowserver starts as in the other runners (SUGARPLUM_HARNESS_BACKEND=drm: vt8 under seatd, with the VT
 #    restored by sugarplum-vm-vt.sh on every exit path);
@@ -26,7 +26,8 @@ set -Eeuo pipefail
 umask 077
 work=$HOME/sugarplum-work
 stage=$work/stage
-probe_dir=$stage/dist/experiments/big-sur-cache
+# shellcheck source=harness/tests/sugarplum-vm-runtime.sh
+source "$stage/sugarplum-vm-runtime.sh"
 windowserver=${SUGARPLUM_HARNESS_WINDOWSERVER_BIN:-$work/bin/sugarplum-windowserver}
 stock=/usr/local/libexec/darling/usr/lib/dyld
 logs=$(mktemp -d "$work/logs/mach-relay-$(date +%Y%m%d-%H%M%S).XXXXXX")
@@ -41,7 +42,7 @@ exec > >(tee "$logs/harness.log") 2>&1
 # shellcheck source=harness/tests/sugarplum-vm-backend.sh
 source "$stage/sugarplum-vm-backend.sh"
 # shellcheck source=runtime/prefix.sh
-source "$stage/runtime/prefix.sh"
+source "$payload/runtime/prefix.sh"
 # shellcheck source=harness/tests/sugarplum-vm-relay.sh
 source "$stage/sugarplum-vm-relay.sh"
 # shellcheck source=harness/tests/sugarplum-vm-apple-skylight.sh
@@ -82,7 +83,7 @@ trap 'exit 129' HUP
 trap 'exit 130' INT
 trap 'exit 143' TERM
 
-for file in sugarplum-mach-relay skylight-client-probe; do
+for file in payload/bin/sugarplum-mach-relay skylight-client-probe; do
     [[ -s $stage/$file ]] || { echo "Missing $file. Run it through just vm-test." >&2; exit 1; }
 done
 [[ -x $windowserver ]] || { echo "Missing $windowserver. Run it through just vm-test." >&2; exit 1; }
@@ -93,6 +94,7 @@ timeout -k 2 10 darling shutdown </dev/null >/dev/null 2>&1 || true
 
 # The relay job. The environment points it at the compositor's socket and a log file in this run's directory.
 relay_install "$DPREFIX" "$sock" "$logs/mach-relay.log"
+install -D -m 0755 "$stage/skylight-client-probe" "$DPREFIX/usr/local/bin/skylight-client-probe"
 
 # The nested compositor needs KDE's Wayland session (ssh has none of this in its environment).
 XDG_RUNTIME_DIR=/run/user/$(id -u)
@@ -122,7 +124,7 @@ log "relay_up=$relay_up"
 aqua_check_binaries "$ws_pid" "$DPREFIX"
 
 # Apple's SkyLight, from the Big Sur cache.
-images=$(paste -sd: "$probe_dir/calculator-boundary-selection.txt"):$apple_skylight
+images=$(paste -sd: "$payload/images/calculator-boundary-selection.txt"):$apple_skylight
 probe_rc=0
 timeout -k 5 150 darling shell /usr/bin/env DYLD_SHARED_REGION=private "DYLD_SHARED_CACHE_DIR=/Volumes/SystemRoot$work/media/dyld" \
     "DARLING_DYLD_CACHE_PROBE_IMAGE=$images" OBJC_DISABLE_PREOPTIMIZATION=YES \

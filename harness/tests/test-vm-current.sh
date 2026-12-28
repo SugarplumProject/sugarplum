@@ -25,9 +25,9 @@ cp "$here/sugarplum-vm-binaries.sh" "$r/harness/tests/"
 printf '%s\n' SUGARPLUM_HARNESS_DEBIAN_VM_USER=tester "SUGARPLUM_HARNESS_DEBIAN_VM_PASSWORD=\"a pass'word\"" SUGARPLUM_HARNESS_DEBIAN_VM_PORT=1 > "$r/.env"
 echo 'one' > "$r/rust/crates/ws/src/main.rs"
 for f in rust/{Cargo.toml,Cargo.lock,flake.nix,flake.lock} compat/build-lib.sh compat/src/a.c compat/shims/a.c harness/probes/a.c \
-    harness/tests/sugarplum-vm-a.gdb harness/tests/sugarplum-vm-a.py runtime/{a.sh,a.py} runtime/session/sugarplum-session.sh \
+    harness/tests/sugarplum-vm-a.gdb harness/tests/sugarplum-vm-a.py runtime/{a.sh,paths.sh,a.py} runtime/session/sugarplum-session.sh \
     runtime/session/sddm/sugarplum.desktop runtime/session/sddm/sugarplum-sddm.conf harness/macos-probe/a.c \
-    config/cache-allowlists/{dock-images,calculator-boundary-selection}.txt docs/a.md; do echo "$f" > "$r/$f"; done
+    config/cache-allowlists/{dock-images,finder-images,systemuiserver-images,controlcenter-images,calculator-boundary-selection}.txt docs/a.md; do echo "$f" > "$r/$f"; done
 # Each build logs its name, does what the file $T/hook says, and writes what it was built from.
 cat > "$T/build-lib.sh" <<'SH'
 set -e
@@ -84,6 +84,7 @@ for d in "$r/rust" "$r/compat"; do
 done
 tar --zstd -C "$T/vmroot" -cf "$r/dist/$darling.tar.zst" usr
 printf 'commit: %s\nupstream: %s\n' "$pin1" "$pin2" > "$r/dist/$darling.manifest.txt"
+echo "archive-hash  $darling.tar.zst" > "$r/dist/$darling.tar.zst.sha256"
 
 # --- the fake VM ----------------------------------------------------------------------------------------------------
 vm=$T/vm
@@ -125,8 +126,8 @@ work=$HOME/sugarplum-work stage=$HOME/sugarplum-work/stage logs=$HOME/logs prefi
 aqua_binaries_proc=$HOME/proc
 mkdir -p "$logs" "$prefix/usr/lib" "$HOME/proc/7"
 source "$stage/sugarplum-vm-binaries.sh"
-cp "$stage/bootstrap/overlays/usr/lib/libsugarplum-layer-readback.dylib" "$prefix/usr/lib/"
-cp "$stage/dist/experiments/big-sur-cache/dyld-cache-probe" "$prefix/usr/lib/dyld"
+cp "$stage/payload/overlays/usr/lib/libsugarplum-layer-readback.dylib" "$prefix/usr/lib/"
+cp "$stage/payload/darling/dyld-cache-probe" "$prefix/usr/lib/dyld"
 cp "$(cat "$T/running" 2>/dev/null || echo "${SUGARPLUM_HARNESS_WINDOWSERVER_BIN:-$work/bin/sugarplum-windowserver}")" "$HOME/proc/7/exe"
 eval "$(cat "$T/hook-runner" 2>/dev/null)"
 aqua_check_binaries 7 "$prefix"
@@ -244,8 +245,8 @@ strays=(System/Library/PrivateFrameworks/SkyLight.framework/Versions/A/SkyLight 
 for f in "${strays[@]}"; do mkdir -p "$r/dist/overlays/${f%/*}"; echo old > "$r/dist/overlays/$f"; done
 vm_test
 ran && [[ $(builds) == overlays && ! -e $r/dist/overlays/${strays[0]} && ! -e $r/dist/overlays/${strays[1]} && \
-    ! -e $vm/sugarplum-work/stage/bootstrap/overlays/${strays[0]} ]] || fail "a library in dist/ that is not built any more: built '$(builds)', staged '$(staged)'"
-cmp -s "$r/dist/mach-o/libsugarplum-layer-readback.dylib" "$vm/sugarplum-work/stage/bootstrap/overlays/usr/lib/libsugarplum-layer-readback.dylib" \
+    ! -e $vm/sugarplum-work/stage/payload/overlays/${strays[0]} ]] || fail "a library in dist/ that is not built any more: built '$(builds)', staged '$(staged)'"
+cmp -s "$r/dist/mach-o/libsugarplum-layer-readback.dylib" "$vm/sugarplum-work/stage/payload/overlays/usr/lib/libsugarplum-layer-readback.dylib" \
     || fail 'the readback library on the VM is not the one in dist/mach-o'
 
 # Each source rebuilds only what is made from it.
@@ -294,13 +295,23 @@ ran && [[ $(cat "$ws") == *four* && $(cat "$ws") != *again* ]] || fail 'the run 
 echo stale > "$ws"
 vm_test
 ran && [[ -z $(builds) && $(staged) == sugarplum-windowserver && $(cat "$ws") == *four* ]] || fail "a stale compositor on the VM: staged '$(staged)'"
-rm "$vm/sugarplum-work/stage/sugarplum-mach-relay"
+rm "$vm/sugarplum-work/stage/payload/bin/sugarplum-mach-relay"
 echo x > "$vm/sugarplum-work/stage/vm-askpass.sh"
 vm_test
 ran && [[ $(staged) == sugarplum-mach-relay ]] && sh "$vm/sugarplum-work/stage/vm-askpass.sh" | grep -q word || fail "a missing file on the VM: staged '$(staged)'"
-echo old > "$vm/sugarplum-work/stage/bootstrap/overlays/usr/lib/libgone.dylib"
+echo old > "$vm/sugarplum-work/stage/payload/overlays/usr/lib/libgone.dylib"
 vm_test
-ran && [[ ! -e $vm/sugarplum-work/stage/bootstrap/overlays/usr/lib/libgone.dylib ]] || fail 'an overlay that is not built any more is still on the VM'
+ran && [[ ! -e $vm/sugarplum-work/stage/payload/overlays/usr/lib/libgone.dylib ]] || fail 'an overlay that is not built any more is still on the VM'
+# Apple's files and ours are kept apart, by a list that names each: one that is not in it stops the run.
+for f in stage/payload/shims/RunningBoard media/daemons/{launchservicesd,lsd,filecoordinationd,iconservicesd} stage/apple-lsd/apple-lsd-list; do
+    [[ -s $vm/sugarplum-work/$f ]] || fail "$f is not on the VM"
+done
+[[ $(ls "$vm/sugarplum-work/stage/payload/shims") == RunningBoard ]] || fail "among our libraries: $(ls "$vm/sugarplum-work/stage/payload/shims")"
+grep -q '^archive-hash ' "$vm/sugarplum-work/stage/payload/darling-archive.sha256" || fail 'the payload does not name the Darling archive'
+echo new > "$r/dist/apple-lsd/icons/com.apple.new.plist"
+vm_test
+stopped && said 'dist/apple-lsd has com.apple.new.plist, which' || fail 'a file that is neither known as Apple'"'"'s nor as ours was staged'
+rm "$r/dist/apple-lsd/icons/com.apple.new.plist"
 mv "$r/runtime/session/sddm/sugarplum.desktop" "$T/"
 vm_test
 stopped && said 'sugarplum.desktop is missing' || fail 'a missing file did not stop the test'
@@ -331,9 +342,9 @@ echo 'mkdir -p "$prefix/a/b"; echo old > "$prefix/a/b/RunningBoard"' > "$T/hook-
 vm_test
 refused && said "$vm/prefix/a/b/RunningBoard" || fail 'a stale file in the prefix passed'
 rm -r "$vm/prefix"
-echo 'echo old > "$stage/apple-lsd/RunningBoard"' > "$T/hook-runner"
+echo 'echo old > "$stage/payload/shims/RunningBoard"' > "$T/hook-runner"
 vm_test
-refused && said 'sugarplum-work/stage/apple-lsd/RunningBoard: FAILED' || fail 'a staged file changed before the run passed'
+refused && said 'sugarplum-work/stage/payload/shims/RunningBoard: FAILED' || fail 'a staged file changed before the run passed'
 echo 'echo "# another run" >> "$stage/manifest.sha256"' > "$T/hook-runner"
 vm_test
 refused && said 'the manifest is not the one just vm-test staged' || fail 'another manifest passed'
@@ -400,11 +411,12 @@ for f in "$here"/sugarplum-vm-*.sh; do
         grep -q '^ *\(logs=[^ ]* \)\{0,1\}aqua_check_binaries ' "$f" || fail "${f##*/} starts the compositor without aqua_check_binaries"
     fi
 done
-# A script that a runner or a runtime script sources or runs from the stage exists here under that name, so vm_file_table, which
+# A script that a runner or a runtime script sources or runs exists here under that name, so vm_file_table, which
 # stages every harness/tests/sugarplum-vm-* and runtime/*, has it.
-for f in $(grep -ohE '\$\{?stage(:-[^}]*)?\}?/(sugarplum-vm-|runtime/)[a-z0-9-]+\.(sh|py|gdb)' "$here"/sugarplum-vm-*.sh "$repo"/runtime/*.sh |
-    sed -E 's/.*(sugarplum-vm-|runtime)/\1/' | sort -u); do
+if grep -n '\$stage/runtime/' "$here"/sugarplum-vm-*.sh; then fail 'a runner looks for runtime/ outside the payload'; fi
+for f in $(grep -ohE '(\$(stage|payload)/(sugarplum-vm-|runtime/)[a-z0-9-]+|\$\{BASH_SOURCE\[0\]%/\*\}/[a-z-]+)\.(sh|py|gdb)' "$here"/sugarplum-vm-*.sh "$repo"/runtime/*.sh |
+    sed -E 's/^\$\{BASH_SOURCE\[0\]%\/\*\}/runtime/; s/.*(sugarplum-vm-|runtime\/)/\1/' | sort -u); do
     if [[ $f == runtime/* ]]; then file=$repo/$f; else file=$here/$f; fi
-    [[ -s $file ]] || fail "a runner uses \$stage/$f, which is not in harness/tests or runtime"
+    [[ -s $file ]] || fail "a runner or a runtime script uses $f, which is not in harness/tests or runtime"
 done
 echo 'vm-current: ok'

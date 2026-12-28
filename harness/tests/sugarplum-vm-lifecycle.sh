@@ -3,7 +3,7 @@
 # launchservicesd open across normal quits, a forced exit and a final relaunch.
 # shellcheck disable=SC2154,SC2034
 # shellcheck source=runtime/apps.sh
-source "$stage/runtime/apps.sh"
+source "$payload/runtime/apps.sh"
 # shellcheck source=harness/sugarplum-vm-input.sh
 source "$stage/sugarplum-vm-input.sh"
 # shellcheck source=harness/sugarplum-vm-readiness.sh

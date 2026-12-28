@@ -1,13 +1,18 @@
 #!/usr/bin/env bash
-# Shared persistent tile and RunningBoard child environment. Source before prefix boot.
-# The apps RunningBoard starts are on Apple's SkyLight: the caller supplies logs, sock and work, has
-# sugarplum-vm-apple-skylight.sh sourced, and has the Mach relay running before the first one starts. Calculator's logs are in
-# $logs/calculator. Both callers have the LaunchServices database, so the apps also get its library, as database_setup in
-# runtime/apps.sh gives it to the others (the Dock runner sources that later). RunningBoard appends to app.log, so a second Calculator of the same run is in there too.
+# Sourced before Darling boots: writes the Dock's preferences, with one tile, and the environment in which RunningBoard starts
+# apps, for the user who runs this. Those apps are on Apple's SkyLight: the Mach relay has to run before the first one starts.
+# The caller supplies DPREFIX, logs and sock. dock_magnify=1 gives a Dock that magnifies its tiles.
+# Calculator's logs are in $logs/calculator. RunningBoard appends to app.log, so a second Calculator of the same session is in
+# there too. The prefix has the LaunchServices database, so the apps also get its library, as database_setup in apps.sh gives it
+# to the others.
 # shellcheck disable=SC2154
-prefs=$DPREFIX/Users/alp/Library/Preferences
+# shellcheck source=runtime/apps.sh
+source "${BASH_SOURCE[0]%/*}/apps.sh"
+# shellcheck source=runtime/skylight.sh
+source "${BASH_SOURCE[0]%/*}/skylight.sh"
+prefs=$DPREFIX/Users/$(id -un)/Library/Preferences
 mkdir -p "$prefs"
-python3 -I - "$prefs/com.apple.dock.plist" "${SUGARPLUM_HARNESS_DOCK_SWEEP:-}" <<'PY'
+python3 -I - "$prefs/com.apple.dock.plist" "${dock_magnify:-}" <<'PY'
 import plistlib, sys
 plist = {
     "persistent-apps": [
@@ -34,25 +39,22 @@ with open(sys.argv[1], "wb") as f:
     plistlib.dump(plist, f)
 PY
 mkdir -p "$DPREFIX/var/db" "$logs/calculator"
-rbs_images="/System/Library/PrivateFrameworks/Calculate.framework/Versions/A/Calculate:/System/Library/PrivateFrameworks/OAuth.framework/Versions/A/OAuth:/System/Library/Frameworks/AppKit.framework/Versions/C/AppKit:/System/Library/PrivateFrameworks/RemoteViewServices.framework/Versions/A/RemoteViewServices:/usr/lib/libFosl_dynamic.dylib:$(paste -sd: "$stage/dist/experiments/big-sur-cache/calculator-boundary-selection.txt"):$apple_skylight"
+readback_setup "$logs/calculator"
 cat > "$DPREFIX/var/db/sugarplum-runningboard.env" <<EOF
-HOME=/Users/alp
-USER=alp
-LOGNAME=alp
+HOME=/Users/$(id -un)
+USER=$(id -un)
+LOGNAME=$(id -un)
 PATH=/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin
 STUB_VERBOSE=1
-SUGARPLUM_LOG=info,${SUGARPLUM_HARNESS_APP_LOG:-sugarplum_layer_readback=debug}
-SUGARPLUM_LAYER_READBACK_SOCKET=/Volumes/SystemRoot$sock
-SUGARPLUM_LAYER_READBACK_LOG_FILE=/Volumes/SystemRoot$logs/calculator/layer-readback.log
+SUGARPLUM_LOG=info,${SUGARPLUM_RUNTIME_APP_LOG:-sugarplum_layer_readback=debug}
+$(printf '%s\n' "${readback_env[@]}")
 SUGARPLUM_RBS_CHILD_LOG=/Volumes/SystemRoot$logs/calculator/app.log
 DYLD_PRINT_LIBRARIES=1
 DYLD_SHARED_REGION=private
-DYLD_SHARED_CACHE_DIR=/Volumes/SystemRoot$work/media/dyld
-DARLING_DYLD_CACHE_PROBE_IMAGE=$rbs_images
+DYLD_SHARED_CACHE_DIR=/Volumes/SystemRoot$SUGARPLUM_RUNTIME_APPLE/dyld
+DARLING_DYLD_CACHE_PROBE_IMAGE=$calc:$apple_skylight
 OBJC_DISABLE_PREOPTIMIZATION=YES
-DYLD_INSERT_LIBRARIES=/usr/lib/libdarling_crash_trace.dylib:/usr/lib/libaqua-app-metadata-test.dylib:/usr/local/libexec/libapple-db-shim.dylib:/usr/lib/libsugarplum-layer-readback.dylib:/usr/lib/libsugarplum-preference-access.dylib:/usr/lib/libsugarplum-mounted-volumes.dylib:/usr/lib/libsugarplum-software-opencl.dylib:/usr/lib/libsugarplum-system-gaps.dylib
+DYLD_INSERT_LIBRARIES=/usr/lib/libdarling_crash_trace.dylib:/usr/lib/libaqua-app-metadata-test.dylib:/usr/local/libexec/libapple-db-shim.dylib$readback_inserts
 EOF
-# shellcheck source=runtime/os-log.sh
-source "$stage/runtime/os-log.sh"
 if ((${#os_log_env[@]})); then printf '%s\n' "${os_log_env[@]}" >> "$DPREFIX/var/db/sugarplum-runningboard.env"; fi
 chmod 644 "$DPREFIX/var/db/sugarplum-runningboard.env"

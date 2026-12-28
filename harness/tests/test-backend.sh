@@ -5,12 +5,15 @@ set -Eeuo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
-mkdir "$tmp/bin" "$tmp/logs" "$tmp/stage"
+mkdir -p "$tmp/bin" "$tmp/logs" "$tmp/stage/payload"
 # The runners and what they share with the session, as they are staged.
-ln -s "$here"/sugarplum-vm-* "$here/../../runtime" "$tmp/stage/"
+ln -s "$here"/sugarplum-vm-* "$tmp/stage/"
+ln -s "$here/../../runtime" "$tmp/stage/payload/runtime"
+ln -s "$here/../../config/cache-allowlists" "$tmp/stage/payload/images"
 stage=$tmp/stage
+payload=$stage/payload
 logs=$tmp/logs
-export stage logs SUDO_ASKPASS=/bin/true
+export stage logs SUGARPLUM_RUNTIME_PAYLOAD=$payload SUDO_ASKPASS=/bin/true
 fail() { echo "FAIL: $*" >&2; exit 1; }
 
 cat > "$tmp/bin/spectacle" <<'STUB'
@@ -86,7 +89,6 @@ echo "ok desktop snapshots"
 
 # Use the same point rectangles for both supported desktop screenshot sizes.
 (
-    export probe="$here/../../config/cache-allowlists"
     # shellcheck source=harness/tests/sugarplum-vm-menus.sh
     source "$stage/sugarplum-vm-menus.sh"
     timeout() { printf '%s' "$mock_dimensions"; }
@@ -103,7 +105,6 @@ echo "ok desktop crops"
 # After TextEdit closes, Calculator comes to the front and has nothing to redraw: check_front takes its ordering for a sign
 # there, and a new frame of the window elsewhere. The lines before the step do not count.
 (
-    export probe="$here/../../config/cache-allowlists"
     # shellcheck source=harness/tests/sugarplum-vm-menus.sh
     source "$stage/sugarplum-vm-menus.sh"
     logs=$tmp/front; mkdir "$logs"
@@ -128,7 +129,6 @@ echo "ok menus front"
 # hash, or is counted once with SUGARPLUM_HARNESS_PIXEL_REPORT=1.
 # shellcheck disable=SC2154 # $pixel_mismatches comes from sugarplum-vm-pixels.sh
 (
-    export probe="$here/../../config/cache-allowlists"
     # shellcheck source=harness/tests/sugarplum-vm-menus.sh
     source "$stage/sugarplum-vm-menus.sh"
     logs=$tmp/result; mkdir "$logs"

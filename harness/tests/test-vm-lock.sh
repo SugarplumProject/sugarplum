@@ -394,6 +394,17 @@ hand_and_down() {
     ((status == 0)) || fail 'the desktop session blocks'
     touch "$T/finish"
     finished first
+    # What changes a prefix is one, also without the runner that started it.
+    for script in prefix icons; do
+        { echo 'echo changing >> "$T/events"'; cat "$vm/runtime/desktop.sh"; } > "$vm/runtime/$script.sh"
+        reset talking
+        start first "$a/harness/vm/vm-ssh.sh" "bash ~/runtime/$script.sh by-hand"
+        until_true 60 "runtime/$script.sh" happened '^changing'
+        run "$b/harness/vm/vm-run.sh" true
+        ((status == 1)) && said out "runtime/$script.sh by-hand" || fail "runtime/$script.sh does not block: status $status"
+        touch "$T/finish"
+        finished first
+    done
 
     begin talking
     echo $$ > "$T/qemu/qemu.pid"

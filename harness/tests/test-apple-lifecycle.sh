@@ -7,9 +7,13 @@ logs=$probe
 stage=$probe/stage
 trap 'rm -rf "$probe"' EXIT
 # The runners and what they share with the session, as they are staged.
-mkdir "$stage"
-ln -s "$here"/sugarplum-vm-* "$here/../../runtime" "$stage/"
-touch "$probe/calculator-boundary-selection.txt"
+mkdir -p "$stage/payload"
+ln -s "$here"/sugarplum-vm-* "$stage/"
+ln -s "$here/../../runtime" "$stage/payload/runtime"
+ln -s "$here/../../config/cache-allowlists" "$stage/payload/images"
+HOME=$probe
+# shellcheck source=harness/tests/sugarplum-vm-runtime.sh
+source "$stage/sugarplum-vm-runtime.sh"
 # shellcheck source=harness/sugarplum-vm-lifecycle.sh
 source "$stage/sugarplum-vm-lifecycle.sh"
 dock_pid=85

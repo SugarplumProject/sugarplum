@@ -98,7 +98,7 @@ aqua_binaries_report() {
 # `sha256 name` for each binary of ours in the manifest, with the name it has in a prefix. The tracer is left out: a run that
 # uses it installs it later, when it launches an app.
 aqua_binaries_staged() {
-    sed -n 's|^\([0-9a-f]\{64\}\)  sugarplum-work/stage/\(.*/\)\{0,1\}\([^/]*\)$|\1 \3|p' "$1" |
+    sed -nE 's#^([0-9a-f]{64})  sugarplum-work/(stage|media/daemons)/(.*/)?([^/]*)$#\1 \4#p' "$1" |
         sed 's/ dyld-cache-probe$/ dyld/; s/ libdyld-cache-probe\.dylib$/ libdyld.dylib/; s/ iokitd-patched$/ iokitd/' |
-        grep -vE '\.(sh|py|gdb|txt|plist|sb|conf|desktop)$| libsugarplum-trace\.dylib$| sugarplum-windowserver$'
+        grep -vE '\.(sh|py|gdb|txt|plist|sb|conf|desktop|sha256)$| libsugarplum-trace\.dylib$| sugarplum-windowserver$'
 }

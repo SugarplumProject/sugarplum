@@ -1,32 +1,35 @@
 #!/usr/bin/env bash
-# SDDM Wayland session launcher. Install as /usr/local/bin/sugarplum-session (sugarplum-vm-sddm-session.sh install).
-# Runs as the user inside the logind session SDDM created, with no harness environment. It starts the
+# SDDM Wayland session launcher, installed as /usr/local/bin/sugarplum-session.
+# Runs as the user inside the logind session SDDM created, and needs no environment. It starts the
 # sugarplum-windowserver DRM compositor on that session's seat (LIBSEAT_BACKEND=logind) in the foreground and ends when
 # the compositor exits, which returns SDDM to the greeter. Ctrl+Alt+Backspace in the compositor exits it.
-# Defaults need no variables. SUGARPLUM_HARNESS_* overrides exist for the offline test (test-sddm-session.sh):
-#   SUGARPLUM_HARNESS_WORK               work directory (default $HOME/sugarplum-work)
-#   SUGARPLUM_HARNESS_WINDOWSERVER_BIN   compositor binary (default $work/bin/sugarplum-windowserver)
-#   DPREFIX                        Darling prefix to shut down at the end (default $work/prefix-apple-desktop)
-# The session has no harness environment, so the runner leaves the file $work/session/os-log-debug for
-# SUGARPLUM_HARNESS_OS_LOG_DEBUG=1 (debug-level os_log in the Mac apps); the desktop clients then see the variable.
-# The apps' keyboard layout is that of the file $work/session/keyboard-layout, which the runner writes for a test run and
-# removes at its end, else SUGARPLUM_HARNESS_KEYBOARD_LAYOUT, else XKB_DEFAULT_LAYOUT with XKB_DEFAULT_VARIANT, else us.
+# paths.sh says where everything is ($state below is its SUGARPLUM_RUNTIME_STATE).
+# If the file $state/session/os-log-debug exists, the Mac apps have debug-level os_log (SUGARPLUM_RUNTIME_OS_LOG_DEBUG=1).
+# The apps' keyboard layout is that of the file $state/session/keyboard-layout, which a test run writes and
+# removes at its end, else SUGARPLUM_RUNTIME_KEYBOARD_LAYOUT, else XKB_DEFAULT_LAYOUT with XKB_DEFAULT_VARIANT, else us.
 # The desktop clients install the Mach relay in the prefix. It is removed again after Darling has shut down.
-# Layout: $work/logs/session-<stamp>.XXXXXX/{session.log,wayland.log,windowserver.log}, symlink $work/session/current
-# pointing at it, socket $work/session/windowserver.sock, pid $work/session/windowserver.pid.
+# Layout: $state/logs/session-<stamp>.XXXXXX/{session.log,wayland.log,windowserver.log}, symlink $state/session/current
+# pointing at it, socket $state/session/windowserver.sock, pid $state/session/windowserver.pid.
 set -u
 umask 077
 PATH=$PATH:/usr/local/bin:/usr/bin:/bin
-work=${SUGARPLUM_HARNESS_WORK:-$HOME/sugarplum-work}
-bin=${SUGARPLUM_HARNESS_WINDOWSERVER_BIN:-$work/bin/sugarplum-windowserver}
-DPREFIX=${DPREFIX:-$work/prefix-apple-desktop}
-export DPREFIX
-session=$work/session
+# The default is also in paths.sh, which this has to find first.
+runtime=${SUGARPLUM_RUNTIME_PAYLOAD:-/opt/sugarplum/payload}/runtime
+if [[ ! -r $runtime/paths.sh ]]; then
+    echo "sugarplum-session: Sugarplum is not installed: $runtime/paths.sh is missing" >&2
+    exit 1
+fi
+# shellcheck source=runtime/paths.sh
+source "$runtime/paths.sh"
+bin=$SUGARPLUM_RUNTIME_PAYLOAD/bin/sugarplum-windowserver
+export DPREFIX=$SUGARPLUM_RUNTIME_PREFIX
+state=$SUGARPLUM_RUNTIME_STATE
+session=$state/session
 sock=$session/windowserver.sock
 pidfile=$session/windowserver.pid
-mkdir -p "$work/logs" "$session" || exit 1
-if [[ -e $session/os-log-debug ]]; then export SUGARPLUM_HARNESS_OS_LOG_DEBUG=1; else unset SUGARPLUM_HARNESS_OS_LOG_DEBUG; fi
-logdir=$(mktemp -d "$work/logs/session-$(date +%Y%m%d-%H%M%S).XXXXXX") || exit 1
+mkdir -p "$state/logs" "$session" || exit 1
+if [[ -e $session/os-log-debug ]]; then export SUGARPLUM_RUNTIME_OS_LOG_DEBUG=1; else unset SUGARPLUM_RUNTIME_OS_LOG_DEBUG; fi
+logdir=$(mktemp -d "$state/logs/session-$(date +%Y%m%d-%H%M%S).XXXXXX") || exit 1
 log=$logdir/session.log
 slog() { printf '%s %s\n' "$(date '+%Y-%m-%d %H:%M:%S')" "$*" >> "$log"; }
 
@@ -45,7 +48,7 @@ first_entry() { # LIST: its first comma-separated entry, trimmed
 }
 is_blank() { [[ $1 != *[![:space:]]* ]]; }
 resolve_keyboard_layout() {
-    local layout=${SUGARPLUM_HARNESS_KEYBOARD_LAYOUT:-}
+    local layout=${SUGARPLUM_RUNTIME_KEYBOARD_LAYOUT:-}
     if [[ -s $session/keyboard-layout ]]; then layout=$(< "$session/keyboard-layout"); fi
     if is_blank "$layout"; then
         layout=${XKB_DEFAULT_LAYOUT:-}
@@ -95,7 +98,7 @@ ws_pid=$!
 echo "$ws_pid" > "$pidfile"
 slog "windowserver pid=$ws_pid"
 # The compositor owns the session lifetime. Start both clients on its socket.
-bash "$work/stage/runtime/desktop.sh" "$logdir" "$sock" "$ws_pid" "$keyboard_layout" >> "$log" 2>&1 &
+bash "$runtime/desktop.sh" "$logdir" "$sock" "$ws_pid" "$keyboard_layout" >> "$log" 2>&1 &
 desktop=$!
 rc=0
 # A trapped signal ends the wait early with 128+n, so wait again after one. Don't ask kill -0 whether to: bash may have
@@ -120,10 +123,10 @@ shutdown_rc=$?
 slog "cleanup: darling shutdown status=$shutdown_rc"
 if [[ $rc == 0 ]]; then rc=$shutdown_rc; fi
 # A later boot of the prefix must not load a relay job that points at this session's socket. It does not change the status.
-# shellcheck disable=SC2154 # relay_errlog comes from sugarplum-vm-relay.sh
+# shellcheck disable=SC2154 # relay_errlog comes from relay.sh
 (
     # shellcheck source=/dev/null
-    source "$work/stage/sugarplum-vm-relay.sh" || exit 1
+    source "$runtime/relay.sh" || exit 1
     if [[ -f $DPREFIX$relay_errlog ]]; then cp -f "$DPREFIX$relay_errlog" "$logdir/relay-launchd.log"; fi
     relay_uninstall "$DPREFIX"
 ) >> "$log" 2>&1

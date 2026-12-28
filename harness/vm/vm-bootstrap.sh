@@ -280,11 +280,11 @@ check_prefixes() {
     missing=0
     if ((!prefixes)); then ok 'skipped (assemble the session prefix on first use, or pass --prefixes)'; return 0; fi
     local state
-    state=$(vmx "bash ~/sugarplum-work/stage/runtime/prefix.sh check finder ~/$session_prefix" || true)
+    state=$(vmx "bash ~/sugarplum-work/stage/sugarplum-vm-runtime.sh prefix.sh check finder ~/$session_prefix" || true)
     if [[ $state == ok ]]; then ok "$session_prefix is assembled and current"; else need "assemble ~/$session_prefix with the finder layer (now: ${state:-unknown})"; fi
     return "$missing"
 }
-do_prefixes() { vm_run_locked "bash ~/sugarplum-work/stage/runtime/prefix.sh ensure finder ~/$session_prefix"; }
+do_prefixes() { vm_run_locked "bash ~/sugarplum-work/stage/sugarplum-vm-runtime.sh prefix.sh ensure finder ~/$session_prefix"; }
 
 # ---------------------------------------------------------------- main
 steps=(vm darling packages seatd autologin media builds files inputs prefixes)

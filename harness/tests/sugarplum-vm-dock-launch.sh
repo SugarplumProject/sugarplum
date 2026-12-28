@@ -10,7 +10,7 @@
 # shellcheck disable=SC2154,SC2034
 
 # shellcheck source=runtime/apps.sh
-source "$stage/runtime/apps.sh"
+source "$payload/runtime/apps.sh"
 # shellcheck source=harness/sugarplum-vm-readiness.sh
 source "$stage/sugarplum-vm-readiness.sh"
 # shellcheck source=harness/sugarplum-vm-input.sh
@@ -334,14 +334,14 @@ run_dock_launch() {
     echo "CALC_RUNNING pid=$calc_pid asn=$calc_asn"
 
     # Phase B: Launch and focus Finder, then reactivate Calculator from its Dock tile and type 2 + 3 =.
-    finder_test=$DPREFIX/Users/alp/FinderTest
+    finder_test=$DPREFIX/Users/$(id -un)/FinderTest
     mkdir -p "$finder_test/Subfolder"
     [[ -e $finder_test/Alpha.txt ]] || : > "$finder_test/Alpha.txt"
     [[ -e $finder_test/Bravo.txt ]] || : > "$finder_test/Bravo.txt"
 
     finder_dir=$logs/finder
     mkdir -p "$finder_dir"
-    finder_images="$selection:$(paste -sd: "$stage/finder-images.txt"):$apple_skylight"
+    finder_images="$selection:$(paste -sd: "$payload/images/finder-images.txt"):$apple_skylight"
     trace_setup "$finder_dir/trace"
     database_setup
     finder_first_line=$(($(wc -l < "$logs/wayland.log") + 1))
@@ -350,11 +350,11 @@ run_dock_launch() {
         "SUGARPLUM_LAYER_READBACK_LOG_FILE=/Volumes/SystemRoot$finder_dir/layer-readback.log" DYLD_SHARED_REGION=private \
         "DYLD_SHARED_CACHE_DIR=/Volumes/SystemRoot$work/media/dyld" \
         "DARLING_DYLD_CACHE_PROBE_IMAGE=$finder_images" OBJC_DISABLE_PREOPTIMIZATION=YES \
-        "DYLD_INSERT_LIBRARIES=/usr/lib/libdarling_crash_trace.dylib:/usr/lib/libaqua-app-metadata-test.dylib$db_inserts$trace_inserts:/usr/lib/libsugarplum-layer-readback.dylib:/usr/lib/libsugarplum-preference-access.dylib:/usr/lib/libsugarplum-mounted-volumes.dylib:/usr/lib/libsugarplum-software-opencl.dylib:/usr/lib/libsugarplum-system-gaps.dylib" \
+        "DYLD_INSERT_LIBRARIES=/usr/lib/libdarling_crash_trace.dylib:/usr/lib/libaqua-app-metadata-test.dylib$db_inserts$trace_inserts$readback_inserts" \
         ${trace_env[@]+"${trace_env[@]}"} \
         "DARLING_DSMOS_KEY=$dsmos_key" \
         /System/Library/CoreServices/Finder.app/Contents/MacOS/Finder \
-        -NSWindowHostsLayersInWindowServer NO -NSUseRemoteSavePanel NO -QuitMenuItem YES -ApplePersistenceIgnoreState YES /Users/alp/FinderTest \
+        -NSWindowHostsLayersInWindowServer NO -NSUseRemoteSavePanel NO -QuitMenuItem YES -ApplePersistenceIgnoreState YES "/Users/$(id -un)/FinderTest" \
         </dev/null > "$finder_dir/app.log" 2>&1 &
     finder_host_pid=$!
     app_pids+=("$finder_host_pid")
