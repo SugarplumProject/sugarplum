@@ -115,7 +115,7 @@ After it:
 4. Do the rest of the [GitHub routine](../../../docs/GITHUB_WORKFLOW.md): the new issues with all their fields, and a comment on the issue that says what ran.
 5. Wait for CI in every repository (`gh pr checks --watch`), fix what it finds, and report the result. "Pins are on main" in `sugarplum` stays red until the submodules' pull requests are merged and somebody runs it again (`gh run rerun --failed`). Don't just rerun a test that failed: say so if it is a known one, such as the relay's ([#126](https://github.com/SugarplumProject/sugarplum/issues/126)).
 
-Never merge. That is the user's step.
+Never merge. That is the user's step, or that of a [`/merge-session`](../merge-session/SKILL.md) they start.
 
 ## 8. Where a finding goes
 
@@ -133,7 +133,7 @@ Queue a note only if it could save somebody time later. A small fix often has no
 
 ## 9. After the merge
 
-When the user says that the pull requests are merged:
+When the user says that the pull requests are merged (a `/merge-session` may have done some of this already):
 
 - Check that all are, and that CI is green on `main` in each repository. In `sugarplum` it also checks that the pins are on each submodule's `main`.
 - Close the issue if the merge didn't, and move the ones it blocked out of Blocked.
