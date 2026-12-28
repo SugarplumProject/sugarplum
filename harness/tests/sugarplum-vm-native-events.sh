@@ -96,13 +96,14 @@ export DPREFIX=${DPREFIX:-$work/prefix-apple-skylight}
 # shellcheck source=harness/tests/sugarplum-vm-prefix.sh
 source "$stage/sugarplum-vm-prefix.sh"
 aqua_prefix_ensure finder "$DPREFIX"
+system=$(image_system "$DPREFIX")
 # The helpers are installed by sugarplum-vm-apple-lsd.sh (just vm-test $mode runs it). Do not launch
 # an app into a prefix that has no launchservicesd job: the app would wait for it forever.
 for f in System/Library/LaunchDaemons/com.apple.coreservices.launchservicesd.plist System/Library/CoreServices/launchservicesd \
     usr/local/libexec/apple-launchservicesd.sh System/Library/LaunchDaemons/com.apple.FileCoordination.plist usr/sbin/filecoordinationd \
     usr/local/libexec/{apple-filecoordination.sh,libapple-filecoordination-shim.dylib} \
     usr/lib/libsugarplum-{layer-readback,preference-access,mounted-volumes,software-opencl,system-gaps}.dylib; do
-    [[ -s $DPREFIX/$f ]] || { echo "ERROR: $DPREFIX/$f is missing: run this mode through sugarplum-vm-apple-lsd.sh (just vm-test $mode)" >&2; exit 1; }
+    [[ -s $system/$f ]] || { echo "ERROR: $system/$f is missing: run this mode through sugarplum-vm-apple-lsd.sh (just vm-test $mode)" >&2; exit 1; }
 done
 # TextEdit's open panel needs the LaunchServices database.
 if [[ $mode == textedit-windows && ! -s $DPREFIX/System/Library/LaunchDaemons/com.apple.lsd.plist ]]; then
@@ -239,8 +240,10 @@ exec > >(tee "$logs/harness.log") 2>&1
 sudo -A -v
 timeout -k 2 10 darling shutdown </dev/null > "$logs/setup.log" 2>&1 || true
 echo "SUGARPLUM_HARNESS_MODE=$mode SUGARPLUM_HARNESS_KEYBOARD_LAYOUT=$keyboard_layout SUGARPLUM_HARNESS_BACKEND=$(aqua_backend)"
-install -m 0755 "$stage/libaqua-app-metadata-test.dylib" "$DPREFIX/usr/lib/libaqua-app-metadata-test.dylib"
-install -m 0755 "$stage/iokitd-patched" "$DPREFIX/usr/sbin/iokitd"
+if [[ $system == "$DPREFIX" ]]; then
+    install -m 0755 "$stage/libaqua-app-metadata-test.dylib" "$DPREFIX/usr/lib/libaqua-app-metadata-test.dylib"
+    install -m 0755 "$stage/iokitd-patched" "$DPREFIX/usr/sbin/iokitd"
+fi
 darling_setup() {
     timeout -k 3 25 darling shell uname -a </dev/null
     timeout -k 2 10 darling shell /bin/cp -f "/Volumes/SystemRoot$probe/overlays/System/Library/CoreServices/SystemVersion.plist" /System/Library/CoreServices/SystemVersion.plist </dev/null

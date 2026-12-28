@@ -99,6 +99,12 @@ if [[ -n $vm_override ]]; then
     esac
     command="export SUGARPLUM_HARNESS_WINDOWSERVER_BIN=\$HOME/$vm_override_dest; $command"
 fi
+if [[ -n ${SUGARPLUM_HARNESS_IMAGE:-} ]]; then
+    case ${1:-paired} in
+        paired|calculator|layout-de|scroll|finder|finder-folder|finder-browse) ;;
+        *) die "$1 does not run from an image yet (SUGARPLUM_HARNESS_IMAGE)" ;;
+    esac
+fi
 vm_make_current "just vm-test ${1:-paired}"
 if ((${#menu_files[@]})); then "$here/vm-scp.sh" -r "${menu_files[@]}" vm:sugarplum-work/stage/ || exit 1; fi
 command="export SUGARPLUM_HARNESS_MANIFEST=$VM_MANIFEST; $command"
@@ -106,6 +112,12 @@ command="export SUGARPLUM_HARNESS_MANIFEST=$VM_MANIFEST; $command"
 # shellcheck source=vm-forward.sh
 . "$here/vm-forward.sh"
 command=$(vm_forward_env "$command")
+if [[ -n ${SUGARPLUM_HARNESS_IMAGE:-} && $(uname -s) != Darwin ]]; then
+    command="bash $stage/sugarplum-vm-image.sh run $(printf %q "$SUGARPLUM_HARNESS_IMAGE") $(printf %q "$command")"
+elif [[ -n ${SUGARPLUM_HARNESS_IMAGE:-} ]]; then
+    # The thermal stream is descriptor 3 below, which sudo would close on the way into the image.
+    command="bash $stage/sugarplum-vm-image.sh run $(printf %q "$SUGARPLUM_HARNESS_IMAGE") $(printf %q "exec 3<&0 </dev/null; $command") <&3"
+fi
 status=0
 if [[ $(uname -s) != Darwin ]]; then
     vm_run_locked "$command" || status=$?
