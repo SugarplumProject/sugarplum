@@ -8,7 +8,7 @@ _Last updated: December 27, 2026._
 
 ## What is this?
 
-Sugarplum is an attempt to use the macOS desktop on a Linux computer. The apps are Apple's, unmodified, from macOS Big Sur 11.7.11 for Intel Macs. [Darling](https://www.darlinghq.org/) lets Linux run Mac programs, and Sugarplum adds the missing pieces needed to put their windows on screen and send them your mouse and keyboard.
+Sugarplum is an attempt to run the macOS UI on Linux using [Darling](https://www.darlinghq.org/). The apps are Apple's, unmodified, from macOS Big Sur 11.7.11 for Intel Macs. Darling lets Linux run Mac programs, and Sugarplum adds the missing pieces needed to put their windows on screen and send them your mouse and keyboard.
 
 "Desktop" means you could log in to it and get your everyday work done.
 
