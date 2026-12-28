@@ -188,10 +188,43 @@ echo untracked > "$r/rust/crates/ws/src/new.rs"
 vm_test
 ran && [[ $(builds) == 'mach-o windowserver' && $(cat "$ws") == *untracked* ]] || fail "an untracked source: built '$(builds)'"
 grep -qx "# submodule rust $(git -C "$r/rust" rev-parse HEAD)-dirty" "$vm/logs/manifest.sha256" || fail 'the manifest does not say that rust has changes'
-# rustc is the one that rust/flake.lock pins, and only the Mac build uses it.
-echo pin >> "$r/rust/flake.lock"
+# rust/flake.lock pins rustc and the message definitions, which the builds generate code from with a script.
+for f in flake.lock scripts/generate.py; do
+    echo changed >> "$r/rust/$f"
+    vm_test
+    ran && [[ $(builds) == 'mach-o windowserver' ]] || fail "another $f of rust: built '$(builds)'"
+done
+# So does a file that the caller names instead, by its content. One of a development shell is what the lock pins.
+echo definitions > "$T/definitions.json"
+export SUGARPLUM_HARNESS_MIG_DEFINITIONS=$T/definitions.json
 vm_test
-ran && [[ $(builds) == mach-o ]] || fail "another Rust toolchain: built '$(builds)'"
+ran && [[ $(builds) == 'mach-o windowserver' ]] || fail "other message definitions: built '$(builds)'"
+vm_test
+ran && [[ -z $(builds) ]] || fail "the same message definitions: built '$(builds)'"
+touch -r "$T/definitions.json" "$T/time"
+echo changed > "$T/definitions.json"
+touch -r "$T/time" "$T/definitions.json"
+vm_test
+ran && [[ $(builds) == 'mach-o windowserver' ]] || fail "changed message definitions: built '$(builds)'"
+said "NOT THE CURRENT TREE: the message definitions are" || fail 'other message definitions are not reported'
+ln -s definitions.json "$T/link.json"
+export SUGARPLUM_HARNESS_MIG_DEFINITIONS=$T/link.json
+vm_test
+ran && [[ -z $(builds) ]] || fail "a link to the same message definitions: built '$(builds)'"
+echo 'changed behind the link' > "$T/definitions.json"
+vm_test
+ran && [[ $(builds) == 'mach-o windowserver' ]] || fail "changed message definitions behind a link: built '$(builds)'"
+for f in "$T/none.json" definitions.json; do
+    SUGARPLUM_HARNESS_MIG_DEFINITIONS=$f vm_test
+    stopped && [[ -z $(builds) ]] && said SUGARPLUM_HARNESS_MIG_DEFINITIONS || fail "message definitions in $f"
+done
+export SUGARPLUM_HARNESS_MIG_DEFINITIONS=/nix/store/0-mig-definitions.json
+vm_test
+ran && [[ $(builds) == 'mach-o windowserver' ]] || fail "back to the pinned message definitions: built '$(builds)'"
+unset SUGARPLUM_HARNESS_MIG_DEFINITIONS
+vm_test
+ran && [[ -z $(builds) ]] || fail "the pinned message definitions without a shell: built '$(builds)'"
+! said 'NOT THE CURRENT TREE' || fail 'the pinned message definitions are reported as other ones'
 mkdir -p "$r/rust/target/debug"
 echo x > "$r/rust/target/debug/x.rs"
 vm_test

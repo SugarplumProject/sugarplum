@@ -29,6 +29,17 @@ root=$(cd "$here/../.." && pwd)
 cd "$root" || exit 1
 log() { printf '[%s] %s\n' "$(date +%H:%M:%S)" "$*"; }
 die() { printf '[%s] ERROR: %s\n' "$(date +%H:%M:%S)" "$*" >&2; exit 1; }
+# The definitions of the messages, which the builds of rust generate code from. Its development shell uses those that
+# rust/flake.lock pins, unless this names a file that is not of such a shell. Only then is there a file to sign.
+vm_definitions=${SUGARPLUM_HARNESS_MIG_DEFINITIONS:-}
+case $vm_definitions in
+    "" | /nix/store/*-mig-definitions.json) vm_definitions= ;;
+    /*) [[ -f $vm_definitions && -r $vm_definitions ]] || die "SUGARPLUM_HARNESS_MIG_DEFINITIONS: there is no readable file $vm_definitions"
+        # A link is signed by the name it points to, not by what is in the file.
+        vm_definitions=$(realpath "$vm_definitions") || exit 1 ;;
+    *) die "SUGARPLUM_HARNESS_MIG_DEFINITIONS has to be an absolute path, and is $vm_definitions" ;;
+esac
+[[ $vm_definitions != *[[:space:]]* ]] || die "SUGARPLUM_HARNESS_MIG_DEFINITIONS: a path with a space does not work here: $vm_definitions"
 # shellcheck source=vm-trees.sh
 . "$here/vm-trees.sh"
 # shellcheck source=vm-lock.sh
@@ -58,17 +69,19 @@ vm_darling_files=(usr/local/bin/darling usr/local/bin/darlingserver usr/local/li
     usr/local/libexec/darling/usr/lib/dyld usr/local/libexec/darling/usr/sbin/iokitd)
 
 # "name|toolchain|outputs|sources|command", from the repository root. The toolchain is `mac` (Apple's clang and
-# SDK; rustc is the one rust/flake.lock pins, a source of the build that uses it), `none`, or container images. A source that does not exist counts too: once it appears, the build is out of date. No
+# SDK), `none`, or container images. rust/flake.lock is a source of the builds of rust, because it pins the message definitions
+# and, for the one on macOS, rustc. A source that does not exist counts too: once it appears, the build is out of date. No
 # two builds may have an output in common, because each signs its own. The command is signed with the toolchain, so the commits
 # in the comment of dyld-cache-probe count as its sources: the pinned probe, and the Darling it is built in.
 vm_build_table() {
     local rust='rust/crates rust/Cargo.toml rust/Cargo.lock rust/.cargo rust/rust-toolchain rust/rust-toolchain.toml'
+    rust+=" rust/scripts rust/flake.nix rust/flake.lock $vm_definitions"
     local cross=sugarplum/cross-build:debian13
     if [[ -z $vm_override ]]; then
-        echo "windowserver|sugarplum/windowserver-build:debian13|dist/windowserver/sugarplum-windowserver|$rust rust/scripts/build-windowserver.sh|rust/scripts/build-windowserver.sh dist/windowserver"
+        echo "windowserver|sugarplum/windowserver-build:debian13|dist/windowserver/sugarplum-windowserver|$rust|scripts/in-submodule.sh rust scripts/build-windowserver.sh \"\$PWD/dist/windowserver\""
     fi
     cat <<EOF
-mach-o|mac|dist/mach-o/libsugarplum-layer-readback.dylib dist/mach-o/sugarplum-mach-relay|$rust rust/flake.nix rust/flake.lock rust/scripts/build-mach-o.sh|scripts/in-submodule.sh rust scripts/build-mach-o.sh "\$PWD/dist/mach-o"
+mach-o|mac|dist/mach-o/libsugarplum-layer-readback.dylib dist/mach-o/sugarplum-mach-relay|$rust|scripts/in-submodule.sh rust scripts/build-mach-o.sh "\$PWD/dist/mach-o"
 overlays|mac|dist/overlays/System dist/overlays/usr|compat/src compat/build-lib.sh compat/build-overlays.sh|compat/build-overlays.sh dist/overlays
 finder|mac|dist/overlays/finder|compat/src compat/build-lib.sh compat/shims/build-finder-compat.sh|compat/shims/build-finder-compat.sh dist/overlays
 apple-lsd|mac|dist/apple-lsd/lsd|compat/shims compat/build-lib.sh harness/tools/launchservicesd-root.sh|root=\$(harness/tools/launchservicesd-root.sh) && compat/shims/build-apple-lsd.sh "\$root" dist/apple-lsd
@@ -218,6 +231,9 @@ vm_not_current() {
     local built
     if [[ -n $vm_override ]]; then
         echo "NOT THE CURRENT TREE: the compositor is $vm_override (SUGARPLUM_HARNESS_WINDOWSERVER_BIN), sha256 $(vm_sha < "$vm_override")"
+    fi
+    if [[ -n $vm_definitions ]]; then
+        echo "NOT THE CURRENT TREE: the message definitions are $vm_definitions (SUGARPLUM_HARNESS_MIG_DEFINITIONS), sha256 $(vm_sha < "$vm_definitions")"
     fi
     built=$(sed -n 's/^commit: *//p' "dist/$vm_darling.manifest.txt" | head -1)
     if [[ $built != "$vm_darling_pin" ]]; then
