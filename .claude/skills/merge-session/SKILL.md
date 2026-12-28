@@ -93,6 +93,16 @@ After each group, wait for CI on `main` of the repositories it changed. **If `ma
 
 Find the cause. If two merged changes don't fit together, a small fix on the branch is part of this session. Anything larger goes back to its own session: leave the group out, say what is wrong in a comment on its pull request, and go on with groups that don't depend on it. If a part of the group is merged already, say so in the report, because the pin is then missing in `sugarplum`. Don't just rerun a failed test, unless it is a known one with an issue; then rerun it once and name the issue.
 
+### When CI gets no runner
+
+A job that never got a runner says nothing about the code, so restarting it is fine and needs no issue. `gh run view RUN -R SugarplumProject/REPO --json status,jobs` shows whether a job started, and the run's page has the message.
+
+- **It failed or was cancelled without having started**, for example because no hosted runner picked it up: `gh run rerun RUN --failed`.
+- **It is still queued after about 15 minutes**: first look at what else runs or waits, in all repositories (`gh run list -R SugarplumProject/REPO --status in_progress`, and `queued`). All of them share the account's runners, and there are few for macOS. If they are busy with our other runs, wait: a restart only goes to the back of the queue. If nothing of ours is using them, restart it: `gh run cancel RUN`, wait until it is cancelled, then `gh run rerun RUN`.
+- **After two restarts without a runner**, look at [GitHub's status](https://www.githubstatus.com), tell the user, and wait. Never merge without the check because of it.
+
+Cancel only runs of the pull request you are merging. Those of other sessions are theirs.
+
 ## 4. After the last merge
 
 - CI is green on `main` in every repository, including the pins and the pages that are published from `main`.
