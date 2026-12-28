@@ -1,6 +1,6 @@
 # Sugarplum
 
-Sugarplum aims to run Apple's macOS Big Sur desktop and apps on Linux, using [Darling](https://www.darlinghq.org/).
+Sugarplum aims to run the macOS UI on Linux using [Darling](https://www.darlinghq.org/).
 
 ## Are We Desktop Yet?
 
