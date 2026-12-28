@@ -225,7 +225,9 @@ vm_file_table() {
     if [[ -n $vm_override ]]; then
         echo "$vm_override|$vm_override_dest|755"
     else
+        # The runners start the first, and the login session the one in the payload, once that is installed.
         echo 'dist/windowserver/sugarplum-windowserver|sugarplum-work/bin/sugarplum-windowserver|755'
+        echo "dist/windowserver/sugarplum-windowserver|$payload/bin/sugarplum-windowserver|755"
     fi
     for f in "${vm_darling_files[@]}"; do echo "dist/darling/$f|/$f|check"; done
 }
@@ -246,6 +248,10 @@ vm_daemon_file_dest() { # NAME
         *) die "dist/apple-lsd has $1, which vm_daemon_file_dest in vm-current.sh does not say is Apple's or ours" ;;
     esac
 }
+# Files that were staged under these names before the payload had them. Nothing else goes by a list like this one: other working
+# trees still stage and read files of their own.
+vm_superseded_files=(sugarplum-session.sh sddm/sugarplum.desktop sddm/sugarplum-sddm.conf
+    sugarplum-vm-{apps,desktop,dock-setup,icons,os-log,prefix}.sh sugarplum-vm-keyboard-layout.py)
 vm_file_mode() { if [[ -x $1 ]]; then echo 755; else echo 644; fi; }
 
 # One `NOT THE CURRENT TREE: ...` line for each thing the VM would test that is known not to come from the working tree.
@@ -345,7 +351,8 @@ vm_copy_files() { # MANIFEST DESTINATIONS
         cd
         find sugarplum-work/stage/payload -type f | while read -r f; do
             grep -q "  $f\$" sugarplum-work/stage/manifest.sha256 || { echo "removing ~/$f, which is not built any more"; rm -f "$f"; }
-        done' || die 'could not copy the files to the VM'
+        done
+        cd sugarplum-work/stage && rm -f '"${vm_superseded_files[*]}" || die 'could not copy the files to the VM'
     if [[ $wanted == *$'\n'sugarplum-work/stage/vm-askpass.sh$'\n'* ]]; then
         vm_write_guest_askpass sugarplum-work/stage/vm-askpass.sh || die 'could not write the askpass script on the VM'
     fi

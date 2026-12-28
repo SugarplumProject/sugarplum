@@ -17,6 +17,11 @@ vm_require debian
 . "$here/vm-current.sh"
 trap vm_unlock EXIT
 menu_files=()
+session_user=${SUGARPLUM_HARNESS_SESSION_USER:-}
+case ${1:-paired} in
+    desktop-session|systemuiserver|controlcenter)
+        [[ -z $session_user ]] || die "$1 runs only for the user of the VM: SUGARPLUM_HARNESS_SESSION_USER is for sddm-session" ;;
+esac
 case ${1:-paired} in
     apple-paired|apple-calculator|apple-finder-browse|apple-menus|apple-dock|apple-suite|apple-lifecycle|apple-bundles|apple-db|apple-icons)
         set -- "${1#apple-}" ;;
@@ -81,7 +86,9 @@ case ${1:-paired} in
     desktop-session)
         session="bash $stage/sugarplum-vm-sddm-session.sh"
         command="$session install && $session desktop && $session desktop" ;;
-    sddm-session) command="bash $stage/sugarplum-vm-sddm-session.sh install && bash $stage/sugarplum-vm-sddm-session.sh check" ;;
+    sddm-session)
+        session="bash $stage/sugarplum-vm-sddm-session.sh"
+        command="$session install && $session $([[ -n $session_user ]] && echo login || echo check)" ;;
     memory-entry) command="bash $stage/sugarplum-vm-memory-entry.sh" ;;
     mach-relay) command="bash $stage/sugarplum-vm-mach-relay.sh" ;;
     drm-smoke) command='bash ~/sugarplum-work/stage/sugarplum-vm-drm-smoke.sh' ;;
@@ -95,7 +102,7 @@ esac
 if [[ -n $vm_override ]]; then
     case ${1:-paired} in
         sddm-session | desktop-session | systemuiserver | controlcenter)
-            die "$1 cannot test SUGARPLUM_HARNESS_WINDOWSERVER_BIN: SDDM starts the compositor in ~/sugarplum-work/bin" ;;
+            die "$1 cannot test SUGARPLUM_HARNESS_WINDOWSERVER_BIN: SDDM starts the compositor in /opt/sugarplum/payload/bin" ;;
     esac
     command="export SUGARPLUM_HARNESS_WINDOWSERVER_BIN=\$HOME/$vm_override_dest; $command"
 fi

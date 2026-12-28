@@ -3,7 +3,8 @@
 # `just deploy` work, from the user's own Big Sur 11.7.11 (20G1443) installer and the Darling archive in dist/.
 #   harness/vm/vm-bootstrap.sh [--check] [--prefixes] [--installer PATH] [--rebuild]
 #     --check        change nothing: print "ok" or "would: ..." per step and exit 1 if any step is pending
-#     --prefixes     also assemble the session prefix (prefix-apple-desktop) now instead of on first use
+#     --prefixes     also install the login session, as just deploy does, and get the VM user's prefix ready now instead of at
+#                    the first login
 #     --installer P  Big Sur installer (see harness/tools/ota-source.sh; default SUGARPLUM_HARNESS_INSTALLER, then InstallAssistant.pkg)
 #     --rebuild      rebuild the Mac-side builds even when they are current
 # After the first step it has the VM for itself (vm-lock.sh) until it ends, also during the steps that only work on the Mac (media,
@@ -275,16 +276,19 @@ do_inputs() {
 }
 
 # ---------------------------------------------------------------- prefixes (opt-in)
-session_prefix=sugarplum-work/prefix-apple-desktop
 check_prefixes() {
     missing=0
-    if ((!prefixes)); then ok 'skipped (assemble the session prefix on first use, or pass --prefixes)'; return 0; fi
+    if ((!prefixes)); then ok "skipped (just deploy installs the login session, and a user's first login makes the prefix; or pass --prefixes)"; return 0; fi
     local state
-    state=$(vmx "bash ~/sugarplum-work/stage/sugarplum-vm-runtime.sh prefix.sh check finder ~/$session_prefix" || true)
-    if [[ $state == ok ]]; then ok "$session_prefix is assembled and current"; else need "assemble ~/$session_prefix with the finder layer (now: ${state:-unknown})"; fi
+    # As the staged files want it, which are not those that are installed if this is still to be done.
+    state=$(vmx 'bash ~/sugarplum-work/stage/sugarplum-vm-runtime.sh prefix.sh check finder' || true)
+    if [[ $state == ok ]]; then ok "the prefix of the VM user's session is assembled and current"
+    else need "install the login session and assemble the prefix of the VM user's (now: ${state:-unknown})"; fi
     return "$missing"
 }
-do_prefixes() { vm_run_locked "bash ~/sugarplum-work/stage/sugarplum-vm-runtime.sh prefix.sh ensure finder ~/$session_prefix"; }
+do_prefixes() {
+    vm_run_locked 'bash ~/sugarplum-work/stage/sugarplum-vm-sddm-session.sh install && bash /opt/sugarplum/payload/runtime/prepare.sh'
+}
 
 # ---------------------------------------------------------------- main
 steps=(vm darling packages seatd autologin media builds files inputs prefixes)

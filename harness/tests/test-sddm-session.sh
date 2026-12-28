@@ -14,8 +14,8 @@ cleanup() { [[ -z ${pid:-} ]] || kill "$pid" 2>/dev/null || true; rm -rf "$tmp";
 trap cleanup EXIT
 fail() { echo "FAIL: $*" >&2; exit 1; }
 
-scripts=("$runtime/session/sugarplum-session.sh" "$here/sugarplum-vm-session-app.sh" "$here/sugarplum-vm-sddm-session.sh"
-         "$runtime/desktop.sh" "$here/sugarplum-vm-desktop-test.sh" "$runtime/apps.sh" "$runtime/dock-setup.sh" "$here/test-sddm-session.sh")
+scripts=("$runtime/session/sugarplum-session.sh" "$runtime/prepare.sh" "$here/sugarplum-vm-session-login.sh" "$here/sugarplum-vm-session-app.sh" "$here/sugarplum-vm-sddm-session.sh"
+         "$runtime/desktop.sh" "$here/sugarplum-vm-desktop-test.sh" "$runtime/apps.sh" "$runtime/dock-setup.sh" "$here/stand-ins.sh" "$here/test-sddm-session.sh")
 for f in "${scripts[@]}"; do
     bash -n "$f"
 done
@@ -50,9 +50,34 @@ mkdir -p "$tmp"/{bin,home,out} "$payload"/{bin,runtime}
 cp "$runtime"/{paths,relay}.sh "$payload/runtime/"
 printf '#!/bin/sh\n' > "$payload/bin/sugarplum-mach-relay"
 printf '#!/bin/sh\nif [ "$1" = -un ]; then echo carol; else exec /usr/bin/id "$@"; fi\n' > "$tmp/bin/id"
-# Installs the relay, as the real one does, before it says that it is up.
-cat > "$payload/runtime/desktop.sh" <<'STUB'
+touch "$tmp/lock" # beside the payload, as install.sh makes it
+# Each of the programs below says which locks it was given.
+descriptors='echo "${0##*/}$(for n in 8 9; do [ ! -e /dev/fd/$n ] || printf " $n"; done)" >> "$FAKE_OUT/descriptors"'
+# Stands for the real one, which test-prepare.sh has. FAKE_PREPARE: a status to fail with, or `wait` for a signal.
+cat > "$payload/runtime/prepare.sh" <<STUB
 #!/usr/bin/env bash
+$descriptors
+STUB
+cat >> "$payload/runtime/prepare.sh" <<'STUB'
+[[ $DPREFIX == "$HOME/.local/share/sugarplum/prefix" ]] || exit 99
+echo "prepare: called" | tee "$FAKE_OUT/prepare"
+if [[ ${FAKE_PREPARE:-} == wait ]]; then
+    trap 'echo tidied > "$FAKE_OUT/tidied"; exit 143' TERM
+    echo up > "$FAKE_OUT/preparing"
+    while :; do sleep .1; done
+fi
+mkdir -p "$DPREFIX"
+exit "${FAKE_PREPARE:-0}"
+STUB
+# shellcheck source=harness/tests/stand-ins.sh
+source "$here/stand-ins.sh"
+stand_in_flock "$tmp/bin"
+# Installs the relay, as the real one does, before it says that it is up.
+cat > "$payload/runtime/desktop.sh" <<STUB
+#!/usr/bin/env bash
+$descriptors
+STUB
+cat >> "$payload/runtime/desktop.sh" <<'STUB'
 [[ -d $1 && $2 == "$HOME/.local/state/sugarplum/session/windowserver.sock" ]] || exit 1
 kill -0 "$3" || exit 1
 echo "$4" > "$FAKE_OUT/desktop-layout"
@@ -68,8 +93,11 @@ if ! command -v timeout >/dev/null; then
     command -v gtimeout >/dev/null || fail 'need timeout or gtimeout'
     printf '#!/bin/sh\nexec gtimeout "$@"\n' > "$tmp/bin/timeout"
 fi
-cat > "$tmp/bin/darling" <<'STUB'
+cat > "$tmp/bin/darling" <<STUB
 #!/bin/sh
+$descriptors
+STUB
+cat >> "$tmp/bin/darling" <<'STUB'
 echo "darling $* DPREFIX=$DPREFIX" >> "$FAKE_OUT/darling"
 # The relay's job must still be there while Darling runs.
 if [ -e "$DPREFIX/System/Library/LaunchDaemons/org.sugarplum.mach-relay.plist" ]; then echo yes; else echo no; fi > "$FAKE_OUT/relay-at-shutdown"
@@ -91,8 +119,11 @@ if [ -e "$FAKE_OUT/hold" ]; then
 fi
 exec /bin/date "$@"
 STUB
-cat > "$payload/bin/sugarplum-windowserver" <<'STUB'
+cat > "$payload/bin/sugarplum-windowserver" <<STUB
 #!/bin/sh
+$descriptors
+STUB
+cat >> "$payload/bin/sugarplum-windowserver" <<'STUB'
 # Fake sugarplum-windowserver: records its environment and arguments, then exits or waits for SIGTERM.
 {
     echo "LIBSEAT_BACKEND=${LIBSEAT_BACKEND:-unset}"
@@ -144,7 +175,83 @@ done
 grep -Eq '^[0-9]{4}-[0-9]{2}-[0-9]{2} [0-9:]{8} ' "$logdir/session.log" || fail 'session.log lacks timestamps'
 grep -qx "darling shutdown DPREFIX=$prefix" "$tmp/out/darling" || fail 'darling shutdown not run for DPREFIX'
 [[ ! -e $state/session/windowserver.sock ]] || fail 'socket not removed'
+[[ -s $tmp/out/prepare ]] || fail 'the prefix was not prepared'
+grep -qx 'prepare: called' "$logdir/session.log" || fail 'what prepare.sh says is not in session.log'
+[[ $(grep -oE 'getting the prefix|the prefix is ready|windowserver pid=' "$logdir/session.log" | tr '\n' ,) == 'getting the prefix,the prefix is ready,windowserver pid=,' ]] ||
+    fail "the order of the steps: $(cat "$logdir/session.log")"
 echo 'exit status, environment, arguments, log, symlink and cleanup ok'
+
+# 1a. Without a prefix there is no session: nothing starts, and the status is not 0. Neither if a signal comes meanwhile, which
+# reaches prepare.sh and is waited for, even if that ends well. The next login works.
+no_session() { # WANTED-STATUS SHELL [NAME=VALUE]...
+    local want=$1 shell=$2 status=0
+    shift 2
+    rm -f "$tmp/out/"{ws.env,desktop,darling}
+    env "$@" "$shell" "$launcher" 2> "$tmp/refuse.err" || status=$?
+    [[ $status == "$want" && ! -e $tmp/out/ws.env && ! -e $tmp/out/desktop && ! -e $state/session/windowserver.pid ]] || fail "without a prefix: status $status"
+    grep -q 'could not get the prefix ready, see ' "$tmp/refuse.err" || fail "what the user is told: $(cat "$tmp/refuse.err")"
+    grep -q "the prefix is not ready status=$want: no session" "$cur/session.log" || fail 'session.log does not say that there is no prefix'
+}
+for shell in bash /bin/bash; do
+    no_session 5 "$shell" FAKE_PREPARE=5
+    for signal in TERM HUP; do
+        rm -f "$tmp/out/"{preparing,tidied}
+        (
+            for _ in $(seq 1 100); do [[ -e $tmp/out/preparing ]] && break; sleep .1; done
+            pkill "-$signal" -f "$launcher"
+        ) &
+        no_session 143 "$shell" FAKE_PREPARE=wait
+        [[ -e $tmp/out/tidied ]] || fail "the launcher did not wait for prepare.sh after SIG$signal"
+        wait
+    done
+done
+rm -f "$tmp/out/ws.env"
+status=0
+FAKE_STATUS=3 bash "$launcher" || status=$?
+[[ $status == 3 && -e $tmp/out/ws.env ]] || fail "the login after those that failed: status $status"
+echo 'no session without a prefix ok'
+
+# 1b. A user has one session at a time, and what a session leaves running does not count as one.
+(
+    exec 9>> "$state/session/lock"
+    flock -n 9 || fail 'the lock is taken after the session'
+    status=0
+    bash "$launcher" 2> "$tmp/refuse.err" 9>&- || status=$?
+    [[ $status == 1 && $(cat "$tmp/refuse.err") == *'has another session'* ]] || fail "a second session: status $status"
+)
+# What it starts gets a lock only if it has to outlast a launcher that was killed, and never Darling or the desktop's clients.
+rm "$tmp/out/descriptors"
+FAKE_MODE=ready FAKE_STATUS=0 bash "$launcher" || fail 'the session for the descriptors'
+[[ $(sort -u "$tmp/out/descriptors") == $'darling\ndesktop.sh\nprepare.sh 8 9\nsugarplum-windowserver 9' ]] || fail "who has which lock: $(cat "$tmp/out/descriptors")"
+echo 'one session at a time ok'
+
+# 1c. install.sh and a session keep each other out.
+refused() { # WORDS: a login that ends before anything happens
+    local status=0
+    rm -f "$tmp/out/prepare"
+    bash "$launcher" 2> "$tmp/refuse.err" || status=$?
+    [[ $status == 1 && ! -e $tmp/out/prepare && $(cat "$tmp/refuse.err") == *"$1"* ]] || fail "a login that should say '$1': status $status, $(cat "$tmp/refuse.err")"
+}
+locked() { (exec 7< "$tmp/lock"; ! flock -n 7); } # some session has it
+locked && fail 'the lock is taken after the session'
+(
+    exec 7< "$tmp/lock"
+    flock -n 7
+    refused 'is being installed or removed'
+)
+mv "$tmp/lock" "$tmp/no-lock"
+refused 'is not installed'
+# An uninstall removes the file, with or without an install after it, when the launcher has already opened it.
+mkdir "$tmp/racing"
+for after in true 'touch "$lock"'; do
+    mv "$tmp/no-lock" "$tmp/lock"
+    printf '#!/usr/bin/env bash\nlock=%q\nif [[ -e $lock ]]; then mv "$lock" %q; %s; fi\nexec %q "$@"\n' "$tmp/lock" "$tmp/no-lock" "$after" "$(command -v flock)" > "$tmp/racing/flock"
+    chmod +x "$tmp/racing/flock"
+    PATH=$tmp/racing:$PATH refused 'was being removed'
+done
+rm -f "$tmp/no-lock"
+[[ -e $tmp/lock ]] || fail 'no lock for the cases below'
+echo 'install.sh and sessions ok'
 
 # 2. SIGTERM is forwarded and the fake's status is returned. A stale socket is removed first.
 rm -f "$tmp/out/darling" "$tmp/out/term" "$tmp/out/up" "$tmp/out/desktop" "$tmp/out/stopped"
@@ -153,6 +260,7 @@ env -u SUGARPLUM_RUNTIME_OS_LOG_DEBUG FAKE_MODE=wait bash "$launcher" &
 pid=$!
 for _ in $(seq 1 100); do [[ -f $tmp/out/up && -s $tmp/out/desktop && -s $tmp/out/oslog ]] && break; sleep 0.1; done
 [[ -f $tmp/out/up ]] || fail 'fake windowserver did not start'
+locked || fail 'install.sh could run during a session'
 [[ $(cat "$tmp/out/oslog") == unset ]] || fail "debug os_log switch set without the flag file: $(cat "$tmp/out/oslog")"
 cmp "$tmp/out/desktop" "$state/session/windowserver.pid" || fail 'wrong desktop compositor'
 kill -TERM "$pid"
@@ -276,17 +384,28 @@ grep -q 'cleanup: Mach relay removal status=1' "$cur/session.log" || fail 'a fai
 mv "$tmp/relay.sh" "$payload/runtime/relay.sh"
 echo 'relay cleanup ok'
 
-# 3. A live windowserver owning the pid file makes the launcher refuse.
+# 3. The launcher is killed. As long as its compositor runs, there is no other session. A pid file alone, whose pid another
+# program has by now, stops nobody.
+rm -f "$tmp/out/up"
+env FAKE_MODE=wait bash "$launcher" &
+pid=$!
+for _ in $(seq 1 100); do [[ -f $tmp/out/up && -s $state/session/windowserver.pid ]] && break; sleep 0.1; done
+compositor=$(cat "$state/session/windowserver.pid")
+kill -KILL "$pid"
+wait "$pid" 2>/dev/null || true
+pid=$compositor
+refused 'has another session'
+kill -KILL "$compositor"
+pkill -TERM -f "$payload/runtime/desktop.sh" || true
+# The fake one has a sleep, which goes on for a moment.
+for _ in $(seq 1 100); do (exec 7>> "$state/session/lock"; flock -n 7) && break; sleep 0.1; done
 sleep 30 &
 pid=$!
 echo "$pid" > "$state/session/windowserver.pid"
-status=0
-bash "$launcher" 2> "$tmp/refuse.err" || status=$?
-[[ $status == 1 ]] || fail "launcher did not refuse (status $status)"
-grep -q 'already running' "$tmp/refuse.err" || fail 'no refusal message'
+[[ $(session_status FAKE_STATUS=3) == 3 ]] || fail 'a pid file of before stops a login'
 kill "$pid"
 pid=
-echo 'refusal ok'
+echo 'launcher that was killed ok'
 
 # 4. The launcher also runs under the system bash 3.2 on macOS.
 if [[ -x /bin/bash && $(uname -s) == Darwin ]]; then
@@ -305,7 +424,9 @@ grep -qF 'darling shutdown status=9' "$cur/session.log" || fail 'shutdown status
 # Without a payload it says so, and starts nothing.
 rm -f "$tmp/out/ws.env"
 status=0
-SUGARPLUM_RUNTIME_PAYLOAD=$tmp/no-payload bash "$launcher" 2> "$tmp/refuse.err" || status=$?
+mkdir "$tmp/not-installed"
+touch "$tmp/not-installed/lock"
+SUGARPLUM_RUNTIME_PAYLOAD=$tmp/not-installed/payload bash "$launcher" 2> "$tmp/refuse.err" || status=$?
 [[ $status == 1 && ! -e $tmp/out/ws.env && $(cat "$tmp/refuse.err") == *'Sugarplum is not installed'* ]] || fail "a session without a payload: status $status"
 
 # 5. The desktop clients' script: the layout and the relay are in the prefix when Darling boots, no client starts before the
@@ -441,24 +562,42 @@ grep -q 'the Mach relay did not start' "$desk/out" || fail 'a relay that does no
 echo 'desktop clients ok'
 
 # 6. The runner leaves the layout as a file for the launcher, or removes it, once finish() and the watchdog are there to
-# remove it after the run. It checks the binaries once the relay serves.
+# remove it after the run. It checks the binaries once the relay serves. For another user it does all of it as that user.
 runner=$here/sugarplum-vm-sddm-session.sh
-layout_file() { # LAYOUT: what is in the file afterwards, which had another one before
-    (
-        session=$tmp/runner-session SUGARPLUM_HARNESS_KEYBOARD_LAYOUT=$1
-        mkdir -p "$session"
-        echo old > "$session/keyboard-layout"
-        eval "$(sed -n '/^log "watchdog started /,$p' "$runner" | sed -n '/^if \[\[ -n ${SUGARPLUM_HARNESS_KEYBOARD_LAYOUT:-} \]\]; then$/,/^fi$/p')"
-        cat "$session/keyboard-layout" 2>/dev/null || echo none
-    )
+[[ $(sed -n '/^log "watchdog started /,$p' "$runner" | grep -c '^session_file keyboard-layout "${SUGARPLUM_HARNESS_KEYBOARD_LAYOUT:-}"$') == 1 ]] || fail 'the runner does not write the layout after it has started the watchdog'
+eval "$(sed -n '/^session_file() {/,/^}/p' "$runner")"
+sudo() { [[ "$1 $2 $3 $4" == '-A -u dave -H' ]] || return 9; echo dave >> "$tmp/out/as"; "${@:5}"; }
+for as_user in '' 'sudo -A -u dave -H'; do
+    read -ra as_user <<< "$as_user"
+    session=$tmp/runner-session
+    rm -rf "$session" "$tmp/out/as"
+    session_file keyboard-layout ''
+    [[ ! -e $session ]] || fail 'the folder of a session is there before the first login'
+    session_file keyboard-layout "de:neo 'x'"
+    [[ $(cat "$session/keyboard-layout") == "de:neo 'x'" && $(stat -c %a "$session") == 700 ]] || fail "the runner's layout file: $(cat "$session/keyboard-layout")"
+    session_file keyboard-layout ''
+    [[ ! -e $session/keyboard-layout ]] || fail 'the layout file is not removed'
+    [[ $(sort -u "$tmp/out/as" 2>/dev/null || true) == "${as_user[3]:-}" ]] || fail "the layout file as ${as_user[*]:-the same user}"
+done
+unset -f sudo
+as_user=()
+# Whose session it is, from the runner's own lines.
+session_of_user() { # NAME=VALUE...
+    env PATH="$tmp/bin:$PATH" HOME=/home/carol "$@" bash -c '
+        id() { case $1 in -un) echo carol ;; -u) echo "uid of $2" ;; esac; }
+        getent() { echo "$2:x:1:1::/home/$2:/bin/sh"; }
+        eval "$(sed -n "/^session_user=/,/^if .* as_user=/p" "$1")"
+        echo "$session_user $session_password $session_uid $prefix $sock ${as_user[*]}"' _ "$runner"
 }
-[[ $(layout_file de) == de && $(layout_file '') == none ]] || fail "the runner's layout file: $(layout_file de), $(layout_file '')"
+[[ $(session_of_user) == 'carol 123456 uid of carol /home/carol/.local/share/sugarplum/prefix /home/carol/.local/state/sugarplum/session/windowserver.sock ' ]] || fail "the runner's own session: $(session_of_user)"
+[[ $(session_of_user SUGARPLUM_HARNESS_SESSION_USER=dave SUGARPLUM_HARNESS_SESSION_PASSWORD=pw) == 'dave pw uid of dave /home/dave/.local/share/sugarplum/prefix /home/dave/.local/state/sugarplum/session/windowserver.sock sudo -A -u dave -H' ]] ||
+    fail "another user's session: $(session_of_user SUGARPLUM_HARNESS_SESSION_USER=dave)"
 finish_run() { # [RM-STATUS]: the steps of finish() in a run with a session, and its last line
     set +o pipefail # the caller looks at the output only
     (
         set -e # as in the runner; $() turns it off
         session=$tmp/runner-session logs=$tmp/runner-logs rm_status=${1:-0} new_id=7 ended=0
-        ws_logdir='' watchdog_file=$tmp/no-watchdog stock=stock before_dyld=same results=()
+        ws_logdir='' work=$HOME/sugarplum-work as_user=() watchdog_file=$tmp/no-watchdog stock=stock before_dyld=same results=()
         mkdir -p "$session" "$logs"
         echo de > "$session/keyboard-layout"
         log() { :; }
@@ -474,7 +613,7 @@ finish_run() { # [RM-STATUS]: the steps of finish() in a run with a session, and
         dump_sessions() { :; }
         stat() { echo same; }
         rm() { echo "rm $*"; ((rm_status == 0)) || return "$rm_status"; command rm "$@"; }
-        eval "$(sed -n '/^finish() {/,/^}/p' "$runner")"
+        eval "$(sed -n '/^session_file() {/,/^}/p; /^finish() {/,/^}/p' "$runner")"
         finish
     ) | grep -avE '^(SKIP|Stock)' | xargs
 }
@@ -497,7 +636,7 @@ got=$(finish_run 1)
     [[ $(cat "$tmp/out/sudo") == *"$saved state.conf" ]] || fail 'the watchdog does not restore state.conf'
     [[ ! -e $session/keyboard-layout ]] || fail 'the watchdog leaves the layout file'
 )
-[[ $(sed -n '/^step_e() {/,/^}/p' "$runner" | grep -oE 'wait_for .the Mach relay. .*relay_wait|aqua_check_binaries' | awk '{print $1}' | xargs) == 'wait_for aqua_check_binaries' ]] \
+[[ $(sed -n '/^step_e() {/,/^}/p' "$runner" | grep -oE 'wait_for .the Mach relay. .*relay_serving|aqua_check_binaries' | awk '{print $1}' | xargs) == 'wait_for aqua_check_binaries' ]] \
     || fail 'the runner checks the binaries before the relay serves'
 echo 'runner ok'
 
@@ -643,8 +782,8 @@ expect_verdict check $'APPLE_SKYLIGHT_IMAGE app=calculator skylight=apple \nAPPL
 # A mistake in the verdict fails the run, and finish() goes on. Before it come the VT and state.conf.
 session_verdict() { set -u; echo "$no_such_variable"; }
 [[ $(verdict) == "$failed"rc=1 ]] || fail "a verdict that breaks: $(verdict)"
-order=$(sed -n '/^finish() {/,/^}/p' "$runner" | grep -oE '^ *(restore_state_conf|ensure_kde|cp -a|\(session_verdict\))' | xargs)
-[[ $order == 'restore_state_conf ensure_kde cp -a (session_verdict)' ]] || fail "the order of finish(): $order"
+order=$(sed -n '/^finish() {/,/^}/p' "$runner" | grep -oE '^ *(restore_state_conf|ensure_kde|.*tar -C "\$ws_logdir"|\(session_verdict\))' | sed 's/.*tar -C.*/tar/' | xargs)
+[[ $order == 'restore_state_conf ensure_kde tar (session_verdict)' ]] || fail "the order of finish(): $order"
 # Every list that the verdict wants is saved, and the process list is taken while Darling runs.
 for label in desktop finder calculator; do
     grep -qE "^apple_skylight_window_list \"\\\$sock\" $label \|\| true$" "$here/sugarplum-vm-desktop-test.sh" || fail "the desktop test does not save the list $label"
@@ -654,7 +793,7 @@ for label in systemuiserver controlcenter; do
 done
 grep -q '^apple_skylight_window_list "$sock" desktop || true$' "$here/sugarplum-vm-session-app.sh" || fail 'session-app does not save the list desktop'
 grep -q '^    save_window_list calculator || true$' "$runner" || fail 'check does not save the list calculator'
-sed -n '/^step_f() {/,/^}/p' "$runner" | grep -q '^    snapshot_processes "$ws_logdir/failed-processes.txt"$' || fail 'step f does not save the process list'
+sed -n '/^step_f() {/,/^}/p' "$runner" | grep -q '^    snapshot_processes "$logs/failed-processes.txt"$' || fail 'step f does not save the process list'
 # TextEdit and the Calculator of check get Apple's SkyLight.
 grep -q '^menu_launch textedit .* "$selection:$apple_skylight" ' "$here/sugarplum-vm-desktop-test.sh" || fail "TextEdit does not get Apple's SkyLight"
 grep -q '^ *images=$calc:$apple_skylight$' "$here/sugarplum-vm-session-app.sh" || fail "session-app does not get Apple's SkyLight"

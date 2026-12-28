@@ -91,9 +91,11 @@ done
 [[ $(wrapper_choice lifecycle) == 'dock  finder prefix-apple-lsd-finder 0' ]] || fail "the wrapper on lifecycle: $(wrapper_choice lifecycle)"
 # The mode is only that of the native runner.
 [[ $(wrapper_choice menus textedit-windows) == *' prefix-apple-lsd-finder 0' ]] || fail "the wrapper on menus: $(wrapper_choice menus textedit-windows)"
-for mode in db icons dock-launch desktop; do
+for mode in db icons dock-launch; do
     [[ $(wrapper_choice "$mode") == "dock  finder prefix-apple-$mode 1" ]] || fail "the wrapper on $mode: $(wrapper_choice "$mode")"
 done
+
+if (wrapper_choice desktop) > /dev/null 2>&1; then fail "the wrapper still prepares the session's prefix"; fi
 
 # What runtime/daemons.sh does about the LaunchServices database. test-runtime.sh has the rest of that script.
 # shellcheck source=runtime/daemons.sh

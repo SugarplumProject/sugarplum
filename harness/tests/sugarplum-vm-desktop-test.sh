@@ -4,14 +4,15 @@
 # sugarplum-vm-sddm-session.sh judges the six: desktop, finder, calculator, textedit-ready, systemuiserver and controlcenter.
 # shellcheck disable=SC2031,SC2034,SC2154 # shared runner variables
 set -Eeuo pipefail
-work=$HOME/sugarplum-work
+work=${SUGARPLUM_HARNESS_WORK:-$HOME/sugarplum-work}
 stage=$work/stage
+runtime_installed=1
 # shellcheck source=harness/tests/sugarplum-vm-runtime.sh
 source "$stage/sugarplum-vm-runtime.sh"
 logs=$1
 log=$logs/wayland.log
-sock=$work/session/windowserver.sock
-export DPREFIX=$work/prefix-apple-desktop SUGARPLUM_HARNESS_BACKEND=drm
+sock=$SUGARPLUM_RUNTIME_STATE/session/windowserver.sock
+export DPREFIX=$SUGARPLUM_RUNTIME_PREFIX SUGARPLUM_HARNESS_BACKEND=drm
 source "$stage/sugarplum-vm-backend.sh"
 source "$stage/sugarplum-vm-dock-launch.sh"
 source "$stage/sugarplum-vm-menus.sh"
@@ -164,7 +165,7 @@ if [[ ${2:-} == systemuiserver || ${2:-} == controlcenter ]]; then
     mouse "$alert_ok"
     sleep 1
     front finder before-extra
-    dsmos_key=$(< "$work/secrets/dsmos-key")
+    dsmos_key=$(< "$SUGARPLUM_RUNTIME_KEY")
     test "${#dsmos_key}" = 64
     images="$selection:$(cat "$payload"/images/{finder,dock}-images.txt "$stage/systemuiserver-images.txt" | paste -sd: -)"
     start_desktop_client SystemUIServer "$images:$apple_skylight" '' -menuExtras "($paths)"
@@ -218,7 +219,7 @@ if [[ ${2:-} == controlcenter ]]; then
     mouse "$alert_ok"
     sleep 1
     front finder before-controlcenter
-    dsmos_key=$(< "$work/secrets/dsmos-key")
+    dsmos_key=$(< "$SUGARPLUM_RUNTIME_KEY")
     test "${#dsmos_key}" = 64
     images="$selection:$(cat "$payload"/images/{finder,dock}-images.txt "$stage"/{systemuiserver,controlcenter}-images.txt | paste -sd: -)"
     mark=$(wc -l < "$log")

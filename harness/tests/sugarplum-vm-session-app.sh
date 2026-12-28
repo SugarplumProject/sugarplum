@@ -1,22 +1,22 @@
 #!/usr/bin/env bash
 # VM side: launch an app into the running sugarplum SDDM session (sugarplum-session.sh). Usage:
 #   sugarplum-vm-session-app.sh calculator
-# Uses the session socket $work/session/windowserver.sock and writes app.log/layer-readback.log into the session log
-# directory $work/session/current/<app>/. Uses the running desktop prefix. Once the desktop is there it saves the window list
+# It uses what is installed, and the places of the user's session (runtime/paths.sh): it writes app.log/layer-readback.log into
+# session/current/<app>/ there. Once the desktop is there it saves the window list
 # aw-desktop.json, starts the app on Apple's own SkyLight and leaves it running, waits (bounded, host-thermal-aware like the
 # native runner) for its full window and prints machine-readable lines:
 #   APP=calculator HOST_PID=<timeout pid> PID=<darwin pid> WID=<window id> POS=<x,y> ELAPSED_US=<n>
-# Exits 1 when no session windowserver is live or the window never appears. Overlays are not reinstalled.
-# Run from ~/sugarplum-work/stage on the VM.
+# Exits 1 when no session windowserver is live or the window never appears. Nothing is installed again.
+# Run from ~/sugarplum-work/stage on the VM, or from a copy of it (SUGARPLUM_HARNESS_WORK).
 # shellcheck disable=SC2031,SC2034,SC2154 # shared with runtime/apps.sh and sugarplum-vm-apple-skylight.sh
 set -Eeuo pipefail
 umask 077
-work=$HOME/sugarplum-work
+work=${SUGARPLUM_HARNESS_WORK:-$HOME/sugarplum-work}
 stage=$work/stage
+runtime_installed=1
 # shellcheck source=harness/tests/sugarplum-vm-runtime.sh
 source "$stage/sugarplum-vm-runtime.sh"
-media=$stage/media/20G1443
-session=$work/session
+session=$SUGARPLUM_RUNTIME_STATE/session
 sock=$session/windowserver.sock
 # shellcheck source=runtime/apps.sh
 source "$payload/runtime/apps.sh"
@@ -33,7 +33,7 @@ logs=$(readlink -f "$session/current") || die 'no session/current'
 ws=$logs/wayland.log
 [[ -f $ws ]] || die "missing $ws"
 
-export DPREFIX=$work/prefix-apple-desktop
+export DPREFIX=$SUGARPLUM_RUNTIME_PREFIX
 for ((i=0; i<180; i++)); do
     if grep -q 'window flushed .*size=260x284' "$ws" && grep -q 'window level set .*level=20' "$ws"; then break; fi
     kill -0 "$pid" 2>/dev/null || die 'compositor stopped'
@@ -47,7 +47,7 @@ executable='' images='' frame=''
 app_config() {
     case $app in
         calculator)
-            executable=$media/root/System/Applications/Calculator.app/Contents/MacOS/Calculator
+            executable=$SUGARPLUM_RUNTIME_APPLE/apps/Calculator.app/Contents/MacOS/Calculator
             images=$calc:$apple_skylight
             frame='window flushed.*size=232x321' ;;
         *) die "unknown app '$app' (supported: calculator)" ;;

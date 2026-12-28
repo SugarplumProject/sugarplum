@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Configure Apple's process manager and file coordination daemon for native events, SDDM, Finder and Dock.
+# Configure Apple's process manager and file coordination daemon for native events, Finder and Dock.
 # runtime/daemons.sh installs them. just vm-test and just vm-stage stage the daemons, RunningBoard and the shims.
 # The session case prepares its prefix without starting a second compositor.
 set -Eeuo pipefail
@@ -24,10 +24,9 @@ case ${1:-native-events} in
         # The open panel asks for the file extensions of TextEdit's types, which are in the database.
         if [[ ${SUGARPLUM_HARNESS_MODE:-} == textedit-windows ]]; then database=1; fi ;;
     session) runner=session ;;
-    db|icons|dock-launch|desktop)
+    db|icons|dock-launch)
         layer=finder
         prefix=$work/prefix-apple-$1
-        if [[ $1 == desktop ]]; then set -- dock-launch; fi
         runner=dock
         database=1 ;;
     finder|finder-folder|finder-browse|menus|menu-perf|dock|lifecycle|bundles)
@@ -69,7 +68,6 @@ if [[ $runner != native-events ]]; then
         dock-launch) daemons_install_desktop "$prefix" ;;
         bundles|db) daemons_install_apps "$prefix" ;;
     esac
-    if [[ $prefix == "$work/prefix-apple-desktop" ]]; then exit 0; fi
     exec bash "$stage/sugarplum-vm-$runner.sh" --apple-lsd "$1"
 fi
 marker=$(mktemp)
