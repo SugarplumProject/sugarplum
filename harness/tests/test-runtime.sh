@@ -13,7 +13,8 @@ set -Eeuo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
 runtime=$(cd "$here/../../runtime" && pwd)
 fail() { echo "FAIL: $*" >&2; exit 1; }
-tmp=$(cd "$(mktemp -d)" && pwd -P)
+tmp=$(mktemp -d)
+tmp=$(cd "$tmp" && pwd -P)
 trap 'rm -rf "$tmp"' EXIT
 unset "${!SUGARPLUM_@}" "${!XDG_@}"
 
@@ -126,18 +127,36 @@ done
 for app in Calculator TextEdit; do
     [[ ! -L $prefix/System/Applications/$app.app && -x $prefix/System/Applications/$app.app/Contents/MacOS/$app ]] || fail "$app is not in the prefix"
 done
-# A second time it changes nothing, and it repairs no bundle that somebody changed: it fails.
+# A second time it changes nothing. A bundle that somebody changed is replaced, with whatever is in it, so that it stops no login.
 daemons 'daemons_install "$prefix" 1; daemons_install_desktop "$prefix"' > /dev/null || fail 'a second install fails'
-echo changed > "$prefix/System/Applications/TextEdit.app/Contents/MacOS/TextEdit"
-if daemons 'daemons_install_apps "$prefix"' > /dev/null 2>&1; then fail 'a changed TextEdit passes'; fi
-rm -r "$prefix/System/Applications/TextEdit.app"
-ln -s "$tmp/elsewhere" "$prefix/System/Applications/TextEdit.app"
-if daemons 'daemons_install_apps "$prefix"' > /dev/null 2>&1; then fail 'a link in the place of TextEdit passes'; fi
+applications=$prefix/System/Applications
+app=$applications/TextEdit.app
+inodes=$(stat -c %i "$applications"/*.app)
+daemons 'daemons_install_apps "$prefix"' > /dev/null || fail 'the same apps again'
+[[ $(stat -c %i "$applications"/*.app) == "$inodes" ]] || fail 'the same apps were installed again'
+repaired() { # WHAT
+    daemons 'daemons_install_apps "$prefix"' > "$tmp/out" 2>&1 || fail "$1 stops the login: $(cat "$tmp/out")"
+    [[ ! -L $app && $(stat -c %a "$app") == 755 ]] && diff -r --no-dereference "$apple/apps/TextEdit.app/." "$app/." > /dev/null || fail "$1 stays"
+    [[ $(ls "$applications") == $'Calculator.app\nTextEdit.app' ]] || fail "$1 leaves $(ls "$applications")"
+}
+echo x > "$app/Contents/.DS_Store"
+mkdir -m 500 "$app/Contents/locked"
+repaired 'a file that somebody put in TextEdit'
+echo changed > "$app/Contents/MacOS/TextEdit"
+repaired 'a changed TextEdit'
+rm -r "$app"
+mkdir "$tmp/linked"
+touch "$tmp/linked/file"
+ln -s "$tmp/linked" "$app"
+repaired 'a link in the place of TextEdit'
+[[ -e $tmp/linked/file ]] || fail 'the link was followed'
+rm -r "$app"
+echo file > "$app"
+repaired 'a file in the place of TextEdit'
 # A copy that was cut short is not taken for the bundle.
-rm "$prefix/System/Applications/TextEdit.app"
-mkdir -p "$prefix/System/Applications/TextEdit.app.new/junk"
-daemons 'daemons_install_apps "$prefix"' > /dev/null || fail 'a copy that was cut short stops the next one'
-[[ ! -e $prefix/System/Applications/TextEdit.app.new && ! -e $prefix/System/Applications/TextEdit.app/junk ]] || fail 'a copy that was cut short is still there'
+rm -r "$app"
+mkdir -p "$app.new-abcdef/junk"
+repaired 'a copy that was cut short'
 
 # Without the database a prefix loses the job, and its log, of an earlier run that had it, and nothing else.
 touch "$prefix/var/log/apple-db.stderr" "$prefix/var/log/other.stderr"
@@ -196,7 +215,6 @@ got=$(harness 'env | grep ^SUGARPLUM_RUNTIME_ | LC_ALL=C sort')
 SUGARPLUM_RUNTIME_KEY=$work/secrets/dsmos-key
 SUGARPLUM_RUNTIME_OS_LOG_DEBUG=0
 SUGARPLUM_RUNTIME_PAYLOAD=$stage/payload
-SUGARPLUM_RUNTIME_PREFIX=$work/prefix-apple-desktop
 SUGARPLUM_RUNTIME_STATE=$work" ]] || fail "the harness's places: $got"
 [[ $(harness SUGARPLUM_HARNESS_OS_LOG_DEBUG=1 SUGARPLUM_HARNESS_APP_LOG=x=trace 'echo $SUGARPLUM_RUNTIME_OS_LOG_DEBUG $SUGARPLUM_RUNTIME_APP_LOG') == '1 x=trace' ]] || fail 'the switches of the harness do not reach the runtime'
 [[ -z $(harness 'echo "$aqua_prefix_ensure_hook"') && $(harness SUGARPLUM_HARNESS_IMAGE=a 'echo "$aqua_prefix_ensure_hook"') == image_prefix_ensure ]] || fail 'the hook for the images'
@@ -208,4 +226,23 @@ for f in ui/a ui.sig apps/Calculator.app/a apps/TextEdit.app/a; do [[ -s $work/m
 [[ ! -L $stage/bootstrap/ui/ui ]] || fail 'the second time it makes a link inside the tree'
 echo 'echo "$# $1 $SUGARPLUM_RUNTIME_STATE"' > "$stage/payload/runtime/a.sh"
 [[ $(env -i PATH="$PATH" HOME="$home" bash "$stage/sugarplum-vm-runtime.sh" a.sh 'one two') == "1 one two $work" ]] || fail 'a script of runtime/ that is run through it'
+# A script that works on the user's session gets the installed places, whatever its caller has set. $payload is absolute, so
+# paths.sh is read through a stand-in for `source`. Nothing is made in ~/sugarplum-work, which need not be there.
+mv "$work/media" "$tmp/media"
+installed=$(env -i PATH="$PATH" HOME="$home" SUGARPLUM_RUNTIME_STATE=/mine SUGARPLUM_RUNTIME_PREFIX=/mine PATHS="$runtime/paths.sh" bash -c '
+        set -Eeuo pipefail
+        source() { if [[ $1 == /opt/sugarplum/payload/runtime/paths.sh ]]; then builtin source "$PATHS"; else builtin source "$1"; fi; }
+        runtime_installed=1
+        builtin source "$HOME/sugarplum-work/stage/sugarplum-vm-runtime.sh"
+        echo "$payload $SUGARPLUM_HARNESS_WINDOWSERVER_BIN"
+        env | grep ^SUGARPLUM_RUNTIME_ | LC_ALL=C sort')
+[[ $installed == "/opt/sugarplum/payload /opt/sugarplum/payload/bin/sugarplum-windowserver
+SUGARPLUM_RUNTIME_APPLE=/opt/sugarplum/apple/20G1443
+SUGARPLUM_RUNTIME_DARLING_ROOT=/usr/local/libexec/darling
+SUGARPLUM_RUNTIME_KEY=/etc/sugarplum/dsmos-key
+SUGARPLUM_RUNTIME_OS_LOG_DEBUG=0
+SUGARPLUM_RUNTIME_PAYLOAD=/opt/sugarplum/payload
+SUGARPLUM_RUNTIME_PREFIX=$home/.local/share/sugarplum/prefix
+SUGARPLUM_RUNTIME_STATE=$home/.local/state/sugarplum" ]] || fail "the places of the installed session: $installed"
+[[ ! -e $work/media ]] || fail "a script for the installed session makes links in the harness's folder"
 echo 'runtime: ok'

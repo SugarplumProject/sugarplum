@@ -168,23 +168,34 @@ daemons_install_icons() { # PREFIX
     bash "${BASH_SOURCE[0]%/*}/icons.sh" "$1" "$1$daemons_wrapper"
 }
 
-# Dock resolves application URLs inside the prefix. Never overwrite an existing bundle or follow a symlink into another
-# installation.
+# Dock resolves application URLs inside the prefix. A bundle that is not as Apple's any more is replaced as a whole, since a file
+# that somebody or an app put in there must not keep the user from logging in. A link in its place goes, and is not followed.
 daemons_install_apps() { # PREFIX
-    local prefix=$1 apps=$1/System/Applications src dest
+    local prefix=$1 apps=$1/System/Applications src dest new
     [[ ! -L $prefix/System && ! -L $apps ]]
     mkdir -p "$apps"
     for src in "$SUGARPLUM_RUNTIME_APPLE"/apps/{Calculator,TextEdit}.app; do
         dest=$apps/${src##*/}
-        [[ ! -L $dest ]]
         # The source can be a link itself, so take what is in it.
-        if [[ ! -e $dest ]]; then
-            rm -rf "$dest.new"
-            cp -a "$src/." "$dest.new"
-            mv "$dest.new" "$dest"
+        if [[ ! -L $dest && -d $dest ]] && diff -qr --no-dereference "$src/." "$dest/."; then continue; fi
+        # What a run that was cut short left.
+        for new in "$dest".new-??????; do discard_bundle "$new"; done
+        new=$(mktemp -d "$dest.new-XXXXXX")
+        cp -a "$src/." "$new"
+        diff -qr --no-dereference "$src/." "$new/."
+        if [[ -e $dest || -L $dest ]]; then
+            mv --exchange -T "$new" "$dest"
+            echo "Replaced $dest, which was not as Apple's"
+            discard_bundle "$new"
+        else
+            mv -T "$new" "$dest"
         fi
-        diff -qr --no-dereference "$src/." "$dest/."
     done
+}
+# What cannot be removed stays, as it is in nobody's way.
+discard_bundle() { # PATH
+    if [[ -d $1 && ! -L $1 ]]; then find "$1" -type d ! -perm -u+rwx -exec chmod u+rwx {} \; || true; fi
+    rm -rf "$1" || echo "Could not remove all of $1, going on without"
 }
 
 daemons_install_desktop() { # PREFIX

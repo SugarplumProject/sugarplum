@@ -21,9 +21,10 @@
 #    the Darling archive hash, the hashes of dyld-cache-probe, its libdyld, iokitd-patched and SystemVersion.plist, and the signature
 #    of the Big Sur trees (ui, opencl, core, finder-icons). The Data forwarders, FileCoordination plist and FinderTest derive from
 #    the stock Darling files at assembly time. Same stamp: the prefix is reused untouched. Different stamp: a new prefix is
-#    built in a temporary directory beside the target and swapped in with `mv -T`, then the old one is removed; a live
-#    prefix is never changed in place, and the swap is refused while a Sugarplum session runs (windowserver.pid of paths.sh).
-#    A prefix without a stamp is refused.
+#    built in a temporary directory beside the target, PREFIX.new-XXXXXX, and exchanged with it in one step, then the old one is
+#    removed; a live prefix is never changed in place, and the swap is refused while a Sugarplum session runs (windowserver.pid
+#    of paths.sh). A prefix without a stamp is refused. The prefix of the user's session (SUGARPLUM_RUNTIME_PREFIX) keeps the
+#    user's folder: see aqua_prefix_keep_home. Every other prefix starts afresh.
 #  - Overlay files (crash tracer, metadata probe, the libraries named above, libsystem_eligibility, of which
 #    the finder layer uses the Finder variant, and the files for libraries that must look absent), declared once in
 #    aqua_prefix_overlays. They are not in the stamp, only the list of the absent libraries is. Every
@@ -34,7 +35,8 @@
 # after every aqua_prefix_ensure.
 # A caller that has the system elsewhere than in the prefix sets aqua_prefix_ensure_hook to the name of a function, which
 # aqua_prefix_ensure then calls with PREFIX instead.
-# Run directly: prefix.sh check|ensure LAYER PREFIX (check exits 0 ok, 3 missing, 4 stale, 5 unstamped).
+# Run directly: prefix.sh check|ensure LAYER [PREFIX], by default that of the session (check exits 0 ok, 3 missing, 4 stale,
+# 5 unstamped).
 # The stock dyld mtime must not change while assembling.
 # shellcheck disable=SC2154
 
@@ -50,14 +52,17 @@ aqua_prefix_dock_sha=daefa8a250c97dbf4e08e0d36a66b67a82669f811a639ad65608b3159f3
 
 aqua_prefix_log() { printf 'prefix: %s\n' "$*" >&2; }
 aqua_prefix_die() { aqua_prefix_log "ERROR: $*"; return 1; }
+# Darling goes on after the command that started it, so every `darling` in here is run without the descriptors of the locks that
+# prepare.sh has, or they would stay locked.
+aqua_prefix_shutdown() { DPREFIX=$1 timeout -k 2 10 darling shutdown </dev/null 8<&- 9>&-; } # PREFIX
 
 # Fresh Darling init into the empty directory $1: first boot, host certificate import, shutdown.
 aqua_prefix_init() (
     set -e
     local copy=$1 stock=$aqua_prefix_stock_root/usr/lib/dyld before after anchors i
     before=$(stat -c %y "$stock")
-    trap 'DPREFIX=$copy timeout -k 2 10 darling shutdown </dev/null || true' EXIT
-    DPREFIX=$copy timeout -k 3 30 darling shell uname -a </dev/null
+    trap 'aqua_prefix_shutdown "$copy" || true' EXIT
+    DPREFIX=$copy timeout -k 3 30 darling shell uname -a </dev/null 8<&- 9>&-
     # Host certificate import continues after the first shell returns.
     # An early shutdown can strand certsIndex.data.<pid> on the next boot.
     anchors=$copy/System/Library/Security/Certificates.bundle/Contents/Resources
@@ -69,7 +74,7 @@ aqua_prefix_init() (
         echo 'Darling host certificate import did not finish' >&2
         exit 1
     }
-    DPREFIX=$copy timeout -k 2 10 darling shutdown </dev/null
+    aqua_prefix_shutdown "$copy"
     trap - EXIT
     after=$(stat -c %y "$stock")
     echo "Initialized $copy stock dyld before=$before after=$after"
@@ -291,8 +296,7 @@ aqua_prefix_sync_overlays() {
     fi
     for entry in "${todo[@]}"; do
         IFS='|' read -r src dest m <<<"$entry"
-        install -D -m "$m" "$src" "$p/$dest.new.$$"
-        mv -f "$p/$dest.new.$$" "$p/$dest"
+        install -D -m "$m" "$src" "$p/$dest.new.$$" && mv -f "$p/$dest.new.$$" "$p/$dest" || return 1
         aqua_prefix_log "refreshed $dest in $p"
     done
 }
@@ -303,7 +307,42 @@ aqua_prefix_build_layer() {
     aqua_prefix_init "$copy" >&2
     "aqua_prefix_layer_$layer" "$copy"
     aqua_prefix_sync_overlays "$layer" "$copy" nobusy
+    # For its user alone, as Darling makes it. The trees that were copied into it brought the mode of their own top folder.
+    chmod 700 "$copy"
     printf '%s\n' "$stamp" > "$copy/.sugarplum-prefix"
+}
+
+# Remove a prefix, whose Darling is down, with the work directory that Darling's overlay had beside it. Some of
+# the latter is root's, so a folder of a few KB, PREFIX.new-XXXXXX.workdir, can stay after a prefix was made or made anew. Only root
+# can remove it, and it does no harm.
+aqua_prefix_remove() { # PREFIX
+    # An app that was stopped with a document open leaves its older versions in a folder without write permission.
+    find "$1" -type d ! -perm -u+w -exec chmod u+w {} + || true
+    rm -rf "$1.workdir" 2>/dev/null || true
+    rm -rf "$1"
+}
+# Remove what assemblies of PREFIX that were cut short left beside it. No other may be running. What cannot be removed stays, as
+# it is in nobody's way.
+aqua_prefix_remove_copies() { # PREFIX
+    local copy
+    for copy in "$1".new-??????; do
+        [[ -d $copy && ! -L $copy ]] || continue
+        aqua_prefix_shutdown "$copy" >/dev/null 2>&1 || true
+        aqua_prefix_log "removing $copy, which was not finished"
+        aqua_prefix_remove "$copy" || aqua_prefix_log "could not remove all of $copy, going on without"
+    done
+    rm -rf "$1".new-??????.workdir 2>/dev/null || true
+}
+# Give the new prefix the user's folder of the old one, in the place of its own: with FinderTest only if that is still there. It
+# is a copy, so that the old prefix stays whole until the new one has taken its place. The caches stay behind, as they can be of
+# files that are different now. So does all that is outside the folder, such as the LaunchServices database and the icons.
+aqua_prefix_keep_home() { # OLD NEW
+    local name from to
+    name=$(id -un) || return 1
+    from=$1/Users/$name to=$2/Users/$name
+    if [[ ! -e $from && ! -L $from ]]; then return 0; fi
+    if [[ -L $1/Users || -L $from || ! -d $from || -L $2/Users ]]; then aqua_prefix_die "$from is not a folder"; return 1; fi
+    rm -rf "$to" && mkdir -p "$2/Users" && cp -a --reflink=auto "$from" "$to" && rm -rf "$to/Library/Caches"
 }
 
 aqua_prefix_assemble() {
@@ -314,28 +353,40 @@ aqua_prefix_assemble() {
     [[ -s $aqua_prefix_darling/dyld-cache-probe && -s $aqua_prefix_darling/libdyld-cache-probe.dylib && -s $aqua_prefix_darling/iokitd-patched ]] \
         || { aqua_prefix_die "dyld-cache-probe, its libdyld or iokitd-patched is missing in $aqua_prefix_darling"; return 1; }
     aqua_prefix_log "assembling $prefix (layer $layer)"
-    copy=$(mktemp -d "$prefix.XXXXXX")
+    copy=$(mktemp -d "$prefix.new-XXXXXX") || return 1
     # The build runs in its own bash so that errexit stays active inside the layer functions.
     if ! bash "${BASH_SOURCE[0]}" build-layer "$layer" "$copy" "$stamp"; then
-        DPREFIX=$copy timeout -k 2 10 darling shutdown </dev/null >/dev/null 2>&1 || true
-        [[ $copy == "$prefix".?????? ]] && rm -rf "$copy"
+        aqua_prefix_shutdown "$copy" >/dev/null 2>&1 || true
+        aqua_prefix_remove "$copy"
         aqua_prefix_die "could not assemble $prefix"
         return 1
     fi
     after=$(stat -c %y "$stock")
     if [[ $before != "$after" ]]; then
+        aqua_prefix_remove "$copy"
         aqua_prefix_die "stock dyld mtime changed during assembly: before=$before after=$after"
         return 1
     fi
     if [[ -e $prefix ]]; then
-        # A stale prefix with our stamp: move it aside, then drop it once the new one is in place.
-        mv -T "$prefix" "$copy.old"
-        mv -T "$copy" "$prefix"
-        # An app that was stopped with a document open leaves its older versions in a folder without write permission.
-        find "$copy.old" -type d ! -perm -u+w -exec chmod u+w {} +
-        rm -rf "$copy.old"
+        # A stale prefix with our stamp.
+        if [[ $prefix == "$SUGARPLUM_RUNTIME_PREFIX" ]] && ! aqua_prefix_keep_home "$prefix" "$copy"; then
+            aqua_prefix_remove "$copy"
+            aqua_prefix_die "could not take the user's folder over from $prefix, which stays as it was"
+            return 1
+        fi
+        # After a power loss the new prefix must not have empty files while the old one is gone.
+        if ! sync -f "$copy" || ! mv --exchange -T "$copy" "$prefix"; then
+            aqua_prefix_remove "$copy"
+            aqua_prefix_die "could not put the new prefix in the place of $prefix, which stays as it was"
+            return 1
+        fi
+        # Now the old one.
+        { sync -f "$prefix" && aqua_prefix_remove "$copy"; } || aqua_prefix_log "could not remove all of the old prefix, $copy"
     else
-        mv -T "$copy" "$prefix"
+        # Its stamp would say that it is complete.
+        sync -f "$copy" || return 1
+        mv -T "$copy" "$prefix" || return 1
+        rm -rf "$copy.workdir" 2>/dev/null || true
     fi
     aqua_prefix_log "assembled $prefix"
 }
@@ -375,7 +426,7 @@ aqua_prefix_ensure_stamp() {
                 return 1
             fi
             aqua_prefix_log "$prefix is stale (assembler or Big Sur inputs changed); rebuilding it beside the old one"
-            DPREFIX=$prefix timeout -k 2 10 darling shutdown </dev/null >/dev/null 2>&1 || true ;;
+            aqua_prefix_shutdown "$prefix" >/dev/null 2>&1 || true ;;
         *) return "${rc:-1}" ;;
     esac
     aqua_prefix_assemble "$layer" "$prefix"
@@ -386,13 +437,13 @@ aqua_prefix_ensure() {
     aqua_prefix_ensure_stamp "$1" "$2" && aqua_prefix_sync_overlays "$1" "$2" && aqua_prefix_skylight_expect "$2"
 }
 
-# Run directly: check|ensure LAYER PREFIX, and build-layer LAYER COPY STAMP (used by aqua_prefix_assemble).
+# Run directly: check|ensure LAYER [PREFIX], and build-layer LAYER COPY STAMP (used by aqua_prefix_assemble).
 if [[ ${BASH_SOURCE[0]} == "$0" ]]; then
     set -Eeuo pipefail
     case ${1:-} in
         build-layer) aqua_prefix_build_layer "$2" "$3" "$4" ;;
-        check) aqua_prefix_status "$2" "$3" || exit $? ;;
-        ensure) aqua_prefix_ensure "$2" "$3" ;;
-        *) echo "Usage: $0 check|ensure LAYER PREFIX (or source it)" >&2; exit 2 ;;
+        check) aqua_prefix_status "$2" "${3:-$SUGARPLUM_RUNTIME_PREFIX}" || exit $? ;;
+        ensure) aqua_prefix_ensure "$2" "${3:-$SUGARPLUM_RUNTIME_PREFIX}" ;;
+        *) echo "Usage: $0 check|ensure LAYER [PREFIX] (or source it)" >&2; exit 2 ;;
     esac
 fi
