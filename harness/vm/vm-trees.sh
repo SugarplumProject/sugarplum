@@ -4,7 +4,7 @@
 # (harness/tools/tree-sig.py). Needs $here (harness/vm), $root (the repository), log and die, and vm-env.sh sourced with the VM
 # selected. Sets no shell options.
 # stage_tree compares the VM's signature with the source's and copies only when they differ. It writes the signature to
-# DEST.sig, which sugarplum-vm-prefix.sh reads for a prefix's stamp.
+# DEST.sig, which runtime/prefix.sh reads for a prefix's stamp.
 # shellcheck disable=SC2154
 
 # vmx never reads the caller's stdin (inside `while read` loops ssh would eat it); vmx_in forwards stdin.

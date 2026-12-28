@@ -12,6 +12,8 @@ umask 077
 apple_skylight_expected_unhandled=(HWCaptureWindowListToIOSurface)
 work=$HOME/sugarplum-work
 stage=$work/stage
+# shellcheck source=harness/tests/sugarplum-vm-runtime.sh
+source "$stage/sugarplum-vm-runtime.sh"
 if [[ ${1:-} == --apple-lsd ]]; then
     export DPREFIX=$work/prefix-apple-lsd-finder
     if [[ -n ${SUGARPLUM_HARNESS_IMAGE:-} ]]; then export DPREFIX=$work/prefix-image; fi
@@ -22,12 +24,10 @@ XDG_RUNTIME_DIR=/run/user/$(id -u)
 export XDG_RUNTIME_DIR WAYLAND_DISPLAY=wayland-0 WINIT_UNIX_BACKEND=wayland QT_QPA_PLATFORM=wayland
 export DBUS_SESSION_BUS_ADDRESS=unix:path=$XDG_RUNTIME_DIR/bus
 unset DISPLAY
-# shellcheck source=harness/tests/sugarplum-vm-prefix.sh
-source "$stage/sugarplum-vm-prefix.sh"
-# shellcheck source=sugarplum-vm-os-log.sh
-source "$stage/sugarplum-vm-os-log.sh"
-# shellcheck source=sugarplum-vm-trace.sh
-source "$stage/sugarplum-vm-trace.sh"
+# shellcheck source=runtime/prefix.sh
+source "$payload/runtime/prefix.sh"
+# shellcheck source=runtime/apps.sh
+source "$payload/runtime/apps.sh"
 # shellcheck source=harness/tests/sugarplum-vm-binaries.sh
 source "$stage/sugarplum-vm-binaries.sh"
 # shellcheck source=harness/tests/sugarplum-vm-relay.sh
@@ -210,7 +210,7 @@ timeout -k 2 10 darling shutdown </dev/null >> "$logs/setup.log" 2>&1 || true
 apple_skylight_forget_windows com.apple.finder
 apple_skylight_keyboard_layout "$keyboard_layout"
 # The images of launchservicesd, from the same list: the relay tells it which app is in front.
-relay_install "$DPREFIX" "$sock" "$logs/mach-relay.log" "$(paste -sd: "$stage/dist/experiments/big-sur-cache/calculator-boundary-selection.txt")"
+relay_install "$DPREFIX" "$sock" "$logs/mach-relay.log" "$(paste -sd: "$payload/images/calculator-boundary-selection.txt")"
 aqua_backend_enter "$logs/compositor.pid"
 SUGARPLUM_WINDOWSERVER_LOG_FILE="$logs/windowserver.log" \
     SUGARPLUM_LOG=info,sugarplum_windowserver=debug,sugarplum_windowserver_base=debug \
@@ -250,8 +250,7 @@ if [[ ${SUGARPLUM_HARNESS_FINDER_DATA_MAPPING:-1} == 1 ]]; then
 fi
 # Darling resets the system version on boot. Restore the same identity as the controls.
 version=/System/Library/CoreServices/SystemVersion.plist
-probe=$stage/dist/experiments/big-sur-cache
-timeout -k 2 10 darling shell /bin/cp -f "/Volumes/SystemRoot$probe/overlays$version" "$version" </dev/null >> "$logs/setup.log" 2>&1
+timeout -k 2 10 darling shell /bin/cp -f "/Volumes/SystemRoot$payload/overlays$version" "$version" </dev/null >> "$logs/setup.log" 2>&1
 timeout -k 2 10 darling shell sw_vers </dev/null >> "$logs/setup.log" 2>&1
 grep -Eq '^ProductVersion:[[:space:]]+11\.7\.11$' "$logs/setup.log"
 grep -Eq '^BuildVersion:[[:space:]]+20G1443$' "$logs/setup.log"
@@ -260,11 +259,9 @@ if [[ ${SUGARPLUM_HARNESS_CHECK_FREADLINK:-0} == 1 ]]; then
 fi
 relay_wait "$logs/mach-relay.log" || { echo 'the relay did not start (see relay-launchd.log)' >&2; exit 1; }
 aqua_check_binaries "$ws" "$DPREFIX"
-images=/System/Library/Frameworks/AppKit.framework/Versions/C/AppKit:/System/Library/PrivateFrameworks/RemoteViewServices.framework/Versions/A/RemoteViewServices
-images+=:/usr/lib/libFosl_dynamic.dylib
-images+=:$(paste -sd: "$stage/dist/experiments/big-sur-cache/calculator-boundary-selection.txt")
-if [[ -s $stage/finder-images.txt ]]; then
-    cp "$stage/finder-images.txt" "$logs/"
+images=$selection
+if [[ -s $payload/images/finder-images.txt ]]; then
+    cp "$payload/images/finder-images.txt" "$logs/"
     images+=:$(paste -sd: "$logs/finder-images.txt")
 fi
 images+=:$apple_skylight
@@ -274,13 +271,13 @@ if [[ ${SUGARPLUM_HARNESS_CHECK_FINDER_PAGE:-0} == 1 ]]; then
     tracer=/Volumes/SystemRoot$stage/libfinder-page-trace.dylib
 fi
 trace_setup "$logs/trace"
-SUGARPLUM_HARNESS_APP_LOG=${SUGARPLUM_HARNESS_APP_LOG:-sugarplum_layer_readback=debug}
-timeout -k 3 "$finder_timeout" darling shell /usr/bin/env STUB_VERBOSE=1 "SUGARPLUM_LOG=info,$SUGARPLUM_HARNESS_APP_LOG" \
-    DYLD_PRINT_LIBRARIES=1 "${os_log_env[@]}" "SUGARPLUM_LAYER_READBACK_SOCKET=/Volumes/SystemRoot$sock" \
-    "SUGARPLUM_LAYER_READBACK_LOG_FILE=/Volumes/SystemRoot$logs/layer-readback.log" DYLD_SHARED_REGION=private \
+readback_setup "$logs"
+SUGARPLUM_RUNTIME_APP_LOG=${SUGARPLUM_HARNESS_APP_LOG:-sugarplum_layer_readback=debug}
+timeout -k 3 "$finder_timeout" darling shell /usr/bin/env STUB_VERBOSE=1 "SUGARPLUM_LOG=info,$SUGARPLUM_RUNTIME_APP_LOG" \
+    DYLD_PRINT_LIBRARIES=1 "${os_log_env[@]}" "${readback_env[@]}" DYLD_SHARED_REGION=private \
     "DYLD_SHARED_CACHE_DIR=/Volumes/SystemRoot$work/media/dyld" \
     "DARLING_DYLD_CACHE_PROBE_IMAGE=$images" OBJC_DISABLE_PREOPTIMIZATION=YES \
-    DYLD_INSERT_LIBRARIES="$tracer":/usr/lib/libaqua-app-metadata-test.dylib$trace_inserts:/usr/lib/libsugarplum-layer-readback.dylib:/usr/lib/libsugarplum-preference-access.dylib:/usr/lib/libsugarplum-mounted-volumes.dylib:/usr/lib/libsugarplum-software-opencl.dylib:/usr/lib/libsugarplum-system-gaps.dylib \
+    DYLD_INSERT_LIBRARIES="$tracer":/usr/lib/libaqua-app-metadata-test.dylib$trace_inserts$readback_inserts \
     ${trace_env[@]+"${trace_env[@]}"} \
     "DARLING_DSMOS_KEY=$dsmos_key" \
     "$exe" -NSWindowHostsLayersInWindowServer NO -NSUseRemoteSavePanel NO "${finder_args[@]}" "$folder" </dev/null > "$logs/app.log" 2>&1 &
@@ -456,7 +453,7 @@ for ((i=0; i<80; i++)); do
         if [[ $browser_due != 1 ]]; then windows_up=1; fi
         snapshot desktop || true
     fi
-    if [[ ${SUGARPLUM_HARNESS_FINDER_INPUT:-0} == 1 && $folder == /Users/alp/FinderTest ]]; then
+    if [[ ${SUGARPLUM_HARNESS_FINDER_INPUT:-0} == 1 && $folder == "/Users/$(id -un)/FinderTest" ]]; then
         alert=$(sed -nE 's/.*window flushed .*wid=([0-9]+) pos=\(510,148\) size=260x284 .*/\1/p' "$logs/wayland.log" | tail -1)
         if [[ -n $alert ]]; then
             windows_up=1

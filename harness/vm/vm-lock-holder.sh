@@ -35,9 +35,9 @@ holder() {
     printf 'It is in use by %s' "${line//$'\t'/, }"
 }
 # Runners started without the lock, or left over. Not the garbage collector, which takes the lock itself when it deletes, and not
-# the desktop session.
+# the desktop session, which has scripts of the same names elsewhere.
 # shellcheck disable=SC2009 # pgrep has no exclusions
-runners() { ps -A -o pid=,args= | grep -E 'sugarplum-vm-[a-z-]+\.(sh|py)' | grep -vE 'sugarplum-vm-(gc|desktop)\.sh' | cut -c1-160; }
+runners() { ps -A -o pid=,args= | grep -E 'sugarplum-vm-[a-z-]+\.(sh|py)|stage/payload/runtime/(prefix|icons)\.sh' | grep -v 'sugarplum-vm-gc\.sh' | cut -c1-160; }
 
 # An ssh command leads a session of its own, and what the run starts is in it, also what `timeout` puts into another process
 # group. What has a session of its own (Darling's server, the watchdog) is up to the runner's cleanup.

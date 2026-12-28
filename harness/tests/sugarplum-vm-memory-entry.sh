@@ -16,9 +16,11 @@
 # at the start and the end (the Mac's thermal state, see sugarplum-vm-thermal.sh).
 set -Eeuo pipefail
 work=$HOME/sugarplum-work; stage=$work/stage; probe=$stage/memory-entry-probe
+# shellcheck source=harness/tests/sugarplum-vm-runtime.sh
+source "$stage/sugarplum-vm-runtime.sh"
 export DPREFIX=$work/prefix-memory-entry
-# shellcheck source=harness/tests/sugarplum-vm-prefix.sh
-source "$stage/sugarplum-vm-prefix.sh"
+# shellcheck source=runtime/prefix.sh
+source "$payload/runtime/prefix.sh"
 # shellcheck source=harness/tests/sugarplum-vm-thermal.sh
 source "$stage/sugarplum-vm-thermal.sh"
 # shellcheck source=harness/tests/sugarplum-vm-binaries.sh
