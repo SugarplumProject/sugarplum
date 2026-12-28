@@ -195,6 +195,20 @@ for m in bare hooked; do
 done
 run 0 release --id A; free
 echo 3 > bare/src/f; git -C bare "${identity[@]}" commit -qam three > "$T/out" 2>&1 || fail "could not commit in bare without a lock"
+# The checks of the repository of the commit, with a stub for nix. It says where it runs, what it gets, and any variable that
+# Git set for the hook, and exits with the code in $T/nix-exit. The check of rust's docs it only runs, with the index of the commit.
+mkdir "$T/bin"
+cat > "$T/bin/nix" <<STUB
+#!/usr/bin/env bash
+if [[ \$4 == env && \$5 == GIT_INDEX_FILE=/* && \$6 == python3 ]]; then shift 3; exec "\$@"; fi
+echo "ran in \$PWD: \$*" | tee -a "$T/nix-log"
+for name in \$(git rev-parse --local-env-vars); do [[ -z \${!name+x} ]] || echo "\$name is set" >> "$T/nix-log"; done
+exit "\$(cat "$T/nix-exit")"
+STUB
+chmod 755 "$T/bin/nix"
+PATH=$T/bin:$PATH
+echo 0 > "$T/nix-exit"
+
 # rust's own check still runs, also in a clone with no tree around it.
 git clone -q "$T/hooked.origin" "$T/alone"
 for d in hooked "$T/alone"; do
@@ -204,18 +218,8 @@ for d in hooked "$T/alone"; do
     if git -C "$d" "${identity[@]}" commit -qm docs > "$T/out" 2>&1; then fail "committed docs out of shape in $d"; fi
     says 'the docs are wrong'
 done
+rm -f "$T/nix-log"
 
-# The checks of the repository of the commit, with a stub for nix. It says where it runs, what it gets, and any variable that
-# Git set for the hook, and exits with the code in $T/nix-exit.
-mkdir "$T/bin"
-cat > "$T/bin/nix" <<STUB
-#!/usr/bin/env bash
-echo "ran in \$PWD: \$*" | tee -a "$T/nix-log"
-for name in \$(git rev-parse --local-env-vars); do [[ -z \${!name+x} ]] || echo "\$name is set" >> "$T/nix-log"; done
-exit "\$(cat "$T/nix-exit")"
-STUB
-chmod 755 "$T/bin/nix"
-PATH=$T/bin:$PATH
 commit() { echo "$RANDOM$RANDOM" >> "$1/f"; git -C "$1" add f; git -C "$1" "${identity[@]}" commit -qm checked > "$T/out" 2>&1; } # REPOSITORY
 echo 1 > "$T/nix-exit"
 : > hooked/scripts/check-mig-docs.py; : > "$T/alone/scripts/check-mig-docs.py" # these docs are right

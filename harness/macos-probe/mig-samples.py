@@ -29,8 +29,6 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
 HEXLINE = re.compile(r"^\s+([0-9a-f]+):((?: [0-9a-f]{2})+)")
-TYPED_BY_HAND = re.compile(r"^    const ID: MessageId = MessageId\((\d+)\)", re.M)
-TYPED_BY_MACRO = re.compile(r"^request! \{\n(?: +(?:///|#\[).*\n)*    \w+ = (\d+)", re.M)
 RECORD = re.compile(r"^(\d+) (req|rep|ool|rool|send)(?: (\w+))? (.*)$")
 
 
@@ -116,13 +114,13 @@ def calls(records):
 
 
 def typed_ids():
-    """Message ids that the crates in rust/crates/skylight-protocol have typed: `Name = N` in a `request!`, or `const ID: MessageId = MessageId(N)`."""
-    ids = set()
-    for path in ROOT.glob("rust/crates/skylight-protocol/*/src/**/*.rs"):
-        text = path.read_text()
-        for pattern in (TYPED_BY_HAND, TYPED_BY_MACRO):
-            ids.update(int(n) for n in pattern.findall(text))
-    return ids
+    """Message ids that rust/crates/skylight-protocol has typed: those of the routines that its generate.toml lists."""
+    import tomllib  # Only this needs it, and the Python of macOS has none.
+
+    settings = tomllib.loads((ROOT / "rust/crates/skylight-protocol/generate.toml").read_text())
+    names = {name for listed in settings["subjects"].values() for name in listed}
+    rows = [line.split("\t") for line in (ROOT / "skylight-protocol/20G1443.tsv").read_text().splitlines() if not line.startswith("#")]
+    return {int(row[1]) for row in rows if row[3] in names}
 
 
 def words(data):
@@ -353,7 +351,7 @@ def self_test():
     ):
         assert line in text.splitlines(), (line, text)
     assert 29463 in typed_ids()  # CreateWindow, written by hand
-    assert {29339, 29248} <= typed_ids()  # GetKeyFocusProcess and SetWindowProperty, from `request!`
+    assert {29339, 29248} <= typed_ids()  # GetKeyFocusProcess and SetWindowProperty, which are generated
     print("self-test ok", file=sys.stderr)
     return 0
 

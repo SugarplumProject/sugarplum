@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # check-protocol-pin.sh [--staged]: fail unless the flake.lock of rust names the commit of skylight-protocol that is used here.
-# The Rust tests compare the message types with the definitions of the commit in the lock, so with another one they pass
-# against definitions that this repository does not have. It reads local commits only.
+# A build generates the message types from the definitions of the commit in the lock, and the tests compare with them, so with
+# another one the code is of definitions that this repository does not have. It reads local commits only.
 #   (none)    compares the files: rust/flake.lock with the commit that is checked out in skylight-protocol/. One that no remote
 #             branch known here has can't be in the lock, so until its pin is staged the pin is compared instead, and work on the
 #             definitions does not stop the other checks. Pins in the index that don't go together only get a note.
@@ -55,13 +55,13 @@ wanted=$(in_submodule "$name" rev-parse HEAD)
 pin=$("$root/scripts/submodule-pin.sh" "$name")
 from="is checked out in $name/"
 if [[ $wanted != "$pin" && -z $(in_submodule "$name" branch -r --contains "$wanted") ]]; then
-    echo "check-protocol-pin: note: no remote branch known here has $wanted, which is checked out in $name/, so the Rust tests don't use its definitions yet"
+    echo "check-protocol-pin: note: no remote branch known here has $wanted, which is checked out in $name/, so the Rust code is not built from its definitions yet"
     wanted=$pin
     from="is this repository's pin of $name"
 fi
 if [[ $locked != "$wanted" ]]; then
     die "rust/flake.lock has $name at $locked, but $wanted $from.
-The Rust tests would compare the message types with other definitions than the ones here. If the lock is the older one:
+The Rust code would be generated from other definitions than the ones here. If the lock is the older one:
   cd rust && nix flake lock --override-input $name github:SugarplumProject/$name/$wanted
 Otherwise move $name/ to the commit in the lock. Commit the lock in rust and both pins here together."
 fi
