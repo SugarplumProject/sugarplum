@@ -59,7 +59,7 @@ run 2 take --id 'a b' --agent A --task x
 run 0 take "${a[@]}" --agent 'Agent A' --task $'one\ttwo\nthree'; lines 1
 run 0 check --id A; says 'this agent: agent=Agent A'; says 'task=one two three'
 (cd sub; run 1 check "${b[@]}")
-run 1 take "${b[@]}" --agent B --task b; says 'separate worktree'; lines 1
+run 1 take "${b[@]}" --agent B --task b; says 'separate worktree'; says 'message the agents above'; lines 1
 run 0 release --id B; lines 1
 run 0 take --id A --agent Subagent --task other; says 'agent=Agent A'; says 'task=one two three'; lines 1
 run 0 take "${b[@]}" --agent B --task b --accept-risk; lines 2
@@ -133,7 +133,7 @@ pre S sub1 Bash 'bash scripts/agent-lock.sh release'; says '"permissionDecision"
 pre S '' Bash 'bash scripts/agent-lock.sh update --task x'; silent
 
 # Another session is asked for every change until one ran, which means that the user approved it.
-pre R '' Edit "$r/f"; asks; says 'Another AI agent is changing'; lines 1
+pre R '' Edit "$r/f"; asks; says 'Another AI agent is changing'; says 'message the other agents'; lines 1
 pre R '' Bash 'cat f'; silent
 pre R '' Bash 'git commit -m x'; asks
 pre R '' Bash 'bash scripts/agent-lock.sh take --agent R --task r --accept-risk'; asks

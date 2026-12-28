@@ -103,7 +103,8 @@ def before(event):
             if event.get("agent_id"):
                 return decide("deny", "The agent lock belongs to the main session; a subagent must not change it.")
             if verb == "clear" or "--accept-risk" in rest:
-                return decide("ask", "This overrides another agent's lock on the working tree. Is that what you want?")
+                return decide("ask", "This overrides another agent's lock on the working tree. Is that what you want? "
+                              "If you had Claude ask the other agents, check that all of them approved.")
     tree = changed_tree(event)
     if tree is None:
         return None
@@ -115,7 +116,8 @@ def before(event):
         return None
     if done.returncode == 1:
         return decide("ask", f"Another AI agent is changing {tree}:\n{done.stderr.strip()}\n"
-                      "Approve to accept the risk and work in the same tree. Reject to have Claude use a separate worktree.")
+                      "Approve to accept the risk and work in the same tree. Reject to have Claude use a separate worktree, "
+                      "or to have it message the other agents for their approval first: say which.")
     return decide("ask", f"The agent lock of {tree} could not be checked: {done.stderr.strip()}")
 
 

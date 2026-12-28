@@ -3,7 +3,8 @@
 #   check                                              list the agents; exit 1 if another live one holds the tree and
 #                                                      this one has no entry
 #   take --agent NAME --task TEXT [--accept-risk]      add this agent and print its id, or refuse (exit 1) if another live
-#                                                      one is there; --accept-risk joins it, only after the user agreed
+#                                                      one is there; --accept-risk joins it, only after the user agreed,
+#                                                      or chose to have the other agents asked and all of them approved
 #   update --task TEXT [--agent NAME]                  say what this agent is changing now
 #   release                                            remove this agent's entry, and the file once it is empty
 #   clear --entry ID|all                               remove another agent's entry, only after the user agreed
@@ -18,7 +19,7 @@
 set -euo pipefail
 
 die() { echo "agent-lock: $*" >&2; exit 2; }
-usage() { sed -n '2,10s/^# \{0,1\}//p' "$0" >&2; exit 2; }
+usage() { sed -n '2,11s/^# \{0,1\}//p' "$0" >&2; exit 2; }
 
 # Git sets these for a hook, and they would name the submodule's repository when the one around it is asked.
 # shellcheck disable=SC2046 # a list of names
@@ -148,7 +149,7 @@ case $command in
         if [[ -n $others ]]; then
             show LIVE "$others" >&2
             if [[ $risk -eq 0 ]]; then
-                echo "agent-lock: not taken. Ask the user: use a separate worktree (recommended), or accept the risk (--accept-risk)." >&2
+                echo "agent-lock: not taken. Ask the user: use a separate worktree (recommended), message the agents above for their approval, or accept the risk (--accept-risk)." >&2
                 exit 1
             fi
         fi
