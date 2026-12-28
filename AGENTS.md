@@ -61,7 +61,7 @@ Guidance for coding agents working on Sugarplum.
 **Git hooks and CI run the offline checks**, in all five repositories. `just install-git-hooks` turns the hooks on.
 
 - **At each commit** the hook runs `just check-commit` of that repository, which takes seconds: links, formatting, manifests, definitions, shellcheck, self-tests. **A push of `rust`** from macOS runs Clippy for the crates that build there. Fix what they report; `--no-verify` is for the user.
-- **CI** runs the full checks on every pull request and push to `main`, with the compositor's Clippy and tests on Linux. So don't run the full set by hand before each commit, but **look at CI after pushing** (`gh pr checks`) and fix what it finds. The check of the pins fails until the submodules' pull requests are merged and it is run again.
+- **CI** runs the full checks on every pull request and push to `main`, with the compositor's Clippy and tests on Linux. If only documentation changed, `sugarplum`, `rust` and `compat` check just the links (and the pins). So don't run the full set by hand before each commit, but **look at CI after pushing** (`gh pr checks`) and fix what it finds. The check of the pins fails until the submodules' pull requests are merged and it is run again.
 - **For an answer sooner**, run the check of what you changed: `just clippy` or `just test` in `rust/` for the crates that build on macOS, and `just build-windowserver --check` here for the compositor or a crate it builds with (`sugarplum-windowserver`, `sugarplum-windowserver-base`, `sugarplum-keyboard`, the `sugarplum-skylight-protocol` crates, `sugarplum-models`, `sugarplum-env`, `sugarplum-paths`, `sugarplum-ipc`, `sugarplum-logging`).
 
 1. **Offline Checks (run locally on macOS)**:
