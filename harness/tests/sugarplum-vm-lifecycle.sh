@@ -2,8 +2,8 @@
 # Sourced by the isolated Apple Dock runner. Hold Dock, the compositor and
 # launchservicesd open across normal quits, a forced exit and a final relaunch.
 # shellcheck disable=SC2154,SC2034
-# shellcheck source=harness/sugarplum-vm-apps.sh
-source "$stage/sugarplum-vm-apps.sh"
+# shellcheck source=runtime/apps.sh
+source "$payload/runtime/apps.sh"
 # shellcheck source=harness/sugarplum-vm-input.sh
 source "$stage/sugarplum-vm-input.sh"
 # shellcheck source=harness/sugarplum-vm-readiness.sh

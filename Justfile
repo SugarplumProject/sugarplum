@@ -29,8 +29,11 @@ check-here: check-commit (_checked-out "rust" "skylight-protocol")
         'bash scripts/test-agent-lock.sh' \
         'bash harness/tests/test-vm-lock.sh' \
         'bash harness/tests/test-prefix.sh' \
+        'bash harness/tests/test-prepare.sh' \
+        'bash harness/tests/test-install.sh' \
         'bash harness/tests/test-image.sh' \
         'bash harness/tests/test-relay-harness.sh' \
+        'bash harness/tests/test-runtime.sh' \
         'bash scripts/test-darling-sources.sh' \
         'bash harness/tests/test-readiness.sh' \
         'bash harness/tests/test-icons.sh' \
@@ -48,7 +51,7 @@ check-commit: check-links
     python3 harness/macos-probe/mig-fixture.py --self-test
     python3 harness/tools/symbolize-frames.py --self-test
     python3 harness/tests/sugarplum-vm-input-latency.py --self-test
-    python3 harness/tests/sugarplum-vm-keyboard-layout.py --self-test
+    python3 runtime/keyboard-layout.py --self-test
 
 # Check the local links and heading anchors of every Markdown file that is tracked or could be (no web links)
 check-links:

@@ -1,11 +1,19 @@
 #!/usr/bin/env bash
 # Offline checks for the exact live list and foreground assertions. Bash 5.
 set -euo pipefail
-stage=$(cd "$(dirname "$0")" && pwd)
+here=$(cd "$(dirname "$0")" && pwd)
 probe=$(mktemp -d)
 logs=$probe
-trap 'rm -f "$probe/calculator-boundary-selection.txt" "$probe/snapshot"; rmdir "$probe"' EXIT
-touch "$probe/calculator-boundary-selection.txt"
+stage=$probe/stage
+trap 'rm -rf "$probe"' EXIT
+# The runners and what they share with the session, as they are staged.
+mkdir -p "$stage/payload"
+ln -s "$here"/sugarplum-vm-* "$stage/"
+ln -s "$here/../../runtime" "$stage/payload/runtime"
+ln -s "$here/../../config/cache-allowlists" "$stage/payload/images"
+HOME=$probe
+# shellcheck source=harness/tests/sugarplum-vm-runtime.sh
+source "$stage/sugarplum-vm-runtime.sh"
 # shellcheck source=harness/sugarplum-vm-lifecycle.sh
 source "$stage/sugarplum-vm-lifecycle.sh"
 dock_pid=85

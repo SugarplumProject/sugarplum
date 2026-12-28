@@ -1,16 +1,17 @@
 #!/usr/bin/env bash
-# Offline checks (any host with GNU coreutils) of sugarplum-vm-prefix.sh with a fake darling: the base layer is
+# Offline checks (any host with GNU coreutils) of runtime/prefix.sh with a fake darling: the base layer is
 # assembled from fake inputs, a second ensure leaves it untouched, a changed input or assembler version rebuilds and
 # swaps it (old one removed, no temporary leftovers), a running session or a missing stamp refuses the swap, framework
 # links appear, no prefix keeps a file at SkyLight's path, and the stock dyld mtime check holds. The finder layer needs Apple's Finder bytes, so only its overlay
 # list is covered. Also how the OpenCL files are chosen from the installer and prepared for the prefixes (the second on macOS).
 set -Eeuo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
+runtime=$(cd "$here/../../runtime" && pwd)
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
-export HOME=$tmp/home work=$tmp/home/sugarplum-work stage=$tmp/home/sugarplum-work/stage
-export SUGARPLUM_HARNESS_DARLING_ROOT=$tmp/darling
-mkdir -p "$tmp/bin" "$tmp/darling/usr/lib" "$work" "$stage/dist/experiments/big-sur-cache" "$stage/bootstrap" "$work/bootstrap"
+work=$tmp/home/state payload=$tmp/payload apple=$tmp/apple
+export HOME=$tmp/home SUGARPLUM_RUNTIME_DARLING_ROOT=$tmp/darling SUGARPLUM_RUNTIME_STATE=$work SUGARPLUM_RUNTIME_PAYLOAD=$payload SUGARPLUM_RUNTIME_APPLE=$apple
+mkdir -p "$tmp/bin" "$tmp/darling/usr/lib" "$work" "$payload/darling"
 echo stock > "$tmp/darling/usr/lib/dyld"
 sky=System/Library/PrivateFrameworks/SkyLight.framework/Versions/A
 mkdir -p "$tmp/darling/$sky"
@@ -27,29 +28,27 @@ exit 0
 SH
 chmod +x "$tmp/bin/darling"
 export PATH=$tmp/bin:$PATH
-echo probe > "$stage/dist/experiments/big-sur-cache/dyld-cache-probe"
-echo libprobe > "$stage/dist/experiments/big-sur-cache/libdyld-cache-probe.dylib"
-echo iokitd > "$stage/iokitd-patched"
-echo archive-hash  x > "$work/bootstrap/a.tar.zst.sha256"
-b=$stage/bootstrap
-mkdir -p "$b/ui/System/Library/Frameworks/AppKit.framework/Versions/C/Resources" "$b/ui/usr/share/icu" \
-    "$b/ui/System/Library/PrivateFrameworks/GenerationalStorage.framework/Versions/A/Resources" \
-    "$b/opencl/System/Library/Frameworks/OpenCL.framework/Versions/A/Resources" \
-    "$b/overlays/System/Library/CoreServices" "$b/overlays/usr/lib/system"
-echo p > "$b/ui/System/Library/Frameworks/AppKit.framework/Versions/C/Resources/Info.plist"
+echo probe > "$payload/darling/dyld-cache-probe"
+echo libprobe > "$payload/darling/libdyld-cache-probe.dylib"
+echo iokitd > "$payload/darling/iokitd-patched"
+echo archive-hash  x > "$payload/darling-archive.sha256"
+o=$payload/overlays
+mkdir -p "$apple/ui/System/Library/Frameworks/AppKit.framework/Versions/C/Resources" "$apple/ui/usr/share/icu" \
+    "$apple/ui/System/Library/PrivateFrameworks/GenerationalStorage.framework/Versions/A/Resources" \
+    "$apple/opencl/System/Library/Frameworks/OpenCL.framework/Versions/A/Resources" \
+    "$o/System/Library/CoreServices" "$o/usr/lib/system"
+echo p > "$apple/ui/System/Library/Frameworks/AppKit.framework/Versions/C/Resources/Info.plist"
 storage=System/Library/PrivateFrameworks/GenerationalStorage.framework
-echo g > "$b/ui/$storage/Versions/A/Resources/Info.plist"
-echo icu > "$b/ui/usr/share/icu/icudt66l.dat"
-echo runtime > "$b/opencl/System/Library/Frameworks/OpenCL.framework/Versions/A/Resources/runtime.x86_64.bc"
+echo g > "$apple/ui/$storage/Versions/A/Resources/Info.plist"
+echo icu > "$apple/ui/usr/share/icu/icudt66l.dat"
+echo runtime > "$apple/opencl/System/Library/Frameworks/OpenCL.framework/Versions/A/Resources/runtime.x86_64.bc"
 for f in System/Library/CoreServices/SystemVersion.plist usr/lib/libdarling_crash_trace.dylib usr/lib/libsugarplum-layer-readback.dylib \
-    usr/lib/libsugarplum-preference-access.dylib usr/lib/libsugarplum-mounted-volumes.dylib usr/lib/libsugarplum-software-opencl.dylib usr/lib/libsugarplum-system-gaps.dylib usr/lib/libaqua-app-metadata-test.dylib usr/lib/system/libsystem_eligibility.dylib; do echo "$f" > "$b/overlays/$f"; done
+    usr/lib/libsugarplum-preference-access.dylib usr/lib/libsugarplum-mounted-volumes.dylib usr/lib/libsugarplum-software-opencl.dylib usr/lib/libsugarplum-system-gaps.dylib usr/lib/libaqua-app-metadata-test.dylib usr/lib/system/libsystem_eligibility.dylib; do echo "$f" > "$o/$f"; done
 absent=(System/Library/PrivateFrameworks/Gone.framework/Versions/A/Gone usr/lib/libgone.dylib)
-for f in "${absent[@]}"; do mkdir -p "$b/overlays/${f%/*}"; echo 'Not a library on purpose, for the test' > "$b/overlays/$f"; done
-echo ui1 > "$b/ui.sig"; echo cl1 > "$b/opencl.sig"; echo ov1 > "$b/overlays.sig"
-mkdir -p "$stage"
-cp "$here/sugarplum-vm-image.sh" "$stage/"
-# shellcheck source=harness/tests/sugarplum-vm-prefix.sh
-source "$here/sugarplum-vm-prefix.sh"
+for f in "${absent[@]}"; do mkdir -p "$o/${f%/*}"; echo 'Not a library on purpose, for the test' > "$o/$f"; done
+echo ui1 > "$apple/ui.sig"; echo cl1 > "$apple/opencl.sig"
+# shellcheck source=runtime/prefix.sh
+source "$runtime/prefix.sh"
 fail() { echo "FAIL: $*" >&2; exit 1; }
 prefix=$work/prefix-test
 
@@ -92,21 +91,22 @@ done
 [[ $(wrapper_choice lifecycle) == 'dock  finder prefix-apple-lsd-finder 0' ]] || fail "the wrapper on lifecycle: $(wrapper_choice lifecycle)"
 # The mode is only that of the native runner.
 [[ $(wrapper_choice menus textedit-windows) == *' prefix-apple-lsd-finder 0' ]] || fail "the wrapper on menus: $(wrapper_choice menus textedit-windows)"
-for mode in db icons dock-launch desktop; do
+for mode in db icons dock-launch; do
     [[ $(wrapper_choice "$mode") == "dock  finder prefix-apple-$mode 1" ]] || fail "the wrapper on $mode: $(wrapper_choice "$mode")"
 done
 
-# The wrapper's own functions for the LaunchServices database.
-wrapper=$here/sugarplum-vm-apple-lsd.sh
-eval "$(sed -n '/^job=/,/^lsd_job=/p; /^remove_database_job() {/,/^}/p; /^discard_old_database() {/,/^}/p' "$wrapper")"
+if (wrapper_choice desktop) > /dev/null 2>&1; then fail "the wrapper still prepares the session's prefix"; fi
+
+# What runtime/daemons.sh does about the LaunchServices database. test-runtime.sh has the rest of that script.
+# shellcheck source=runtime/daemons.sh
+source "$runtime/daemons.sh"
 # A run without the database finds no job of an earlier run with it, and keeps the rest.
 db=$tmp/database
 mkdir -p "$db/System/Library/LaunchDaemons" "$db/var/log"
-touch "$db/$job" "$db/$lsd_job" "$db/var/log/apple-db.stderr" "$db/var/log/other.stderr"
+touch "$db/$launchservicesd_job" "$db/$lsd_job" "$db/var/log/apple-db.stderr" "$db/var/log/other.stderr"
 remove_database_job "$db"
-[[ $(cd "$db" && find . -type f | LC_ALL=C sort | xargs) == "./$job ./var/log/other.stderr" ]] || fail "what is left without the database: $(cd "$db" && find . -type f)"
+[[ $(cd "$db" && find . -type f | LC_ALL=C sort | xargs) == "./$launchservicesd_job ./var/log/other.stderr" ]] || fail "what is left without the database: $(cd "$db" && find . -type f)"
 remove_database_job "$db" || fail 'a prefix without the job is refused'
-grep -qx 'if \[\[ $database == 0 \]\]; then remove_database_job "$prefix"; fi' "$wrapper" || fail 'the wrapper does not remove the job in a run without the database'
 # A database is kept until the shim or CoreTypes changes, and one of unknown origin is not. Nothing else is deleted.
 vault=$db/0/com.apple.LaunchServices.dv
 store=$vault/com.apple.LaunchServices-2549-v2.csstore
@@ -128,55 +128,6 @@ echo info2 > "$db/info"
 [[ $(ls "$vault" | wc -l) -eq 4 ]] || fail 'the record of the inputs is in the vault'
 if (rm "$db/info"; discard_old_database "$vault" "$db/shim" "$db/info") > /dev/null 2>&1; then fail 'a missing CoreTypes is accepted'; fi
 [[ -e $store ]] || fail 'a missing CoreTypes discards the database'
-# It looks at the vault only after the check that no link leads out of the prefix.
-order=$(grep -nE '^    (\[\[ .*\$\(realpath -m "\$vault"\) == "\$vault" \]\]|discard_old_database )' "$wrapper" | sed -E 's/^[0-9]+: *([^ ]+).*/\1/' | xargs)
-[[ $order == '[[ discard_old_database' ]] || fail "the order of the steps on the vault: $order"
-# The check itself, on a prefix as Darling makes it, one with a real var, and two with a link that leads out.
-vault_check=$(sed -n '/^    vault=\$prefix\/private\/var\//p; /^    \[\[ \$(realpath -m "\$prefix\/var")/,/exit 1; }$/p' "$wrapper")
-vault_accepted() { (prefix=$1; eval "$vault_check") 2>/dev/null; }
-links=$(realpath "$tmp")/links
-mkdir -p "$links"/{good,real/var,out,inner}/private "$links"/{good,real,inner}/private/var "$links/elsewhere"
-ln -s private/var "$links/good/var"; ln -s ../elsewhere "$links/out/var"
-ln -s private/var "$links/inner/var"; ln -s ../../../elsewhere "$links/inner/private/var/folders"
-vault_accepted "$links/good" || fail 'the vault of a normal prefix is refused'
-for bad in real out inner; do if vault_accepted "$links/$bad"; then fail "the vault is accepted: $bad"; fi; done
-
-# Big Sur's filecoordinationd, as the wrapper installs it for every mode: the job starts the daemon's own wrapper, which has the
-# environment of launchservicesd's but not its library, and the log of an earlier run is gone.
-# shellcheck disable=SC2034,SC2154 # the eval'd lines use the first and set the rest
-check_coordination() {
-    local prefix=$tmp/coordination stage=$tmp/coordination-stage wrapper_file=$wrapper wrapper=/usr/local/libexec/apple-launchservicesd.sh
-    local job coordination_job coordination_errlog coordination_wrapper
-    eval "$(sed -n '/^job=/p; /^coordination_job=/p' "$wrapper_file")"
-    mkdir -p "$stage/apple-lsd" "$prefix/${job%/*}" "$prefix/usr/local/libexec" "$prefix/var/log"
-    echo daemon > "$stage/apple-lsd/filecoordinationd"
-    echo shim > "$stage/apple-lsd/libapple-filecoordination-shim.dylib"
-    python3 -I - "$stage/apple-lsd/com.apple.FileCoordination.plist" <<'PY'
-import plistlib, sys
-job = {"Label": "com.apple.FileCoordination", "Program": "/usr/sbin/filecoordinationd", "EnablePressuredExit": True,
-       "MachServices": {"com.apple.FileCoordination": True, "com.apple.ProgressReporting": True}}
-plistlib.dump(job, open(sys.argv[1], "wb"))
-PY
-    printf '%s\n' 'export A=1' 'export DYLD_INSERT_LIBRARIES=/t.dylib:/l/libapple-lsd-shim.dylib' 'exec /launchservicesd' > "$prefix$wrapper"
-    echo old > "$prefix/var/log/apple-filecoordination.stderr"
-    eval "$(sed -n '/^coordination_errlog=/,/^chmod 644 .*coordination_job"$/p' "$wrapper_file")"
-    [[ $(cat "$prefix/usr/local/libexec/apple-filecoordination.sh") == $'export A=1\nexport DYLD_INSERT_LIBRARIES=/t.dylib:/l/libapple-filecoordination-shim.dylib\nexec /usr/sbin/filecoordinationd' ]] \
-        || fail "filecoordinationd's wrapper: $(cat "$prefix/usr/local/libexec/apple-filecoordination.sh")"
-    [[ $(cat "$prefix/usr/sbin/filecoordinationd") == daemon && $(cat "$prefix/usr/local/libexec/libapple-filecoordination-shim.dylib") == shim ]] || fail 'filecoordinationd or its shim is not installed'
-    [[ ! -e $prefix/var/log/apple-filecoordination.stderr ]] || fail 'the log of an earlier filecoordinationd is still there'
-    python3 -I - "$prefix/$coordination_job" <<'PY' || fail "filecoordinationd's job"
-import plistlib, sys
-log = "/var/log/apple-filecoordination.stderr"
-want = {"Label": "com.apple.FileCoordination", "ProgramArguments": ["/bin/bash", "/usr/local/libexec/apple-filecoordination.sh"],
-        "EnablePressuredExit": True, "MachServices": {"com.apple.FileCoordination": True}, "StandardOutPath": log, "StandardErrorPath": log}
-job = plistlib.load(open(sys.argv[1], "rb"))
-sys.exit(None if job == want else repr(job))
-PY
-}
-check_coordination
-# Every mode gets it: it is installed before the wrapper leaves for the session.
-[[ $(grep -nE '^coordination_errlog=|^if \[\[ \$runner == session \]\]; then exit 0; fi$' "$wrapper" | sed 's/^[0-9]*://; s/[= ].*//' | xargs) == 'coordination_errlog if' ]] \
-    || fail 'the session does not get filecoordinationd'
 
 [[ $(aqua_prefix_status base "$prefix" || true) == missing ]] || fail 'status of a missing prefix'
 aqua_prefix_ensure base "$prefix" 2>/dev/null
@@ -188,9 +139,9 @@ fw=$prefix/System/Library/Frameworks/AppKit.framework
 [[ -s $prefix/$storage/Resources/Info.plist ]] || fail 'the base layer lacks GenerationalStorage'
 [[ $(aqua_prefix_inputs finder | tr ' ' '\n' | grep -cx opencl) == 1 ]] || fail 'the finder layer is not built again for other OpenCL files'
 for f in libsugarplum-layer-readback libsugarplum-preference-access libsugarplum-mounted-volumes libsugarplum-software-opencl libsugarplum-system-gaps libdarling_crash_trace libaqua-app-metadata-test system/libsystem_eligibility; do
-    cmp -s "$b/overlays/usr/lib/$f.dylib" "$prefix/usr/lib/$f.dylib" || fail "the base layer lacks $f"
+    cmp -s "$o/usr/lib/$f.dylib" "$prefix/usr/lib/$f.dylib" || fail "the base layer lacks $f"
 done
-for f in "${absent[@]}"; do cmp -s "$b/overlays/$f" "$prefix/$f" || fail "$f does not look absent in the base layer"; done
+for f in "${absent[@]}"; do cmp -s "$o/$f" "$prefix/$f" || fail "$f does not look absent in the base layer"; done
 [[ ! -e $prefix/$sky ]] || fail 'the base layer has something at the path of SkyLight'
 [[ $(cat "$prefix/usr/lib/dyld") == probe ]] || fail 'dyld probe installed as usr/lib/dyld'
 [[ $(cat "$prefix/usr/lib/system/libdyld.dylib") == libprobe ]] || fail 'the libdyld of the probe is not installed'
@@ -202,22 +153,22 @@ aqua_prefix_ensure base "$prefix" 2>/dev/null
 # An overlay change refreshes that file without rebuilding the prefix; a stamped input change rebuilds it.
 tracer=usr/lib/libdarling_crash_trace.dylib
 dirino=$(stat -c %i "$prefix")
-echo new-tracer > "$b/overlays/$tracer"
+echo new-tracer > "$o/$tracer"
 aqua_prefix_ensure base "$prefix" 2>/dev/null
 [[ $(cat "$prefix/$tracer") == new-tracer && -f $prefix/var-log-marker && $(stat -c %i "$prefix") == "$dirino" \
     && $(stat -c %i "$prefix/.sugarplum-prefix") == "$inode" && $(aqua_prefix_status base "$prefix") == ok ]] || fail 'overlay change rebuilt the prefix or was not refreshed'
 for f in "$prefix/usr/lib"/*.new.*; do [[ ! -e $f ]] || fail 'temporary overlay file left'; done
 mkdir -p "$work/session"; sleep 30 & spid=$!; echo "$spid" > "$work/session/windowserver.pid"
-echo busy-tracer > "$b/overlays/$tracer"
+echo busy-tracer > "$o/$tracer"
 if aqua_prefix_ensure base "$prefix" 2>/dev/null; then fail 'refreshed an overlay while a session runs'; fi
 [[ $(cat "$prefix/$tracer") == new-tracer ]] || fail 'refused refresh changed the file'
 kill "$spid"; rm -f "$work/session/windowserver.pid"
 aqua_prefix_ensure base "$prefix" 2>/dev/null
 [[ $(cat "$prefix/$tracer") == busy-tracer ]] || fail 'overlay refresh after the session'
 # A library that no longer has to look absent: its file must go.
-mv "$b/overlays/${absent[1]}" "$tmp/no-longer-absent"
+mv "$o/${absent[1]}" "$tmp/no-longer-absent"
 [[ $(aqua_prefix_status base "$prefix" || true) == stale ]] || fail 'a shorter list of absent libraries leaves the prefix current'
-echo ui2 > "$b/ui.sig"
+echo ui2 > "$apple/ui.sig"
 mkdir -p "$work/session"; sleep 30 & spid=$!; echo "$spid" > "$work/session/windowserver.pid"
 if aqua_prefix_ensure base "$prefix" 2>/dev/null; then fail 'rebuilt while a session runs'; fi
 [[ -f $prefix/var-log-marker ]] || fail 'refused rebuild changed the prefix'
@@ -229,30 +180,44 @@ aqua_prefix_ensure base "$prefix" 2>/dev/null
 [[ ! -e $prefix/${absent[1]} && -e $prefix/${absent[0]} ]] || fail 'a library that no longer has to look absent is still hidden'
 [[ -z $(ls -d "$work"/prefix-test.* 2>/dev/null) ]] || fail 'temporary directories left behind'
 
-echo cl2 > "$b/opencl.sig"
+echo other-archive x > "$payload/darling-archive.sha256"
+[[ $(aqua_prefix_status base "$prefix" || true) == stale ]] || fail 'another Darling archive leaves the prefix current'
+echo archive-hash x > "$payload/darling-archive.sha256"
+[[ $(aqua_prefix_status base "$prefix") == ok ]] || fail 'the first Darling archive is not taken back'
+echo cl2 > "$apple/opencl.sig"
 [[ $(aqua_prefix_status base "$prefix" || true) == stale ]] || fail 'other OpenCL files leave the prefix current'
-rm "$b/opencl.sig"
+rm "$apple/opencl.sig"
 if aqua_prefix_ensure base "$prefix" 2>/dev/null; then fail 'a prefix without staged OpenCL files was accepted'; fi
-echo cl1 > "$b/opencl.sig"
+echo cl1 > "$apple/opencl.sig"
 
-echo ui3 > "$b/ui.sig"; rm "$prefix/.sugarplum-prefix"
+echo ui3 > "$apple/ui.sig"; rm "$prefix/.sugarplum-prefix"
 if aqua_prefix_ensure base "$prefix" 2>/dev/null; then fail 'touched an unstamped prefix'; fi
 [[ $(aqua_prefix_status base "$prefix" || true) == unstamped ]] || fail 'unstamped status'
 rm -rf "$prefix"
 # Resources from before GenerationalStorage was among them.
-mv "$b/ui/$storage" "$tmp/storage"
+mv "$apple/ui/$storage" "$tmp/storage"
 if out=$(aqua_prefix_ensure base "$prefix" 2>&1); then fail 'a prefix without GenerationalStorage was accepted'; fi
-[[ $out == *'no GenerationalStorage.framework; run harness/vm/vm-bootstrap.sh'* && ! -e $prefix ]] || fail "without GenerationalStorage: $out"
-mv "$tmp/storage" "$b/ui/$storage"
-echo wrong > "$b/overlays/usr/lib/libdarling_crash_trace.dylib"
-chmod 000 "$b/overlays/usr/lib/libdarling_crash_trace.dylib"
+[[ $out == *'have no GenerationalStorage.framework'* && ! -e $prefix ]] || fail "without GenerationalStorage: $out"
+mv "$tmp/storage" "$apple/ui/$storage"
+echo wrong > "$o/usr/lib/libdarling_crash_trace.dylib"
+chmod 000 "$o/usr/lib/libdarling_crash_trace.dylib"
 if aqua_prefix_ensure base "$prefix" 2>/dev/null; then fail 'a failed assembly was accepted'; fi
-chmod 644 "$b/overlays/usr/lib/libdarling_crash_trace.dylib"
+chmod 644 "$o/usr/lib/libdarling_crash_trace.dylib"
 [[ ! -e $prefix && -z $(ls -d "$work"/prefix-test.* 2>/dev/null) ]] || fail 'failed assembly left files'
 finder_overlays=$(aqua_prefix_overlays finder | cut -d'|' -f2 | xargs)
 [[ $finder_overlays == "$(aqua_prefix_overlays base | cut -d'|' -f2 | xargs)" ]] || fail "the overlays of the finder layer: $finder_overlays"
 # Not grep -q, which stops reading at the match and so fails the pipeline.
 aqua_prefix_overlays finder | grep '/finder-overlay/libsystem_eligibility.dylib|usr/lib/system/libsystem_eligibility.dylib|' > /dev/null || fail 'the finder layer lacks the Finder variant of libsystem_eligibility'
+
+# A caller's hook stands in for all of it, and its failure counts.
+other_system() { echo "hook $*"; [[ $1 != */bad ]]; }
+[[ $(aqua_prefix_ensure_hook=other_system; aqua_prefix_ensure base /p/one) == 'hook /p/one' ]] || fail 'the hook is not called with the prefix'
+if (aqua_prefix_ensure_hook=other_system; aqua_prefix_ensure base /p/bad) > /dev/null; then fail 'a hook that fails passes'; fi
+# Only an absolute path to a folder with a name for a prefix is one.
+ln -s "$prefix" "$work/prefix-link"
+for bad in prefix-relative /etc "$work/session" "$work/prefix-link"; do
+    if out=$(aqua_prefix_ensure base "$bad" 2>&1) || [[ $out != *'refusing prefix path'* ]]; then fail "the path $bad: $out"; fi
+done
 
 # A prefix of version 2 has two files at SkyLight's path, and its layer can have a name that is gone. It is built again
 # without them, not refreshed.

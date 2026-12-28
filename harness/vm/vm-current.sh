@@ -61,8 +61,8 @@ vm_darling_pin=$(scripts/submodule-pin.sh darling) || exit 1
 vm_dyld_pin=$(scripts/submodule-pin.sh darling-dyld) || exit 1
 vm_darling=darling-${vm_darling_pin:0:12}-x86_64-debian13
 vm_check_darling() {
-    [[ -s dist/$vm_darling.tar.zst && -s dist/$vm_darling.manifest.txt ]] ||
-        die "Darling has not been built from the pinned fork yet (dist/$vm_darling.tar.zst or its manifest is missing); run just build-darling"
+    [[ -s dist/$vm_darling.tar.zst && -s dist/$vm_darling.tar.zst.sha256 && -s dist/$vm_darling.manifest.txt ]] ||
+        die "Darling has not been built from the pinned fork yet (dist/$vm_darling.tar.zst, its .sha256 or its manifest is missing); run just build-darling"
 }
 # The files of the Darling archive that are compared with the Darling installed on the VM.
 vm_darling_files=(usr/local/bin/darling usr/local/bin/darlingserver usr/local/libexec/darling/usr/libexec/darling/mldr
@@ -190,28 +190,34 @@ vm_build_all() {
 # "source|destination|mode" for every file, from the repository root to the VM's home directory. The mode `check` marks what
 # the VM must already have, because vm-bootstrap.sh installs it (Darling).
 vm_file_table() {
-    local stage=sugarplum-work/stage probe=sugarplum-work/stage/dist/experiments/big-sur-cache o=dist/overlays f
-    for f in harness/tests/sugarplum-vm-*.sh harness/tests/sugarplum-vm-*.py session/sugarplum-session.sh; do
-        echo "$f|$stage/${f##*/}|700"
+    local stage=sugarplum-work/stage payload=sugarplum-work/stage/payload o=dist/overlays f dest
+    for f in harness/tests/sugarplum-vm-*.sh harness/tests/sugarplum-vm-*.py; do echo "$f|$stage/${f##*/}|700"; done
+    for f in harness/tests/sugarplum-vm-*.gdb config/cache-allowlists/{systemuiserver,controlcenter}-images.txt; do
+        echo "$f|$stage/${f##*/}|644"
     done
-    for f in harness/tests/sugarplum-vm-*.gdb config/cache-allowlists/*-images.txt; do echo "$f|$stage/${f##*/}|644"; done
-    for f in sugarplum.desktop sugarplum-sddm.conf; do echo "session/sddm/$f|$stage/sddm/$f|644"; done
-    echo "config/cache-allowlists/calculator-boundary-selection.txt|$probe/calculator-boundary-selection.txt|644"
-    echo "$o/System/Library/CoreServices/SystemVersion.plist|$probe/overlays/System/Library/CoreServices/SystemVersion.plist|644"
-    echo "dist/dyld-cache-probe|$probe/dyld-cache-probe|755"
-    echo "dist/libdyld-cache-probe.dylib|$probe/libdyld-cache-probe.dylib|755"
-    # What sugarplum-vm-prefix.sh refreshes every prefix from.
+    # The payload, laid out as runtime/paths.sh describes it. It has no file of Apple's.
+    for f in runtime/*.sh runtime/*.py runtime/session/*.sh; do echo "$f|$payload/$f|755"; done
+    for f in runtime/session/sddm/{sugarplum.desktop,sugarplum-sddm.conf}; do echo "$f|$payload/$f|644"; done
+    for f in calculator-boundary-selection finder-images dock-images; do
+        echo "config/cache-allowlists/$f.txt|$payload/images/$f.txt|644"
+    done
+    # What runtime/prefix.sh refreshes every prefix from.
     for f in $(find $o/System $o/usr -type f ! -name .DS_Store | LC_ALL=C sort); do
-        echo "$f|$stage/bootstrap/overlays/${f#"$o"/}|$(vm_file_mode "$f")"
+        echo "$f|$payload/overlays/${f#"$o"/}|$(vm_file_mode "$f")"
     done
-    echo "dist/mach-o/libsugarplum-layer-readback.dylib|$stage/bootstrap/overlays/usr/lib/libsugarplum-layer-readback.dylib|755"
-    echo "$o/finder/libsystem_eligibility.dylib|$stage/bootstrap/finder-overlay/libsystem_eligibility.dylib|755"
-    for f in $o/finder/libfinder-page-trace.dylib $o/usr/lib/libaqua-app-metadata-test.dylib dist/mach-o/sugarplum-mach-relay \
+    echo "dist/mach-o/libsugarplum-layer-readback.dylib|$payload/overlays/usr/lib/libsugarplum-layer-readback.dylib|755"
+    echo "$o/finder/libsystem_eligibility.dylib|$payload/finder-overlay/libsystem_eligibility.dylib|755"
+    echo "dist/mach-o/sugarplum-mach-relay|$payload/bin/sugarplum-mach-relay|755"
+    for f in dist/dyld-cache-probe dist/libdyld-cache-probe.dylib; do echo "$f|$payload/darling/${f##*/}|755"; done
+    echo "dist/darling/usr/local/libexec/darling/usr/sbin/iokitd|$payload/darling/iokitd-patched|755"
+    echo "dist/$vm_darling.tar.zst.sha256|$payload/darling-archive.sha256|644"
+    for f in $o/finder/libfinder-page-trace.dylib $o/usr/lib/libaqua-app-metadata-test.dylib \
         dist/probes/{memory-entry-probe,skylight-client-probe,freadlink-probe,finder-services-probe}; do
         echo "$f|$stage/${f##*/}|755"
     done
     for f in dist/apple-lsd/{lsd,list,db,filecoordination,icons}/*; do
-        echo "$f|$stage/apple-lsd/${f##*/}|$(vm_file_mode "$f")"
+        dest=$(vm_daemon_file_dest "${f##*/}") || exit 1
+        echo "$f|$dest|$(vm_file_mode "$f")"
     done
     if [[ ${SUGARPLUM_HARNESS_SKYLIGHT_TRACE:-} == 1 ]]; then
         echo "dist/macos-probe/libsugarplum-trace.dylib|$stage/libsugarplum-trace.dylib|755"
@@ -219,11 +225,33 @@ vm_file_table() {
     if [[ -n $vm_override ]]; then
         echo "$vm_override|$vm_override_dest|755"
     else
+        # The runners start the first, and the login session the one in the payload, once that is installed.
         echo 'dist/windowserver/sugarplum-windowserver|sugarplum-work/bin/sugarplum-windowserver|755'
+        echo "dist/windowserver/sugarplum-windowserver|$payload/bin/sugarplum-windowserver|755"
     fi
-    echo "dist/darling/usr/local/libexec/darling/usr/sbin/iokitd|$stage/iokitd-patched|755"
     for f in "${vm_darling_files[@]}"; do echo "dist/darling/$f|/$f|check"; done
 }
+# Where a file of dist/apple-lsd goes. The builds in compat/shims put Apple's daemons, their jobs and sandbox profiles into the
+# same directories as our libraries for them. What they made from a file of Apple's counts as Apple's, which must never get into
+# the payload. So each file is named here, and one that is not is an error.
+vm_daemon_file_dest() { # NAME
+    case $1 in
+        RunningBoard | sugarplum-runningboardd | libapple-icons-cache.dylib | \
+            libapple-lsd-shim.dylib | libapple-db-shim.dylib | libapple-dock-prefs-shim.dylib | \
+            libapple-filecoordination-shim.dylib | libapple-icons-shim.dylib) echo "sugarplum-work/stage/payload/shims/$1" ;;
+        launchservicesd | lsd | com.apple.lsd.plist | filecoordinationd | com.apple.FileCoordination.plist | \
+            iconservicesagent | iconservicesd | com.apple.iconservices.iconservicesagent.plist | \
+            com.apple.iconservices.iconservicesd.plist | system.sb | com.apple.iconservicesagent.sb | \
+            com.apple.iconservicesd.sb) echo "sugarplum-work/media/daemons/$1" ;;
+        # Test programs of ours.
+        apple-lsd-list | apple-db-query) echo "sugarplum-work/stage/apple-lsd/$1" ;;
+        *) die "dist/apple-lsd has $1, which vm_daemon_file_dest in vm-current.sh does not say is Apple's or ours" ;;
+    esac
+}
+# Files that were staged under these names before the payload had them. Nothing else goes by a list like this one: other working
+# trees still stage and read files of their own.
+vm_superseded_files=(sugarplum-session.sh sddm/sugarplum.desktop sddm/sugarplum-sddm.conf
+    sugarplum-vm-{apps,desktop,dock-setup,icons,os-log,prefix}.sh sugarplum-vm-keyboard-layout.py)
 vm_file_mode() { if [[ -x $1 ]]; then echo 755; else echo 644; fi; }
 
 # One `NOT THE CURRENT TREE: ...` line for each thing the VM would test that is known not to come from the working tree.
@@ -252,7 +280,7 @@ vm_say_not_current() {
 # itself goes to OUT.table.
 vm_manifest() { # OUT
     local src dest mode srcs=() dests=() name
-    vm_file_table > "$1.table"
+    (vm_file_table) > "$1.table" || exit 1
     while IFS='|' read -r src dest mode; do
         [[ -s $src ]] || die "$src is missing or empty, so it cannot be staged"
         srcs+=("$src")
@@ -274,7 +302,7 @@ vm_manifest() { # OUT
     [[ $(grep -Ec '^[0-9a-f]{64}  [^ ]' "$1") -eq ${#srcs[@]} ]] || die 'could not hash the files to stage'
 }
 
-# The destinations in the manifest FILE whose file on the VM is missing or different, and the files in the overlay trees that
+# The destinations in the manifest FILE whose file on the VM is missing or different, and the files in the payload that
 # are not in it, one per line. One ssh call.
 vm_files_differ() {
     local out line askpass
@@ -282,8 +310,8 @@ vm_files_differ() {
     out=$("$here/vm-ssh.sh" 'cd && m=$(mktemp) && cat > "$m" || exit 1
         cmp -s "$m" sugarplum-work/stage/manifest.sha256 || echo "sugarplum-work/stage/manifest.sha256: FAILED"
         LC_ALL=C sha256sum --quiet -c "$m" 2>/dev/null
-        # What the prefixes copy from: a file that is no longer built must go.
-        find sugarplum-work/stage/bootstrap/overlays sugarplum-work/stage/bootstrap/finder-overlay -type f 2>/dev/null |
+        # A file of the payload that is no longer built must go: the prefixes get what is there.
+        find sugarplum-work/stage/payload -type f 2>/dev/null |
             while read -r f; do grep -q "  $f\$" "$m" || echo "$f: FAILED"; done
         if [ -x sugarplum-work/stage/vm-askpass.sh ]; then echo "askpass $(sha256sum < sugarplum-work/stage/vm-askpass.sh)"; else echo askpass; fi
         rm -f "$m"
@@ -321,9 +349,10 @@ vm_copy_files() { # MANIFEST DESTINATIONS
         cd "$new"
         find . -type f | while read -r f; do mkdir -p ~/"${f%/*}"; mv -f "$f" ~/"$f"; done
         cd
-        find sugarplum-work/stage/bootstrap/overlays sugarplum-work/stage/bootstrap/finder-overlay -type f | while read -r f; do
+        find sugarplum-work/stage/payload -type f | while read -r f; do
             grep -q "  $f\$" sugarplum-work/stage/manifest.sha256 || { echo "removing ~/$f, which is not built any more"; rm -f "$f"; }
-        done' || die 'could not copy the files to the VM'
+        done
+        cd sugarplum-work/stage && rm -f '"${vm_superseded_files[*]}" || die 'could not copy the files to the VM'
     if [[ $wanted == *$'\n'sugarplum-work/stage/vm-askpass.sh$'\n'* ]]; then
         vm_write_guest_askpass sugarplum-work/stage/vm-askpass.sh || die 'could not write the askpass script on the VM'
     fi

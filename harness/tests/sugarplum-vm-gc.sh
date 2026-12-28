@@ -7,7 +7,10 @@
 # SUGARPLUM_HARNESS_GC_AGE_HOURS (24), prefix copies left inside run logs, Darwin system logs inside prefixes,
 # and, once nothing in them changed for that many hours, unlisted prefixes, mktemp copies (NAME.XXXXXX),
 # transfer archives and superseded binaries in stage/. A `.keep` file in a directory protects it.
-# Never touched: media/, secrets/, bin/, backup*/, the prefixes in $keep_prefixes and their system files.
+# In the user's own session (~/.local/state/sugarplum and ~/.local/share/sugarplum/prefix) only its logs and Darwin's system logs
+# are collected, by the same rules.
+# Never touched: media/, secrets/, bin/, backup*/, the prefixes in $keep_prefixes and their system files, and nothing at all in
+# prefix-apple-desktop, which was the login session's before that had places of its own, and has the user's files.
 set -u
 shopt -s nullglob
 apply=0
@@ -17,6 +20,8 @@ case ${1:-} in
     *) echo "Usage: $0 [--apply]" >&2; exit 2 ;;
 esac
 work=${SUGARPLUM_HARNESS_WORK:-$HOME/sugarplum-work}
+session_state=$HOME/.local/state/sugarplum
+session_prefix=$HOME/.local/share/sugarplum/prefix
 tmp=${SUGARPLUM_HARNESS_GC_TMP:-/tmp}
 keep_runs=${SUGARPLUM_HARNESS_GC_KEEP_RUNS:-5}
 age_hours=${SUGARPLUM_HARNESS_GC_AGE_HOURS:-24}
@@ -41,7 +46,7 @@ if ((apply)); then
 fi
 
 processes=$(ps -A -o args=)
-busy=$(grep -E 'sugarplum-vm-[a-z-]+\.(sh|py)|(^|/)darlingserver |/sugarplum-windowserver |/sugarplum-session' <<<"$processes" |
+busy=$(grep -E '(sugarplum-vm-|runtime/)[a-z-]+\.(sh|py)|(^|/)darlingserver |/sugarplum-windowserver |/sugarplum-session' <<<"$processes" |
     grep -v 'sugarplum-vm-gc')
 if [[ -n $busy ]]; then
     echo "VM in use:"
@@ -84,20 +89,23 @@ stale() {
 }
 
 # Old run logs. A kind is the name without its timestamp and random suffix.
-current=
-if [[ -L $work/session/current ]]; then current=$(basename "$(readlink "$work/session/current")"); fi
 old=()
-# Run names have no spaces, and newest-first order needs ls.
-# shellcheck disable=SC2012
-while IFS= read -r name; do
-    [[ -n $name && $name != "$current" ]] || continue
-    if stale "$work/logs/$name"; then old+=("$work/logs/$name"); fi
-done < <(ls -1t "$work/logs" | awk -v keep="$keep_runs" '{
-    kind = $0
-    sub(/-?[0-9]{8}-[0-9]{6}.*/, "", kind)
-    sub(/[0-9]*\.[A-Za-z0-9]{6,8}$/, "", kind)
-    if (++seen[kind] > keep) print
-}')
+for state in "$work" "$session_state"; do
+    [[ -d $state/logs ]] || continue
+    current=
+    if [[ -L $state/session/current ]]; then current=$(basename "$(readlink "$state/session/current")"); fi
+    # Run names have no spaces, and newest-first order needs ls.
+    # shellcheck disable=SC2012
+    while IFS= read -r name; do
+        [[ -n $name && $name != "$current" ]] || continue
+        if stale "$state/logs/$name"; then old+=("$state/logs/$name"); fi
+    done < <(ls -1t "$state/logs" | awk -v keep="$keep_runs" '{
+        kind = $0
+        sub(/-?[0-9]{8}-[0-9]{6}.*/, "", kind)
+        sub(/[0-9]*\.[A-Za-z0-9]{6,8}$/, "", kind)
+        if (++seen[kind] > keep) print
+    }')
+done
 drop 'Old run logs' ${old[@]+"${old[@]}"}
 drop 'Prefix copies inside run logs' "$work"/logs/*/incomplete-prefix "$work"/logs/*/uninitialized
 
@@ -124,8 +132,8 @@ drop 'Orphaned work directories' ${orphans[@]+"${orphans[@]}"}
 
 # Darwin's system logs grow without bound inside every prefix. Runners copy what they need to logs/.
 system_logs=()
-for dir in "$work"/prefix-* "$work"/*.??????/prefix; do
-    [[ -d $dir && ! -L $dir && " ${copies[*]-} " != *" $dir "* ]] || continue
+for dir in "$work"/prefix-* "$work"/*.??????/prefix "$session_prefix"; do
+    [[ -d $dir && ! -L $dir && " ${copies[*]-} " != *" $dir "* && $dir != "$work/prefix-apple-desktop" ]] || continue
     # Darling makes var a link to private/var. Any other link could lead out of the prefix.
     logs=$dir/var/log
     if [[ -L $dir/var && $(readlink "$dir/var") == private/var ]]; then logs=$dir/private/var/log; fi

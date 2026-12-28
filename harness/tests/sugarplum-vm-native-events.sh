@@ -79,7 +79,8 @@ umask 077
 apple_skylight_expected_unhandled=(HWCaptureWindowListToIOSurface)
 work=$HOME/sugarplum-work
 stage=$work/stage
-probe=$stage/dist/experiments/big-sur-cache
+# shellcheck source=harness/tests/sugarplum-vm-runtime.sh
+source "$stage/sugarplum-vm-runtime.sh"
 media=$stage/media/20G1443
 mode=${SUGARPLUM_HARNESS_MODE:-paired}
 case $mode in
@@ -93,8 +94,8 @@ case $mode in
     *) echo "ERROR: no such mode: $mode (paired, calculator, layout-de, textedit-windows or scroll)" >&2; exit 2 ;;
 esac
 export DPREFIX=${DPREFIX:-$work/prefix-apple-skylight}
-# shellcheck source=harness/tests/sugarplum-vm-prefix.sh
-source "$stage/sugarplum-vm-prefix.sh"
+# shellcheck source=runtime/prefix.sh
+source "$payload/runtime/prefix.sh"
 aqua_prefix_ensure finder "$DPREFIX"
 system=$(image_system "$DPREFIX")
 # The helpers are installed by sugarplum-vm-apple-lsd.sh (just vm-test $mode runs it). Do not launch
@@ -242,17 +243,17 @@ timeout -k 2 10 darling shutdown </dev/null > "$logs/setup.log" 2>&1 || true
 echo "SUGARPLUM_HARNESS_MODE=$mode SUGARPLUM_HARNESS_KEYBOARD_LAYOUT=$keyboard_layout SUGARPLUM_HARNESS_BACKEND=$(aqua_backend)"
 if [[ $system == "$DPREFIX" ]]; then
     install -m 0755 "$stage/libaqua-app-metadata-test.dylib" "$DPREFIX/usr/lib/libaqua-app-metadata-test.dylib"
-    install -m 0755 "$stage/iokitd-patched" "$DPREFIX/usr/sbin/iokitd"
+    install -m 0755 "$payload/darling/iokitd-patched" "$DPREFIX/usr/sbin/iokitd"
 fi
 darling_setup() {
     timeout -k 3 25 darling shell uname -a </dev/null
-    timeout -k 2 10 darling shell /bin/cp -f "/Volumes/SystemRoot$probe/overlays/System/Library/CoreServices/SystemVersion.plist" /System/Library/CoreServices/SystemVersion.plist </dev/null
+    timeout -k 2 10 darling shell /bin/cp -f "/Volumes/SystemRoot$payload/overlays/System/Library/CoreServices/SystemVersion.plist" /System/Library/CoreServices/SystemVersion.plist </dev/null
     timeout -k 2 10 darling shell sw_vers </dev/null
 } >> "$logs/setup.log" 2>&1
 apple_skylight_forget_windows com.apple.calculator com.apple.TextEdit
 apple_skylight_keyboard_layout "$keyboard_layout"
 # The images of launchservicesd, from the same list: the relay tells it which app is in front.
-relay_install "$DPREFIX" "$sock" "$logs/mach-relay.log" "$(paste -sd: "$probe/calculator-boundary-selection.txt")"
+relay_install "$DPREFIX" "$sock" "$logs/mach-relay.log" "$(paste -sd: "$payload/images/calculator-boundary-selection.txt")"
 aqua_backend_enter "$logs/compositor.pid"
 SUGARPLUM_WINDOWSERVER_LOG_FILE="$logs/windowserver.log" SUGARPLUM_LOG=info,sugarplum_windowserver=debug,sugarplum_windowserver_base=debug aqua_backend_exec "$windowserver" --socket "$sock" --width 1280 --height 800 > "$ws" 2>&1 &
 ws_pid=$!
@@ -269,9 +270,9 @@ test -S "$sock"
 darling_setup
 relay_wait "$logs/mach-relay.log" || { echo "the relay did not start (see relay-launchd.log)"; exit 1; }
 aqua_check_binaries "$ws_pid" "$DPREFIX"
-# shellcheck source=harness/sugarplum-vm-apps.sh
-source "$stage/sugarplum-vm-apps.sh"
-export SUGARPLUM_HARNESS_APP_LOG=${SUGARPLUM_HARNESS_APP_LOG:-sugarplum_layer_readback=debug}
+# shellcheck source=runtime/apps.sh
+source "$payload/runtime/apps.sh"
+export SUGARPLUM_RUNTIME_APP_LOG=${SUGARPLUM_HARNESS_APP_LOG:-sugarplum_layer_readback=debug}
 # shellcheck source=harness/sugarplum-vm-readiness.sh
 source "$stage/sugarplum-vm-readiness.sh"
 # shellcheck source=harness/sugarplum-vm-input.sh

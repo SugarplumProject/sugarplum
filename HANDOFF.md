@@ -28,7 +28,7 @@ Runtime keys use `SUGARPLUM_*` / `DARLING_*` per [ENVIRONMENT_VARIABLES.md](docs
 ## Active runtime workflow
 
 - The development workspace is `~/sugarplum-work`. Staging migrates the previous workspace and leaves a symlink for absolute paths stored in existing prefixes.
-- On a new VM run `just vm-bootstrap` first (`--check` to see what is pending). Every runner assembles its own prefix on first use (see [Prefix layers](harness/README.md)); the SDDM desktop uses `~/sugarplum-work/prefix-apple-desktop` with the `finder` layer. Native controls use `~/sugarplum-work/bin/sugarplum-windowserver`. The bootstrap also makes SDDM log the user in to KDE at boot; KDE is then on tty2, and the DRM runners find its VT themselves.
+- On a new VM run `just vm-bootstrap` first (`--check` to see what is pending). Every runner assembles its own prefix on first use (see [Prefix layers](harness/README.md)); the SDDM session is installed in `/opt/sugarplum`, and each user's prefix is `~/.local/share/sugarplum/prefix` with the `finder` layer, made at the login ([`runtime/`](runtime/README.md)). Native controls use `~/sugarplum-work/bin/sugarplum-windowserver`. The bootstrap also makes SDDM log the user in to KDE at boot; KDE is then on tty2, and the DRM runners find its VT themselves.
 - `just vm-test` first builds and copies to the VM whatever differs from the working tree, compositor included, and the run fails if it did not use exactly those files ([how](harness/README.md#current-binaries)). Do not copy binaries by hand. Each run ends its check with a `BINARIES` line and saves `binaries.txt` in its logs; quote that line with a result.
 - Runtime logs and screenshots are kept locally in gitignored `logs/vm/` (and build logs in `logs/build/`).
 - Keep the [verified cache selection](config/cache-allowlists/calculator-boundary-selection.txt), [patched dyld](https://github.com/SugarplumProject/darling-dyld/tree/cache-probe), [overlays](https://github.com/SugarplumProject/compat/blob/main/README.md), and Apple UI and ICU/ATS resources together in the isolated runtime setup.
@@ -43,7 +43,7 @@ Run `just` from the repository root for the [recipe list](Justfile):
 - `just build-darling` — cross-builds Darling via `scripts/cross-build-darling.sh`.
 - `just build-overlays` — builds the overlay libraries into `dist/overlays/`, the readback library and the Mach relay into `dist/mach-o/`, and the test programs into `dist/probes/`.
 - `just extract-media --media InstallAssistant.pkg` — extracts Big Sur `20G1443` media into `media/20G1443/`.
-- `just deploy` — makes the VM's files current, then installs them into the VM’s SDDM session (`prefix-apple-desktop`).
+- `just deploy` — makes the VM's files current, then installs the SDDM session from them for every user of the VM. The next login updates the user's prefix.
 - `just vm-bootstrap [--check] [--prefixes]` — idempotent clean-VM setup from the Big Sur installer (`SUGARPLUM_HARNESS_INSTALLER`).
 - `just vm-stage` — builds and copies whatever is out of date without running a test. `just vm-test` does this itself.
 - `just vm-test [mode]` — makes the VM's files current, then runs VM verification (`paired`, `calculator`, `layout-de`, `textedit-windows`, `scroll`, `finder-browse`, `menus`, `dock`, `icons`, `dock-launch`, `desktop-session`, `sddm-session`, `systemuiserver`, `controlcenter`, `suite`, etc.).

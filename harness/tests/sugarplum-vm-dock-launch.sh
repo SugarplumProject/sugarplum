@@ -2,15 +2,15 @@
 # Checkpoint 86 Part 2A Dock click-to-launch probe and reactivation/focus integration helper.
 # Sourced by sugarplum-vm-dock.sh for --apple-lsd dock-launch.
 # Caller sets work, stage, logs, sock, probe, dsmos_key, DPREFIX, app, app_pids, ws, images.
-# In run_dock_launch Dock, Finder and Calculator, which RunningBoard starts with the environment sugarplum-vm-dock-setup.sh
+# In run_dock_launch Dock, Finder and Calculator, which RunningBoard starts with the environment runtime/dock-setup.sh
 # wrote, are on Apple's own SkyLight. For them the caller also has the Mach relay running and sugarplum-vm-apple-skylight.sh
 # sourced, and reads finder_host_pid (Finder's host process), apps (Dock and the ones started) and windows_up (1 once Finder,
 # the last to start, has a drawn window).
 # sugarplum-vm-desktop-test.sh sources this file for the other functions, which need none of that.
 # shellcheck disable=SC2154,SC2034
 
-# shellcheck source=harness/sugarplum-vm-apps.sh
-source "$stage/sugarplum-vm-apps.sh"
+# shellcheck source=runtime/apps.sh
+source "$payload/runtime/apps.sh"
 # shellcheck source=harness/sugarplum-vm-readiness.sh
 source "$stage/sugarplum-vm-readiness.sh"
 # shellcheck source=harness/sugarplum-vm-input.sh
@@ -334,14 +334,14 @@ run_dock_launch() {
     echo "CALC_RUNNING pid=$calc_pid asn=$calc_asn"
 
     # Phase B: Launch and focus Finder, then reactivate Calculator from its Dock tile and type 2 + 3 =.
-    finder_test=$DPREFIX/Users/alp/FinderTest
+    finder_test=$DPREFIX/Users/$(id -un)/FinderTest
     mkdir -p "$finder_test/Subfolder"
     [[ -e $finder_test/Alpha.txt ]] || : > "$finder_test/Alpha.txt"
     [[ -e $finder_test/Bravo.txt ]] || : > "$finder_test/Bravo.txt"
 
     finder_dir=$logs/finder
     mkdir -p "$finder_dir"
-    finder_images="$selection:$(paste -sd: "$stage/finder-images.txt"):$apple_skylight"
+    finder_images="$selection:$(paste -sd: "$payload/images/finder-images.txt"):$apple_skylight"
     trace_setup "$finder_dir/trace"
     database_setup
     finder_first_line=$(($(wc -l < "$logs/wayland.log") + 1))
@@ -350,11 +350,11 @@ run_dock_launch() {
         "SUGARPLUM_LAYER_READBACK_LOG_FILE=/Volumes/SystemRoot$finder_dir/layer-readback.log" DYLD_SHARED_REGION=private \
         "DYLD_SHARED_CACHE_DIR=/Volumes/SystemRoot$work/media/dyld" \
         "DARLING_DYLD_CACHE_PROBE_IMAGE=$finder_images" OBJC_DISABLE_PREOPTIMIZATION=YES \
-        "DYLD_INSERT_LIBRARIES=/usr/lib/libdarling_crash_trace.dylib:/usr/lib/libaqua-app-metadata-test.dylib$db_inserts$trace_inserts:/usr/lib/libsugarplum-layer-readback.dylib:/usr/lib/libsugarplum-preference-access.dylib:/usr/lib/libsugarplum-mounted-volumes.dylib:/usr/lib/libsugarplum-software-opencl.dylib:/usr/lib/libsugarplum-system-gaps.dylib" \
+        "DYLD_INSERT_LIBRARIES=/usr/lib/libdarling_crash_trace.dylib:/usr/lib/libaqua-app-metadata-test.dylib$db_inserts$trace_inserts$readback_inserts" \
         ${trace_env[@]+"${trace_env[@]}"} \
         "DARLING_DSMOS_KEY=$dsmos_key" \
         /System/Library/CoreServices/Finder.app/Contents/MacOS/Finder \
-        -NSWindowHostsLayersInWindowServer NO -NSUseRemoteSavePanel NO -QuitMenuItem YES -ApplePersistenceIgnoreState YES /Users/alp/FinderTest \
+        -NSWindowHostsLayersInWindowServer NO -NSUseRemoteSavePanel NO -QuitMenuItem YES -ApplePersistenceIgnoreState YES "/Users/$(id -un)/FinderTest" \
         </dev/null > "$finder_dir/app.log" 2>&1 &
     finder_host_pid=$!
     app_pids+=("$finder_host_pid")

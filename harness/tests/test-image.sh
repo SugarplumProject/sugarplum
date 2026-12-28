@@ -3,7 +3,8 @@
 # image is never overwritten, and how an image with a Darling of its own is selected. Runs on macOS and Linux with rsync and GNU tools.
 set -Eeuo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
-tmp=$(cd "$(mktemp -d)" && pwd -P)
+tmp=$(mktemp -d)
+tmp=$(cd "$tmp" && pwd -P)
 trap 'rm -rf "$tmp"' EXIT
 fail() { echo "FAIL: $*" >&2; exit 1; }
 export HOME=$tmp/home

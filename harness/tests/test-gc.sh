@@ -24,9 +24,10 @@ file logs/dock-20200102-000000.bbbbbb/harness.log
 file logs/finder-20200101-000000.cccccc/harness.log
 file logs/native-events-20200101-000000.dddddd/incomplete-prefix/System/x
 file prefix-apple-desktop/var/log/libtrace_messages.log
-file prefix-apple-desktop/var/log/asl/a.asl
-file prefix-apple-desktop/var/log/apple-db.stderr
-file prefix-apple-desktop/System/x
+file prefix-apple-db/var/log/libtrace_messages.log
+file prefix-apple-db/var/log/asl/a.asl
+file prefix-apple-db/var/log/apple-db.stderr
+file prefix-apple-db/System/x
 # As newer Darling makes a prefix, and one whose var leads out of it.
 file prefix-calculator-vm/private/var/log/libtrace_messages.log
 file prefix-calculator-vm/private/var/log/asl/a.asl
@@ -45,7 +46,18 @@ file stage/SkyLight.pre69
 file stage/iokitd-patched
 file stage/finder-images.txt
 file media/dyld/cache
+# The user's own session: only old logs go, and never the latest session's.
+state=../.local/state/sugarplum prefix=../.local/share/sugarplum/prefix
+file $state/logs/session-20200101-000000.aaaaaa/session.log
+file $state/logs/session-20200102-000000.bbbbbb/session.log
+file $state/logs/session-20200103-000000.cccccc/session.log
+mkdir -p "$work/$state/session"
+ln -s ../logs/session-20200101-000000.aaaaaa "$work/$state/session/current"
+file $prefix/var/log/system.log
+file $prefix/Users/me/Documents/system.log
 age
+find "$tmp/.local" -exec touch -t 202001010000 {} +
+touch -t 202001030000 "$work/$state/logs/session-20200103-000000.cccccc"
 touch "$work/check.AbC123" "$work/check.AbC123/prefix"
 touch -t 202001020000 "$work/logs/dock-20200102-000000.bbbbbb"
 touch -t 202001010000 "$work/logs/dock-20200101-000000.aaaaaa"
@@ -57,25 +69,31 @@ echo x >"$tmp/tmp/sugarplum/surfaces/1-1.shm"
 bash "$here/sugarplum-vm-gc.sh" >/dev/null
 kept logs/dock-20200101-000000.aaaaaa prefix-apple-lsd stage/darling.tar.zst
 
-echo 'darlingserver /x 1000' >"$tmp/ps"
-rc=0; bash "$here/sugarplum-vm-gc.sh" --apply >/dev/null 2>&1 || rc=$?
-[[ $rc == 3 ]] || fail "busy VM exit status $rc"
-kept prefix-apple-lsd prefix-apple-desktop/var/log/libtrace_messages.log
+# The desktop session's scripts count too.
+for process in 'darlingserver /x 1000' 'bash /home/u/sugarplum-work/stage/sugarplum-vm-dock.sh' 'bash /opt/sugarplum/payload/runtime/desktop.sh /l' \
+    'python3 /opt/sugarplum/payload/runtime/keyboard-layout.py us /p' '/bin/bash /usr/local/bin/sugarplum-session'; do
+    echo "$process" >"$tmp/ps"
+    rc=0; bash "$here/sugarplum-vm-gc.sh" --apply >/dev/null 2>&1 || rc=$?
+    [[ $rc == 3 ]] || fail "with '$process' the exit status is $rc"
+done
+kept prefix-apple-lsd prefix-apple-db/var/log/libtrace_messages.log
 
 echo 'bash -c bash sugarplum-vm-gc.sh --apply' >"$tmp/ps"
 touch "$tmp/locked"
 printf 'token\tagent=Somebody\tcommand=just vm-test paired\n' >"$tmp/.sugarplum-vm.lock"
 rc=0; out=$(bash "$here/sugarplum-vm-gc.sh" --apply 2>&1) || rc=$?
 [[ $rc == 3 && $out == *'agent=Somebody, command=just vm-test paired'* ]] || fail "a taken lock: exit status $rc, $out"
-kept prefix-apple-lsd prefix-apple-desktop/var/log/libtrace_messages.log
+kept prefix-apple-lsd prefix-apple-db/var/log/libtrace_messages.log
 rm "$tmp/locked"
 bash "$here/sugarplum-vm-gc.sh" --apply >/dev/null
 gone logs/dock-20200101-000000.aaaaaa logs/native-events-20200101-000000.dddddd/incomplete-prefix \
-    prefix-apple-desktop/var/log/libtrace_messages.log prefix-apple-desktop/var/log/asl/a.asl \
+    prefix-apple-db/var/log/libtrace_messages.log prefix-apple-db/var/log/asl/a.asl \
     prefix-calculator-vm/private/var/log/libtrace_messages.log prefix-calculator-vm/private/var/log/asl/a.asl \
     prefix-apple-lsd prefix-apple-lsd.workdir prefix-mixed-skylight check.AbC123 stage/darling.tar.zst stage/SkyLight.pre69
 kept elsewhere/log/system.log prefix-calculator-vm prefix-memory-entry logs/dock-20200102-000000.bbbbbb logs/finder-20200101-000000.cccccc logs/native-events-20200101-000000.dddddd \
-    logs/session-20200101-000000.eeeeee logs/session-20990101-000000.ffffff prefix-apple-desktop/System/x \
-    prefix-apple-desktop/var/log/apple-db.stderr prefix-mine prefix-apple-skylight/System/x stage/iokitd-patched stage/finder-images.txt media/dyld/cache
+    logs/session-20200101-000000.eeeeee logs/session-20990101-000000.ffffff prefix-apple-db/System/x \
+    prefix-apple-desktop/var/log/libtrace_messages.log prefix-apple-db/var/log/apple-db.stderr prefix-mine prefix-apple-skylight/System/x stage/iokitd-patched stage/finder-images.txt media/dyld/cache
+gone $state/logs/session-20200102-000000.bbbbbb $prefix/var/log/system.log
+kept $state/logs/session-20200101-000000.aaaaaa $state/logs/session-20200103-000000.cccccc $prefix/Users/me/Documents/system.log
 [[ ! -e $tmp/tmp/sugarplum/surfaces/1-1.shm ]] || fail 'kept /tmp window file'
 echo 'sugarplum-vm-gc: OK'

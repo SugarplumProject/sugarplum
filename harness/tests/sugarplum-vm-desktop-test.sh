@@ -2,15 +2,17 @@
 # Drive a real SDDM login on the pinned 1280x800 DRM desktop, without rebooting Darling. Dock, Finder, Calculator, TextEdit,
 # SystemUIServer and ControlCenter are on Apple's own SkyLight. Saves the window lists aw-<label>.json by which
 # sugarplum-vm-sddm-session.sh judges the six: desktop, finder, calculator, textedit-ready, systemuiserver and controlcenter.
-# shellcheck disable=SC2034,SC2154 # shared runner variables
+# shellcheck disable=SC2031,SC2034,SC2154 # shared runner variables
 set -Eeuo pipefail
-work=$HOME/sugarplum-work
+work=${SUGARPLUM_HARNESS_WORK:-$HOME/sugarplum-work}
 stage=$work/stage
+runtime_installed=1
+# shellcheck source=harness/tests/sugarplum-vm-runtime.sh
+source "$stage/sugarplum-vm-runtime.sh"
 logs=$1
 log=$logs/wayland.log
-sock=$work/session/windowserver.sock
-probe=$stage/dist/experiments/big-sur-cache
-export DPREFIX=$work/prefix-apple-desktop SUGARPLUM_HARNESS_BACKEND=drm
+sock=$SUGARPLUM_RUNTIME_STATE/session/windowserver.sock
+export DPREFIX=$SUGARPLUM_RUNTIME_PREFIX SUGARPLUM_HARNESS_BACKEND=drm
 source "$stage/sugarplum-vm-backend.sh"
 source "$stage/sugarplum-vm-dock-launch.sh"
 source "$stage/sugarplum-vm-menus.sh"
@@ -163,9 +165,9 @@ if [[ ${2:-} == systemuiserver || ${2:-} == controlcenter ]]; then
     mouse "$alert_ok"
     sleep 1
     front finder before-extra
-    dsmos_key=$(< "$work/secrets/dsmos-key")
+    dsmos_key=$(< "$SUGARPLUM_RUNTIME_KEY")
     test "${#dsmos_key}" = 64
-    images="$selection:$(cat "$stage"/{finder,dock,systemuiserver}-images.txt | paste -sd: -)"
+    images="$selection:$(cat "$payload"/images/{finder,dock}-images.txt "$stage/systemuiserver-images.txt" | paste -sd: -)"
     start_desktop_client SystemUIServer "$images:$apple_skylight" '' -menuExtras "($paths)"
     ui=$!
     # Big Sur can defer loading extras for 20 seconds when CGSMenuBarExists is false.
@@ -217,9 +219,9 @@ if [[ ${2:-} == controlcenter ]]; then
     mouse "$alert_ok"
     sleep 1
     front finder before-controlcenter
-    dsmos_key=$(< "$work/secrets/dsmos-key")
+    dsmos_key=$(< "$SUGARPLUM_RUNTIME_KEY")
     test "${#dsmos_key}" = 64
-    images="$selection:$(cat "$stage"/{finder,dock,systemuiserver,controlcenter}-images.txt | paste -sd: -)"
+    images="$selection:$(cat "$payload"/images/{finder,dock}-images.txt "$stage"/{systemuiserver,controlcenter}-images.txt | paste -sd: -)"
     mark=$(wc -l < "$log")
     start_desktop_client ControlCenter "$images:$apple_skylight" ''
     cc=$!
@@ -364,7 +366,7 @@ keys 125 42 34 -34 -42 -125
 wait_for_event 'window titled .*title="Go to Folder"'
 sleep 1
 # shellcheck disable=SC2046
-keys 125 30 -30 -125 $(path_keys /Users/alp/FinderTest)
+keys 125 30 -30 -125 $(path_keys "/Users/$(id -un)/FinderTest")
 keys 28 -28
 wait_for_event 'window titled .*title="FinderTest"'
 sleep 2
@@ -401,7 +403,7 @@ display_region="52x42+$((x+175))+$((y+30))"
 check_menu_frame calculator
 menu_action scientific "$calc_pid" 245,12 266,59
 menu_action basic "$calc_pid" 245,12 260,36
-SUGARPLUM_HARNESS_APP_LOG=${SUGARPLUM_HARNESS_APP_LOG:-sugarplum_layer_readback=debug}
+SUGARPLUM_RUNTIME_APP_LOG=${SUGARPLUM_HARNESS_APP_LOG:-sugarplum_layer_readback=debug}
 # TextEdit first draws its document window at 586x476 and then makes it 601x491.
 menu_launch textedit /System/Applications/TextEdit.app/Contents/MacOS/TextEdit "$selection:$apple_skylight" 'window flushed.*pos=\(118,54\).*601x491'
 sleep 1

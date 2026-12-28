@@ -60,7 +60,7 @@ mkdir "$T/mac"
 
 # --- the fake worktrees ---------------------------------------------------------------------------------------------
 a=$T/one b=$T/two vm=$T/vm lock=$T/vm/.sugarplum-vm.lock
-mkdir -p "$a"/{harness/{vm,tests},session/sddm,scripts,config/cache-allowlists,dist,rust,compat} "$vm" "$T/bin" "$T/vmbin"
+mkdir -p "$a"/{harness/{vm,tests},scripts,config/cache-allowlists,dist,rust,compat} "$vm" "$T/bin" "$T/vmbin"
 cp "$repo"/harness/vm/*.sh "$a/harness/vm/"
 cp "$repo"/scripts/{submodule-pin,agent-lock}.sh "$a/scripts/"
 cp "$here/sugarplum-vm-gc.sh" "$a/harness/tests/"
@@ -153,6 +153,8 @@ for t in outputs:
 status = p.wait()
 os._exit(status if status >= 0 else 128 - status)
 SH
+# `pgrep -f PATTERN`: $T/desktop-session has the command line of a session's launcher.
+printf '%s\n' '#!/bin/sh' 'grep -qE -- "$2" "$T/desktop-session" 2>/dev/null && echo 4711' > "$T/vmbin/pgrep"
 cat > "$T/vmbin/ps" <<'SH'
 #!/usr/bin/env python3
 # `ps -s SESSION -o FIELDS` and `ps -A -o FIELDS`, the second only with what runs on this VM: the sessions of the ssh commands, and
@@ -377,22 +379,42 @@ hand_and_down() {
     finished second
     ((status == 0)) && said second RAN || fail 'the run after a runner started by hand'
     # Somebody is logged in to the desktop session: deploy copies nothing.
-    mkdir -p "$vm/sugarplum-work/session"
-    echo 1 > "$vm/sugarplum-work/session/windowserver.pid"
+    echo '/usr/bin/env bash /usr/local/bin/sugarplum-session' > "$T/desktop-session"
     echo three > "$b/version"
     before=$(tree)
     reset talking
     run "$b/harness/vm/vm-deploy.sh"
     ((status == 1)) && said out 'Log out first' && [[ $(tree) == "$before" ]] && ! happened '^start' || fail "deploy during a session: status $status"
-    rm "$vm/sugarplum-work/session/windowserver.pid"
-    # The garbage collector and the desktop session are not runners.
-    printf 'while [[ ! -e $T/finish ]]; do sleep .1; done\n' > "$vm/sugarplum-vm-desktop.sh"
-    reset talking
-    start first "$a/harness/vm/vm-ssh.sh" 'bash ~/sugarplum-vm-desktop.sh'
-    run "$b/harness/vm/vm-run.sh" true
-    ((status == 0)) || fail 'the desktop session blocks'
+    # Not what only names the launcher.
+    echo 'less /usr/local/bin/sugarplum-session' > "$T/desktop-session"
     touch "$T/finish"
-    finished first
+    run "$b/harness/vm/vm-deploy.sh"
+    ! said out 'Log out first' || fail 'deploy takes another program for a session'
+    rm "$T/desktop-session"
+    # The garbage collector and the desktop session are not runners.
+    mkdir -p "$vm/runtime" "$vm/sugarplum-work/stage/payload/runtime"
+    printf 'while [[ ! -e $T/finish ]]; do sleep .1; done\n' > "$vm/runtime/desktop.sh"
+    # The login of a user makes a prefix too, with the installed script.
+    cp "$vm/runtime/desktop.sh" "$vm/runtime/prefix.sh"
+    for script in desktop prefix; do
+        reset talking
+        start first "$a/harness/vm/vm-ssh.sh" "bash ~/runtime/$script.sh ensure"
+        run "$b/harness/vm/vm-run.sh" true
+        ((status == 0)) || fail "the desktop session blocks: $script.sh"
+        touch "$T/finish"
+        finished first
+    done
+    # What changes a prefix is one, also without the runner that started it.
+    for script in prefix icons; do
+        { echo 'echo changing >> "$T/events"'; cat "$vm/runtime/desktop.sh"; } > "$vm/sugarplum-work/stage/payload/runtime/$script.sh"
+        reset talking
+        start first "$a/harness/vm/vm-ssh.sh" "bash ~/sugarplum-work/stage/payload/runtime/$script.sh by-hand"
+        until_true 60 "runtime/$script.sh" happened '^changing'
+        run "$b/harness/vm/vm-run.sh" true
+        ((status == 1)) && said out "runtime/$script.sh by-hand" || fail "runtime/$script.sh does not block: status $status"
+        touch "$T/finish"
+        finished first
+    done
 
     begin talking
     echo $$ > "$T/qemu/qemu.pid"

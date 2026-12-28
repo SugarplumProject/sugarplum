@@ -44,7 +44,7 @@ image_prefix_ensure() {
     : > "$prefix/.sugarplum-image-prefix"
 }
 
-# Not by comparing the path with $0: the switch test sources sugarplum-vm-prefix.sh, which sources this file again.
+# Not by comparing the path with $0: the switch test sources sugarplum-vm-runtime.sh, which sources this file again.
 if ((${#BASH_SOURCE[@]} > 1)); then return 0; fi
 
 set -Eeuo pipefail
@@ -155,8 +155,10 @@ hidden_files() {
 switch_step() { # write|read EXPECTED-MARKER
     local failed=0 marker file preference
     export DPREFIX=$work/prefix-image-switch
-    # shellcheck source=harness/tests/sugarplum-vm-prefix.sh
-    source "$stage/sugarplum-vm-prefix.sh"
+    # shellcheck source=harness/tests/sugarplum-vm-runtime.sh
+    source "$stage/sugarplum-vm-runtime.sh"
+    # shellcheck source=runtime/prefix.sh
+    source "$payload/runtime/prefix.sh"
     image_prefix_ensure "$DPREFIX"
     if [[ $1 == write ]]; then
         # shellcheck disable=SC2016 # expanded by Darling's shell

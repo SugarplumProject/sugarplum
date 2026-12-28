@@ -3,8 +3,8 @@
 # SUGARPLUM_HARNESS_IMAGES_APP=dock (default finder) probes sugarplum-vm-dock.sh and appends to dock-images.txt instead.
 set -euo pipefail
 case ${SUGARPLUM_HARNESS_IMAGES_APP:-finder} in
-    finder) runner=sugarplum-vm-finder.sh list=finder-images.txt ;;
-    dock) runner=sugarplum-vm-dock.sh list=dock-images.txt ;;
+    finder) runner=sugarplum-vm-finder.sh list=payload/images/finder-images.txt ;;
+    dock) runner=sugarplum-vm-dock.sh list=payload/images/dock-images.txt ;;
     *) echo "SUGARPLUM_HARNESS_IMAGES_APP must be finder or dock (got '${SUGARPLUM_HARNESS_IMAGES_APP}')" >&2; exit 2 ;;
 esac
 cd "$HOME/sugarplum-work/stage"
@@ -37,9 +37,9 @@ for ((n=0; n<16; n++)); do
         echo "SkyLight, or a symbol in it, is missing although the app runs on Apple's from the cache: see the dyld lines of $trace" >&2
         exit "$rc"
     fi
-    if grep -Fxq "$path" config/cache-allowlists/calculator-boundary-selection.txt; then exit "$rc"; fi
-    if grep -Fxq "$path" finder-images.txt 2>/dev/null; then exit "$rc"; fi
-    if grep -Fxq "$path" dock-images.txt 2>/dev/null; then exit "$rc"; fi
+    if grep -Fxq "$path" payload/images/calculator-boundary-selection.txt; then exit "$rc"; fi
+    if grep -Fxq "$path" payload/images/finder-images.txt 2>/dev/null; then exit "$rc"; fi
+    if grep -Fxq "$path" payload/images/dock-images.txt 2>/dev/null; then exit "$rc"; fi
     ((n < 15)) || exit "$rc"
     echo "$path" >> "$list"
 done

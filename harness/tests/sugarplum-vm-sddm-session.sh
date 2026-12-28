@@ -1,14 +1,28 @@
 #!/usr/bin/env bash
 # VM side: install and check the sugarplum SDDM session. Run from ~/sugarplum-work/stage.
-#   sugarplum-vm-sddm-session.sh install    install the launcher, desktop file and /etc/sddm.conf.d/sugarplum.conf
-#                                      (ReuseSession=false; sudo), print sha256 (idempotent). Needs a one-time SDDM restart
-#   sugarplum-vm-sddm-session.sh uninstall  remove all three
+#   sugarplum-vm-sddm-session.sh install    install what is staged for every user (runtime/install.sh, with sudo). Needs a
+#                                      one-time SDDM restart. No prefix is made or changed: each user's next login does that
+#   sugarplum-vm-sddm-session.sh uninstall  remove that again. The users' prefixes stay
 #   sugarplum-vm-sddm-session.sh desktop|systemuiserver|controlcenter
 #                                      one login with Finder and Dock; systemuiserver adds Apple's SystemUIServer and
 #                                      menu extras. controlcenter tests both extras with ControlCenter
 #                                      and defaults to a 480 s deadline.
-#   sugarplum-vm-sddm-session.sh check      greeter round trip: SwitchToGreeter, log in as alp through uinput, Calculator
+#   sugarplum-vm-sddm-session.sh check      greeter round trip: SwitchToGreeter, log in through uinput, Calculator
 #                                      2+3=, Ctrl+Alt+Backspace logout, back to KDE's VT (tty1, or tty2 with autologin). Needs install first.
+#   sugarplum-vm-sddm-session.sh login      the same round trip for any user, and with nothing of the harness in the session: the
+#                                      desktop comes up, Calculator is started with a click in the Dock and computes 2+3=
+# SUGARPLUM_HARNESS_SESSION_USER is who logs in, by default the user who runs this. Only login is for somebody else: it reads and
+# stops that session through sudo. SUGARPLUM_HARNESS_SESSION_PASSWORD is their password, by default 123456, that of our VMs. It is
+# typed on a US keyboard, so it can have letters, digits and `/.-_ `.
+# The first login of a user makes their prefix, and one after a change of what the prefix is made from makes it anew. The run
+# waits for that up to 300 s more than its deadline.
+# To show that a login needs nothing of ours in a home, run it from a copy of stage/, without bootstrap/ and media/, somewhere else:
+#   mkdir ~/login-proof && rsync -a --exclude=/stage/{bootstrap,media,textedit} ~/sugarplum-work/stage ~/login-proof/
+#   mv ~/sugarplum-work ~/sugarplum-work.away
+#   SUGARPLUM_HARNESS_WORK=~/login-proof bash ~/login-proof/stage/sugarplum-vm-sddm-session.sh login
+#   mv ~/sugarplum-work.away ~/sugarplum-work
+# The logs go to ~/login-proof/logs. The run fails if there is a ~/sugarplum-work of the runner's or of the session's user when it
+# starts or when it ends, and else says HARNESS_FILES none.
 # In every mode Dock, Finder, Calculator, TextEdit, SystemUIServer and ControlCenter are on Apple's own SkyLight. Once there was
 # a session, the run ends with session/apple-skylight-report.txt and the APPLE_SKYLIGHT_* lines (sugarplum-vm-apple-skylight.sh)
 # on those of the six it started. It fails if one loaded another SkyLight, or if Calculator does not have the keyboard layout of
@@ -20,58 +34,48 @@
 # shellcheck disable=SC2034  # aqua_input_dir is read by aqua_input
 set -Eeuo pipefail
 umask 077
-work=$HOME/sugarplum-work
+work=${SUGARPLUM_HARNESS_WORK:-$HOME/sugarplum-work}
 stage=$work/stage
 export SUDO_ASKPASS=$stage/vm-askpass.sh
+installed=/opt/sugarplum
+installer=$installed/payload/runtime/install.sh
+compositor=$installed/payload/bin/sugarplum-windowserver
 launcher_dst=/usr/local/bin/sugarplum-session
-desktop_dir=/usr/local/share/wayland-sessions
-desktop_dst=$desktop_dir/sugarplum.desktop
-launcher_src=$stage/sugarplum-session.sh
-desktop_src=$stage/sddm/sugarplum.desktop
-conf_dir=/etc/sddm.conf.d
-conf_dst=$conf_dir/sugarplum.conf
-conf_src=$stage/sddm/sugarplum-sddm.conf
-legacy_conf=$conf_dir/aqua4darling.conf
+desktop_dst=/usr/local/share/wayland-sessions/sugarplum.desktop
+conf_dst=/etc/sddm.conf.d/sugarplum.conf
+session_src=$stage/payload/runtime/session
 state_conf=/var/lib/sddm/state.conf
 stock=/usr/local/libexec/darling/usr/lib/dyld
-session=$work/session
-sock=$session/windowserver.sock
 deadline=${SUGARPLUM_HARNESS_SDDM_DEADLINE:-300}
+# How long a login may take to make the user's prefix.
+prepare_limit=300
 
-# True when the running sddm daemon started before the conf file was written (it has not read ReuseSession=false).
-sddm_stale() {
-    local pid started
-    pid=$(pgrep -xo sddm) || return 1
-    started=$(date -d "$(ps -o lstart= -p "$pid")" +%s) || return 1
-    (( started < $(stat -c %Y "$conf_dst") ))
-}
-# install_file MODE SRC DST: install only when the content differs, so an unchanged conf keeps its mtime and does
-# not look newer than the running SDDM daemon.
-install_file() {
-    if sudo -A cmp -s "$2" "$3"; then echo "unchanged $3"; return 0; fi
-    sudo -A install -o root -g root -m "$1" "$2" "$3"
-}
+# The session's user, and their places as runtime/paths.sh has them in a login.
+session_user=${SUGARPLUM_HARNESS_SESSION_USER:-$(id -un)}
+session_password=${SUGARPLUM_HARNESS_SESSION_PASSWORD:-123456}
+session_uid=$(id -u "$session_user")
+session_home=$(getent passwd "$session_user" | cut -d: -f6)
+state=$session_home/.local/state/sugarplum
+prefix=$session_home/.local/share/sugarplum/prefix
+session=$state/session
+sock=$session/windowserver.sock
+# In front of a command that has to run as that user.
+as_user=()
+if [[ $session_user != "$(id -un)" ]]; then as_user=(sudo -A -u "$session_user" -H); fi
+# That user may not be able to enter the folder that this was started in, and find gives up then.
+[[ $work == /* ]] || { echo "SUGARPLUM_HARNESS_WORK has to be an absolute path: $work" >&2; exit 2; }
+cd /
 
 case ${1:-} in
     install)
-        [[ ! -e $session/windowserver.pid ]] || { echo "Session pid file present" >&2; exit 1; }
-        bash "$stage/sugarplum-vm-apple-lsd.sh" desktop
-        sudo -A install -d -o root -g root -m 0755 "$desktop_dir"
-        install_file 0755 "$launcher_src" "$launcher_dst"
-        install_file 0644 "$desktop_src" "$desktop_dst"
-        sudo -A install -d -o root -g root -m 0755 "$conf_dir"
-        install_file 0644 "$conf_src" "$conf_dst"
-        # An equivalent configuration already loaded by SDDM does not require a restart.
-        if [[ -f $legacy_conf ]] && cmp -s <(sed '/^#/d' "$legacy_conf") <(sed '/^#/d' "$conf_src"); then
-            sudo -A touch -r "$legacy_conf" "$conf_dst"
-        fi
-        sudo -A rm -f "$desktop_dir/aqua4darling.desktop" /usr/local/bin/aqua4darling-session "$legacy_conf"
-        sha256sum "$launcher_dst" "$desktop_dst" "$conf_dst"
-        if sddm_stale; then echo 'NOTE: SDDM must be restarted to read ReuseSession=false (this ends graphical sessions)'; fi
+        # shellcheck source=harness/tests/sugarplum-vm-runtime.sh
+        source "$stage/sugarplum-vm-runtime.sh"
+        sudo -A bash "$payload/runtime/install.sh" install --payload "$payload" --apple "$SUGARPLUM_RUNTIME_APPLE" --key "$SUGARPLUM_RUNTIME_KEY"
+        # The session's files from before the project had its name.
+        sudo -A rm -f /usr/local/share/wayland-sessions/aqua4darling.desktop /usr/local/bin/aqua4darling-session /etc/sddm.conf.d/aqua4darling.conf
         exit 0 ;;
     uninstall)
-        sudo -A rm -f "$launcher_dst" "$desktop_dst" "$conf_dst"
-        echo "removed $launcher_dst $desktop_dst $conf_dst"
+        sudo -A bash "$stage/payload/runtime/install.sh" uninstall
         exit 0 ;;
     systemuiserver|controlcenter)
         mode=$1
@@ -83,8 +87,11 @@ case ${1:-} in
             timemachine) menu_bundles=("Menu Extras/TimeMachine.menu") ;;
             *) echo "Unsupported SUGARPLUM_HARNESS_MENU_EXTRA: $menu_extra" >&2; exit 2 ;;
         esac
-        core=$work/prefix-apple-desktop/System/Library/CoreServices
-        [[ ! -e $session/windowserver.pid && $(realpath "$core") == "$core" && ! -L "$core/Menu Extras" ]]
+        if ((${#as_user[@]})); then echo "$mode runs only for the user who runs it" >&2; exit 2; fi
+        # What the login would do anyway, but the bundles below have to be in the prefix before that.
+        bash "$installed/payload/runtime/prepare.sh"
+        core=$prefix/System/Library/CoreServices
+        [[ ! -e $session/windowserver.pid && $(realpath "$core") == "$(realpath "$prefix")/System/Library/CoreServices" && ! -L "$core/Menu Extras" ]]
         mkdir -p "$core/Menu Extras"
         if [[ $mode == controlcenter ]]; then
             menu_bundles+=(ControlCenter.app)
@@ -99,13 +106,25 @@ case ${1:-} in
             binary=$dest/Contents/MacOS/${src##*/}
             chmod 755 "${binary%.*}"
         done ;;
-    check|desktop) mode=$1 ;;
-    *) echo "Usage: $0 {install|uninstall|check|desktop|systemuiserver|controlcenter}" >&2; exit 2 ;;
+    check|desktop)
+        mode=$1
+        if ((${#as_user[@]})); then echo "$mode runs only for the user who runs it" >&2; exit 2; fi ;;
+    login) mode=$1 ;;
+    *) echo "Usage: $0 {install|uninstall|check|login|desktop|systemuiserver|controlcenter}" >&2; exit 2 ;;
 esac
 
-# The session launcher has no harness environment: pass SUGARPLUM_HARNESS_OS_LOG_DEBUG on as a file it looks for.
-mkdir -p "$session"
-if [[ ${SUGARPLUM_HARNESS_OS_LOG_DEBUG:-0} == 1 ]]; then : > "$session/os-log-debug"; else rm -f "$session/os-log-debug"; fi
+# The session launcher has no harness environment, so what is meant for it goes into files that it looks for. The folder is made
+# only if there is one, as a first login has to do without.
+session_file() { # NAME CONTENT: write session/NAME, or remove it if there is no CONTENT
+    if [[ -n $2 ]]; then
+        # shellcheck disable=SC2016 # expanded by the shell of the session's user
+        "${as_user[@]}" bash -c 'umask 077; mkdir -p "${1%/*}"; printf "%s\n" "$2" > "$1"' _ "$session/$1" "$2"
+    else
+        "${as_user[@]}" rm -f "$session/$1"
+    fi
+}
+if [[ ${SUGARPLUM_HARNESS_OS_LOG_DEBUG:-0} == 1 ]]; then session_file os-log-debug on; else session_file os-log-debug ''; fi
+mkdir -p "$work/logs"
 logs=$(mktemp -d "$work/logs/sddm-session-$(date +%Y%m%d-%H%M%S).XXXXXX")
 echo "LOGS=$logs"
 exec > >(tee "$logs/harness.log") 2>&1
@@ -120,6 +139,7 @@ source "$stage/sugarplum-vm-relay.sh"
 # shellcheck source=harness/tests/sugarplum-vm-apple-skylight.sh
 source "$stage/sugarplum-vm-apple-skylight.sh"
 aqua_input_dir=$logs
+aqua_binaries_as=("${as_user[@]}")
 start=$SECONDS
 
 log() { printf '%s sddm: %s\n' "$(date +%H:%M:%S.%3N)" "$*"; }
@@ -140,13 +160,15 @@ wait_for() {
     return 1
 }
 sha() { sha256sum "$1" | cut -d' ' -f1; }
-alive() { aqua_vt_alive "$1"; }
+# aqua_vt_alive asks with kill, which another user's process refuses.
+alive() { grep -q '^State:[[:space:]]*[^Z[:space:]]' "/proc/$1/status" 2>/dev/null; }
 
 # --- state ---
 kde_id=
 kde_vt=
 new_id=
 ws_logdir=
+last_logdir=
 state_modified=0
 menu_extra=${menu_extra:-}
 before_dyld=$(stat -c '%y' "$stock")
@@ -154,7 +176,7 @@ declare -a results=()
 declare -A greeters_before=() sessions_before=()
 watchdog_file=$logs/watchdog.pid
 
-ws_pid() { cat "$session/windowserver.pid" 2>/dev/null || true; }
+ws_pid() { "${as_user[@]}" cat "$session/windowserver.pid" 2>/dev/null || true; }
 ws_alive() { local p; p=$(ws_pid); [[ -n $p ]] && alive "$p"; }
 launcher_alive() { pgrep -f 'bin/sugarplum-session' >/dev/null 2>&1; }
 active_tty() { cat /sys/class/tty/tty0/active; }
@@ -254,24 +276,24 @@ finish_wallet_helper() {
     [[ $id =~ ^[0-9]+$ && $id != "$kde_id" ]] || return 1
     [[ $(loginctl show-session "$id" -p Desktop --value) == sugarplum ]] || return 1
     [[ $(loginctl show-session "$id" -p State --value) == closing ]] || return 1
-    scope=/sys/fs/cgroup/user.slice/user-$(id -u).slice/session-$id.scope
+    scope=/sys/fs/cgroup/user.slice/user-$session_uid.slice/session-$id.scope
     pid=$(cat "$scope/cgroup.procs") || return 1
-    [[ $pid =~ ^[0-9]+$ && $(readlink "/proc/$pid/exe") == /usr/bin/kwalletd6 ]] || return 1
+    [[ $pid =~ ^[0-9]+$ && $("${as_user[@]}" readlink "/proc/$pid/exe") == /usr/bin/kwalletd6 ]] || return 1
     grep -zxq -- '--pam-login' "/proc/$pid/cmdline" || return 1
     log "stopping idle PAM wallet helper in closed test session $id"
-    loginctl kill-session --signal=KILL "$id"
+    sudo -A loginctl kill-session --signal=KILL "$id"
 }
 
 # The report and the verdict on the apps on Apple's SkyLight that the session started, from the copy of its logs in
 # $logs/session. finish() runs it in a subshell, so that no mistake in here can stop that: it only fails the run. An app is
 # judged by the window list of when it was ready, since a run closes some of the windows, and Calculator by its first start.
 session_verdict() {
-    local logs=$logs/session DPREFIX=$work/prefix-apple-desktop
+    local logs=$logs/session DPREFIX=$prefix
     local app dir layout due i status=0 windows_up=1 browser_due=0 apps=() app_logs=()
     local apple_skylight_expected_letters='' apple_skylight_expected_unhandled=(HWCaptureWindowListToIOSurface)
     case $mode in
         desktop) due=(calculator@calculator finder@finder textedit@textedit-ready dock@desktop) browser_due=1 ;;
-        check) due=(calculator@calculator finder@desktop dock@desktop) ;;
+        check|login) due=(calculator@calculator finder@desktop dock@desktop) ;;
         controlcenter) due=(finder@desktop dock@desktop systemuiserver@systemuiserver controlcenter@controlcenter) ;;
         *) due=(finder@desktop dock@desktop systemuiserver@systemuiserver) ;;
     esac
@@ -311,9 +333,14 @@ finish() {
     if ws_alive || launcher_alive; then
         p=$(ws_pid)
         log "session windowserver still running pid=${p:-?}: SIGTERM"
-        [[ -z $p ]] || kill -TERM "$p" 2>/dev/null || true
-        for _ in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16; do ws_alive || break; sleep 0.5; done
-        if ws_alive; then kill -KILL "$p" 2>/dev/null || true; log "SIGKILL windowserver"; fi
+        if [[ -n $p ]]; then
+            "${as_user[@]}" kill -TERM "$p" 2>/dev/null || true
+        else
+            # It is still getting the prefix ready, which it stops and tidies up.
+            "${as_user[@]}" pkill -TERM -u "$session_user" -f 'bin/sugarplum-session$' || true
+        fi
+        for _ in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16; do ws_alive || { [[ -z $p ]] && launcher_alive; } || break; sleep 0.5; done
+        if [[ -n $p ]] && ws_alive; then "${as_user[@]}" kill -KILL "$p" 2>/dev/null || true; log "SIGKILL windowserver"; fi
     fi
     if [[ -n $new_id ]] && session_exists "$new_id"; then
         for _ in 1 2 3 4 5 6 7 8 9 10; do
@@ -326,14 +353,14 @@ finish() {
     restore_state_conf || rc=1
     ensure_kde || { echo "VT_RESTORE_FAILED active=$(active_tty)"; rc=1; }
     # An ordinary login must not get the layout of this run.
-    rm -f "$session/keyboard-layout" || log "could not remove $session/keyboard-layout"
+    session_file keyboard-layout '' || log "could not remove $session/keyboard-layout"
     log "greeter pids now: $(greeter_pids | tr '\n' ' ')"
     dump_sessions > "$logs/sessions-final.txt"
-    if [[ -n $ws_logdir && -d $ws_logdir ]]; then
+    if [[ -n $ws_logdir ]]; then
         mkdir -p "$logs/session"
-        cp "$work/prefix-apple-desktop/var/log/apple-runningboardd.stderr" "$logs/runningboardd.log" 2>/dev/null || true
-        cp "$work/prefix-apple-desktop/var/log/apple-launchservicesd.stderr" "$logs/launchservicesd.log" 2>/dev/null || true
-        cp -a "$ws_logdir/." "$logs/session/" 2>/dev/null || true
+        "${as_user[@]}" cat "$prefix/var/log/apple-runningboardd.stderr" > "$logs/runningboardd.log" 2>/dev/null || true
+        "${as_user[@]}" cat "$prefix/var/log/apple-launchservicesd.stderr" > "$logs/launchservicesd.log" 2>/dev/null || true
+        "${as_user[@]}" tar -C "$ws_logdir" -cf - . | tar -C "$logs/session" -xf - || true
     fi
     if [[ -f $watchdog_file ]]; then
         p=$(cat "$watchdog_file" 2>/dev/null || true)
@@ -343,6 +370,14 @@ finish() {
     after=$(stat -c '%y' "$stock")
     printf 'Stock dyld mtime before=%s after=%s\n' "$before_dyld" "$after"
     [[ $before_dyld == "$after" ]] || { echo 'FAIL stock dyld mtime changed'; rc=1; }
+    if [[ $work != "$HOME/sugarplum-work" ]]; then
+        if no_harness_files; then
+            echo "HARNESS_FILES none: there is no ~/sugarplum-work of $(id -un) or $session_user, before and after the login"
+        else
+            echo 'FAIL there is a ~/sugarplum-work after the login'
+            rc=1
+        fi
+    fi
     if [[ -d $logs/session ]]; then
         (session_verdict) || { echo "FAIL the verdict on the apps on Apple's SkyLight"; [[ $rc != 0 ]] || rc=1; }
     fi
@@ -386,36 +421,40 @@ setsid bash -c '
     runner=$2 end=$((SECONDS + $3 + 30)) saved=$4 conf=$5 session=$6 home=$8
     export SUDO_ASKPASS=$7
     while kill -0 "$runner" 2>/dev/null && ((SECONDS < end)); do sleep 1; done
-    pid=$(cat "$session/windowserver.pid" 2>/dev/null || true)
-    if [[ -n $pid ]] && kill -0 "$pid" 2>/dev/null; then
-        kill -TERM "$pid" 2>/dev/null || true
+    as_user=("${@:9}")
+    pid=$("${as_user[@]}" cat "$session/windowserver.pid" 2>/dev/null || true)
+    if [[ -n $pid && -e /proc/$pid ]]; then
+        "${as_user[@]}" kill -TERM "$pid" 2>/dev/null || true
         sleep 4
-        kill -KILL "$pid" 2>/dev/null || true
+        "${as_user[@]}" kill -KILL "$pid" 2>/dev/null || true
     fi
     if [[ -f $saved ]]; then
         sudo -A install -o "$(cut -d: -f1 "$saved.owner")" -g "$(cut -d: -f2 "$saved.owner")" -m "$(cat "$saved.mode")" "$saved" "$conf"
     fi
-    rm -f "$session/keyboard-layout"
+    "${as_user[@]}" rm -f "$session/keyboard-layout"
     [[ -z $home || $(cat /sys/class/tty/tty0/active) == "tty$home" ]] || timeout 5 sudo -A chvt "$home"
-' watchdog "$watchdog_file" "$$" "$deadline" "$logs/state.conf.saved" "$state_conf" "$session" "$SUDO_ASKPASS" "$kde_vt" \
+' watchdog "$watchdog_file" "$$" "$((deadline + prepare_limit))" "$logs/state.conf.saved" "$state_conf" "$session" "$SUDO_ASKPASS" "$kde_vt" "${as_user[@]}" \
     </dev/null >/dev/null 2>&1 &
-log "watchdog started deadline=${deadline}s+30"
+log "watchdog started deadline=$((deadline + prepare_limit))s+30"
 
 # The launcher gets the keyboard layout as a file too. finish() and the watchdog remove it, so it is only written now that both
 # are there.
-if [[ -n ${SUGARPLUM_HARNESS_KEYBOARD_LAYOUT:-} ]]; then
-    printf '%s\n' "$SUGARPLUM_HARNESS_KEYBOARD_LAYOUT" > "$session/keyboard-layout"
-else
-    rm -f "$session/keyboard-layout"
-fi
+session_file keyboard-layout "${SUGARPLUM_HARNESS_KEYBOARD_LAYOUT:-}"
+
+# True if neither the runner's user nor the session's has a ~/sugarplum-work.
+no_harness_files() { [[ ! -e $HOME/sugarplum-work ]] && "${as_user[@]}" test ! -e "$session_home/sugarplum-work"; }
 
 step_a() {
     local ok=0
-    if [[ $(sha "$launcher_dst" 2>/dev/null) != "$(sha "$launcher_src")" ]]; then log "installed launcher differs from staged (run install)"; ok=1; fi
-    if [[ $(sha "$desktop_dst" 2>/dev/null) != "$(sha "$desktop_src")" ]]; then log "installed desktop file differs from staged (run install)"; ok=1; fi
-    if [[ $(sha "$conf_dst" 2>/dev/null) != "$(sha "$conf_src")" ]]; then log "installed $conf_dst differs from staged or is missing (run install)"; ok=1; fi
+    if [[ $(sha "$launcher_dst" 2>/dev/null) != "$(sha "$session_src/sugarplum-session.sh")" ]]; then log "installed launcher differs from staged (run install)"; ok=1; fi
+    if [[ $(sha "$desktop_dst" 2>/dev/null) != "$(sha "$session_src/sddm/sugarplum.desktop")" ]]; then log "installed desktop file differs from staged (run install)"; ok=1; fi
+    if [[ $(sha "$conf_dst" 2>/dev/null) != "$(sha "$session_src/sddm/sugarplum-sddm.conf")" ]]; then log "installed $conf_dst differs from staged or is missing (run install)"; ok=1; fi
     ((ok == 0)) || return 1
-    if sddm_stale; then
+    if [[ $work != "$HOME/sugarplum-work" ]] && ! no_harness_files; then
+        log "this run is to show that a login needs no ~/sugarplum-work, and there is one: move it away"
+        return 1
+    fi
+    if bash "$installer" restart-needed; then
         log 'the running sddm daemon started before sugarplum.conf: it has not read ReuseSession=false and a login would reactivate KDE. Restart SDDM once (this ends graphical sessions).'
         return 1
     fi
@@ -423,8 +462,10 @@ step_a() {
     resolve_kde || { log 'no live KDE session'; return 1; }
     [[ $(loginctl show-session "$kde_id" -p Active --value) == yes ]] || { log "KDE session $kde_id not Active"; return 1; }
     [[ $(active_tty) == "tty$kde_vt" ]] || { log "tty$kde_vt (KDE) not active ($(active_tty))"; return 1; }
-    if ws_alive || launcher_alive || [[ -S $sock ]]; then log 'a session windowserver or socket already exists'; return 1; fi
-    [[ -x $work/bin/sugarplum-windowserver ]] || { log 'missing windowserver binary'; return 1; }
+    if ws_alive || launcher_alive || "${as_user[@]}" test -S "$sock"; then log 'a session windowserver or socket already exists'; return 1; fi
+    [[ -x $compositor ]] || { log "missing $compositor (run install)"; return 1; }
+    last_logdir=$("${as_user[@]}" readlink "$session/current") || last_logdir=
+    log "session user=$session_user prefix=$prefix ($("${as_user[@]}" test -e "$prefix" && echo 'there already' || echo 'not there: this is the first login'))"
     log "KDE session=$kde_id vt=$kde_vt stock dyld mtime=$before_dyld"
     dump_sessions | tee "$logs/sessions-before.txt"
     log "active VT: $(active_tty)"
@@ -444,13 +485,13 @@ step_b() {
     sudo -A stat -c '%a' "$state_conf" > "$logs/state.conf.mode" || return 1
     # shellcheck disable=SC2024
     sudo -A stat -c '%U:%G' "$state_conf" > "$logs/state.conf.owner" || return 1
-    awk -v sess="$desktop_dst" '
-        function emit() { if (!s) print "Session=" sess; if (!u) print "User=alp" }
+    awk -v sess="$desktop_dst" -v user="$session_user" '
+        function emit() { if (!s) print "Session=" sess; if (!u) print "User=" user }
         /^\[/ { if (inlast) emit(); inlast = ($0 == "[Last]"); if (inlast) found = 1 }
         inlast && /^Session=/ { print "Session=" sess; s = 1; next }
-        inlast && /^User=/ { print "User=alp"; u = 1; next }
+        inlast && /^User=/ { print "User=" user; u = 1; next }
         { print }
-        END { if (inlast) emit(); if (!found) { print ""; print "[Last]"; print "Session=" sess; print "User=alp" } }
+        END { if (inlast) emit(); if (!found) { print ""; print "[Last]"; print "Session=" sess; print "User=" user } }
     ' "$logs/state.conf.saved" > "$logs/state.conf.new" || return 1
     state_modified=1
     sudo -A install -o root -g root -m 0644 "$logs/state.conf.new" "$state_conf" || return 1
@@ -489,7 +530,10 @@ step_c() {
 
 step_d() {
     sleep 4
-    aqua_input 15 keys 2 -2 3 -3 4 -4 5 -5 6 -6 7 -7 || return 1
+    local codes
+    codes=$(path_keys "$session_password") || return 1
+    # shellcheck disable=SC2086 # one word for each key
+    aqua_input 15 keys $codes || return 1
     sleep 0.5
     aqua_input 10 keys 28 -28 || return 1
 }
@@ -502,52 +546,73 @@ new_session_found() {
         type=$(loginctl show-session "$id" -p Type --value)
         service=$(loginctl show-session "$id" -p Service --value)
         desktop=$(loginctl show-session "$id" -p Desktop --value)
-        if [[ $name == alp && $service == sddm && $type == wayland && ( $desktop == sugarplum || -n $(pgrep -u alp -f 'bin/sugarplum-session' || true) ) ]]; then
+        if [[ $name == "$session_user" && $service == sddm && $type == wayland && ( $desktop == sugarplum || -n $(pgrep -u "$session_user" -f 'bin/sugarplum-session' || true) ) ]]; then
             new_id=$id
             return 0
         fi
     done < <(dump_sessions)
     return 1
 }
-compositor_up() { ws_alive && [[ -S $sock && -f $session/current/wayland.log ]] && grep -q 'Smithay DRM compositor started' "$session/current/wayland.log"; }
+# session_has FILE PATTERN: whether a file of this session's log folder has such a line.
+session_has() { "${as_user[@]}" grep -Eq -- "$2" "$ws_logdir/$1" 2>/dev/null; }
+# The launcher has made its log folder: sets ws_logdir.
+session_started() {
+    local dir
+    dir=$("${as_user[@]}" readlink "$session/current" 2>/dev/null) || return 1
+    [[ -n $dir && $dir != "$last_logdir" ]] || return 1
+    ws_logdir=$dir
+}
+prepare_over() { session_has session.log ' the prefix is (not )?ready' || ! launcher_alive; }
+compositor_up() { ws_alive && "${as_user[@]}" test -S "$sock" && session_has wayland.log 'Smithay DRM compositor started'; }
+relay_serving() { session_has mach-relay.log 'serving a service port'; }
 
 step_e() {
     wait_for 'new sugarplum logind session' 45 new_session_found || return 1
     log "session id=$new_id"
     loginctl show-session "$new_id" -p Id -p Name -p Service -p Type -p Class -p Desktop -p VTNr -p State -p Active -p Remote -p Leader | tee "$logs/session-show.txt"
-    wait_for 'Smithay DRM compositor started' 45 compositor_up || return 1
-    ws_logdir=$(readlink -f "$session/current")
+    wait_for "the session's log folder" 20 session_started || return 1
     log "session logs: $ws_logdir"
+    # Making a prefix takes longer than all of the run is meant to, so its time does not count.
+    local began=$SECONDS
+    deadline=$((deadline + prepare_limit))
+    wait_for "the user's prefix" "$prepare_limit" prepare_over || return 1
+    deadline=$((deadline - prepare_limit + SECONDS - began))
+    "${as_user[@]}" grep -E '^(prefix|prepare): ' "$ws_logdir/session.log" || true
+    session_has session.log ' the prefix is ready' || { log "no session: the prefix is not ready (session.log)"; return 1; }
+    wait_for 'Smithay DRM compositor started' 45 compositor_up || return 1
     log "windowserver pid=$(ws_pid) active VT=$(active_tty)"
     # The session installs the relay in the prefix, so what is there can only be checked once it serves.
-    wait_for 'the Mach relay' 90 relay_wait "$ws_logdir/mach-relay.log" 1 || return 1
-    aqua_check_binaries "$(ws_pid)" "$work/prefix-apple-desktop" || return 1
-    grep -iE 'libseat|logind|seatd' "$ws_logdir/wayland.log" "$ws_logdir/windowserver.log" 2>/dev/null | head -n 5 | tee "$logs/libseat.txt" || true
+    wait_for 'the Mach relay' 90 relay_serving || return 1
+    aqua_check_binaries "$(ws_pid)" "$prefix" "$installed" || return 1
+    "${as_user[@]}" grep -iE 'libseat|logind|seatd' "$ws_logdir/wayland.log" "$ws_logdir/windowserver.log" 2>/dev/null | head -n 5 | tee "$logs/libseat.txt" || true
     loginctl show-session "$new_id" -p State -p Active | tee -a "$logs/session-show.txt"
 }
 
 snap() { # snap NAME [flags]: PNG from the session compositor, copied into $logs
     local name=$1
     shift
-    timeout -k 2 12 "$work/bin/sugarplum-windowserver" screenshot "$sock" "$name.png" --timeout 10 "$@" || return 1
-    [[ -s $ws_logdir/$name.png ]] || return 1
-    cp "$ws_logdir/$name.png" "$logs/$name.png"
+    "${as_user[@]}" timeout -k 2 12 "$compositor" screenshot "$sock" "$name.png" --timeout 10 "$@" || return 1
+    "${as_user[@]}" cat "$ws_logdir/$name.png" > "$logs/$name.png" || return 1
+    [[ -s $logs/$name.png ]]
 }
 
-# The compositor writes the list to the session's log directory.
-save_window_list() {
-    local logs=$ws_logdir
-    apple_skylight_window_list "$sock" "$1"
+# Saves the window list as aw-NAME.json in the session's log folder, where the compositor writes it.
+save_window_list() { # NAME
+    "${as_user[@]}" timeout -k 2 12 "$compositor" window-list "$sock" "aw-$1.json" --timeout 8 || { log "window list unavailable ($1)"; return 1; }
 }
 
 step_f() {
     local rc=0
     use_apps || rc=$?
     # For the report, while Darling runs.
-    snapshot_processes "$ws_logdir/failed-processes.txt"
+    snapshot_processes "$logs/failed-processes.txt"
+    # shellcheck disable=SC2024 # the file is to be read by this user
+    "${as_user[@]}" tee "$ws_logdir/failed-processes.txt" < "$logs/failed-processes.txt" > /dev/null
     return "$rc"
 }
 use_apps() {
+    # A shell of its own, since the helpers have functions with the names of some here.
+    if [[ $mode == login ]]; then (source "$stage/sugarplum-vm-session-login.sh" && login_test); return $?; fi
     if [[ $mode == desktop || $mode == systemuiserver || $mode == controlcenter ]]; then
         local step_timeout=190
         if [[ $mode == controlcenter ]]; then step_timeout=380; fi
@@ -596,8 +661,8 @@ step_g() {
     else
         log "session $new_id removed"
     fi
-    [[ ! -e $sock && ! -e $session/windowserver.pid ]] || return 1
-    grep -q 'cleanup: darling shutdown status=0' "$ws_logdir/session.log" || return 1
+    "${as_user[@]}" test ! -e "$sock" -a ! -e "$session/windowserver.pid" || return 1
+    session_has session.log 'cleanup: darling shutdown status=0' || return 1
     wait_for 'greeter or KDE after logout' 30 greeter_after_logout || return 1
     sleep 3
     log "after logout: active VT=$(active_tty) greeter pids: $(greeter_pids | tr '\n' ' ')"

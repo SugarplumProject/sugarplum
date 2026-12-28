@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Sourced by the runners of apps on Apple's own SkyLight (sugarplum-vm-native-events.sh, sugarplum-vm-finder.sh,
-# sugarplum-vm-dock.sh and the scripts of the SDDM session): the images that select it, which one an app got, the
+# sugarplum-vm-dock.sh and the scripts of the SDDM session): runtime/skylight.sh, which selects it, which one an app got, the
 # compositor's window lists, the report on a run and the verdict lines of sugarplum-vm-apple-skylight.py.
 # The caller supplies $stage, $logs (with the compositor's windowserver.log and the relay's mach-relay.log), $DPREFIX and
 # $relay_errlog (sugarplum-vm-relay.sh), and for the verdicts $apps (the app names, see sugarplum-vm-apple-skylight.py),
@@ -9,11 +9,8 @@
 # browser_due=1. $app_end says how the apps ended. The app.log, layer-readback.log, stack.log, threads.log and
 # failed-processes.txt of an app are in $logs or in a directory of its own in there.
 # shellcheck disable=SC2154,SC2034
-# What an app adds to its image list to get Apple's SkyLight. SkyLight itself opens login by the short name, and the cache probe
-# matches exact paths: with only the Versions/A name of the other lists, it gets Darling's stub, which has no LFVolume class, and
-# then so does SystemAdministration, which TimeMachine.menu needs.
-private=/System/Library/PrivateFrameworks
-apple_skylight=$private/SkyLight.framework/Versions/A/SkyLight:$private/WatchdogClient.framework/Versions/A/WatchdogClient:$private/login.framework/login
+# shellcheck source=runtime/skylight.sh
+source "$stage/payload/runtime/skylight.sh"
 # SkyLight in the shared cache of Big Sur 20G1443. Darling's stock one has another UUID.
 apple_skylight_uuid=370EFABF-8439-32C8-9136-0CB058CEE1A1
 # Which SkyLight an app loaded, from the `dyld: loaded:` lines of its output (DYLD_PRINT_LIBRARIES=1): a cache image has the same
@@ -119,24 +116,6 @@ apple_skylight_forget_windows() { # BUNDLE_ID...
         return 1
     fi
     for id; do rm -rf -- "$saved/$id.savedState"; done
-}
-# Choose the apps' keyboard layout, an XKB name, in the prefix's HIToolbox preferences. Refuses a folder that is not inside
-# $DPREFIX once links are followed. Call it while Darling is down.
-apple_skylight_keyboard_layout() { # LAYOUT
-    local prefix preferences parent
-    [[ -n ${DPREFIX:-} ]] || { echo 'ERROR: DPREFIX is not set: not writing any keyboard layout' >&2; return 1; }
-    prefix=$(cd -P -- "$DPREFIX" && pwd -P) || return 1
-    preferences=$prefix/Users/$(id -un)/Library/Preferences
-    # What is there of the path decides where mkdir would make the rest.
-    parent=$preferences
-    while [[ ! -e $parent && ! -L $parent ]]; do parent=${parent%/*}; done
-    parent=$(cd -P -- "$parent" && pwd -P) || return 1
-    if [[ $parent != "$prefix" && $parent != "$prefix"/?* ]]; then
-        echo "ERROR: $parent is not inside $prefix: not writing any keyboard layout" >&2
-        return 1
-    fi
-    mkdir -p -- "$preferences" || return 1
-    python3 -I "$stage/sugarplum-vm-keyboard-layout.py" "$1" "$preferences"
 }
 # The report on the apps, from the compositor's and the relay's logs and the apps' output.
 apple_skylight_report() {
