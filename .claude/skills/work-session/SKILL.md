@@ -29,7 +29,7 @@ Read only. Run what doesn't depend on each other at the same time.
 
 - `git fetch` here and in the submodules. Compare `main` with `origin/main`, and the pins with each submodule's `main`.
 - `git worktree list`, the `.agent-lock` in each worktree, and the open pull requests of all repositories: who works on what, and which files they touch.
-- [`HANDOFF.md`](../../../HANDOFF.md), then the open issues with their Status, Priority, Size and "blocked by" from the [project](https://github.com/orgs/SugarplumProject/projects/1).
+- [`HANDOFF.md`](../../../HANDOFF.md), then the open issues with their Status and "blocked by" from the [project](https://github.com/orgs/SugarplumProject/projects/1), and their [type, Priority, Size, Area and Fix in](../../../docs/GITHUB_WORKFLOW.md#type-and-fields), which are stored on the issue.
 
 ## 2. Suggest up to three issues
 
