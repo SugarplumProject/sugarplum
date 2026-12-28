@@ -15,6 +15,7 @@ TARGETS=""
 SHELL_MODE=0
 REBUILD_IMAGE=0
 CLEAN_BUILD=0
+PREFIX=/usr/local
 
 log() { printf '[%s] %s\n' "$(date +%H:%M:%S)" "$*"; }
 die() { printf '[%s] ERROR: %s\n' "$(date +%H:%M:%S)" "$*" >&2; exit 1; }
@@ -28,6 +29,8 @@ Cross-compile Darling (x86_64 Linux) in a native arm64 Debian 13 container and
 produce a tarball for scripts/bootstrap-debian13.sh --from-tarball.
 
   --darling-commit SHA  another commit of our fork (default: the pin of the submodule darling)
+  --prefix DIR          Where Darling will be installed (default: /usr/local). Another one is compiled into it, gets a build
+                        volume of its own and a "-<dir>" at the end of the archive's name
   --jobs N              Parallel jobs (default: Docker's NCPU)
   --out DIR             Output directory (default: <repo>/dist)
   --sync-only           Clone or update the sources only; no configure or build
@@ -35,7 +38,7 @@ produce a tarball for scripts/bootstrap-debian13.sh --from-tarball.
   --targets "a b c"     Partial build of these CMake targets; no packaging
   --shell               Interactive shell in the container (volumes mounted)
   --rebuild-image       Rebuild the image even if it exists
-  --clean-build         Remove the build volume (aqua4darling-build) and exit
+  --clean-build         Remove the build volume (aqua4darling-build, or the one of --prefix) and exit
   -h, --help            Show this help
 
 Source, build and ccache live in named Docker volumes (aqua4darling-src,
@@ -48,6 +51,7 @@ need_arg() { [[ $# -ge 2 && -n "${2:-}" ]] || die "option $1 needs a value"; }
 while [[ $# -gt 0 ]]; do
   case "$1" in
     --darling-commit) need_arg "$@"; COMMIT="$2"; shift 2 ;;
+    --prefix)         need_arg "$@"; PREFIX="$2"; shift 2 ;;
     --jobs)           need_arg "$@"; JOBS="$2"; shift 2 ;;
     --out)            need_arg "$@"; OUT="$2"; shift 2 ;;
     --sync-only)      MODE="sync"; shift ;;
@@ -69,9 +73,13 @@ URL="$("$SCRIPT_DIR/submodule-pin.sh" darling url)"
 if [[ -z "$JOBS" ]]; then JOBS="$(docker info --format '{{.NCPU}}')"; fi
 [[ "$JOBS" =~ ^[1-9][0-9]*$ ]] || die "--jobs must be a positive integer"
 
+[[ "$PREFIX" =~ ^(/[A-Za-z0-9_][A-Za-z0-9._-]*)+$ ]] || die "--prefix must be an absolute path of plain names"
+BUILD_VOLUME=aqua4darling-build
+if [[ "$PREFIX" != /usr/local ]]; then BUILD_VOLUME+="$(tr / - <<<"$PREFIX")"; fi
+
 if [[ "$CLEAN_BUILD" -eq 1 ]]; then
   log "removing build volume"
-  docker volume rm aqua4darling-build >/dev/null 2>&1 || log "(volume did not exist)"
+  docker volume rm "$BUILD_VOLUME" >/dev/null 2>&1 || log "(volume did not exist)"
   exit 0
 fi
 
@@ -90,12 +98,12 @@ BASE_DIGEST="$(docker image inspect --format '{{if .RepoDigests}}{{index .RepoDi
 RUN_ARGS=(
   --rm --platform linux/arm64
   -v aqua4darling-src:/work/darling
-  -v aqua4darling-build:/work/build
+  -v "$BUILD_VOLUME:/work/build"
   -v aqua4darling-ccache:/root/.ccache
   -v "$SCRIPT_DIR:/scripts:ro"
   -v "$OUT:/out"
   -e "SUGARPLUM_CROSS_BUILD_JOBS=$JOBS" -e "SUGARPLUM_CROSS_BUILD_COMMIT=$COMMIT" -e "SUGARPLUM_CROSS_BUILD_URL=$URL" -e "SUGARPLUM_CROSS_BUILD_MODE=$MODE"
-  -e "SUGARPLUM_CROSS_BUILD_TARGETS=$TARGETS" -e "SUGARPLUM_CROSS_BUILD_BASE_IMAGE_DIGEST=$BASE_DIGEST"
+  -e "SUGARPLUM_CROSS_BUILD_PREFIX=$PREFIX" -e "SUGARPLUM_CROSS_BUILD_TARGETS=$TARGETS" -e "SUGARPLUM_CROSS_BUILD_BASE_IMAGE_DIGEST=$BASE_DIGEST"
 )
 
 rc=0

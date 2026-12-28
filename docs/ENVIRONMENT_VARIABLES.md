@@ -165,7 +165,7 @@ Used by [`harness/macos-probe/`](../harness/macos-probe/README.md) inside the Bi
 | `SUGARPLUM_HARNESS_TMPDIR` | Directory (default `media/`) where `ota-source.sh` unpacks `SharedSupport.dmg` from a pkg. Needs about 13 GB free. |
 | `SUGARPLUM_HARNESS_DARLING_ROOT` | Stock Darling root read by [`sugarplum-vm-prefix.sh`](../harness/tests/sugarplum-vm-prefix.sh). Default `/usr/local/libexec/darling`. Only [`test-prefix.sh`](../harness/tests/test-prefix.sh) changes it. |
 
-[`cross-build-darling.sh`](../scripts/cross-build-darling.sh) passes `SUGARPLUM_CROSS_BUILD_JOBS`, `SUGARPLUM_CROSS_BUILD_URL`, `SUGARPLUM_CROSS_BUILD_COMMIT`, `SUGARPLUM_CROSS_BUILD_MODE`, `SUGARPLUM_CROSS_BUILD_TARGETS` and `SUGARPLUM_CROSS_BUILD_BASE_IMAGE_DIGEST` into its container. Use its command-line options instead of setting these on the Mac.
+[`cross-build-darling.sh`](../scripts/cross-build-darling.sh) passes `SUGARPLUM_CROSS_BUILD_JOBS`, `SUGARPLUM_CROSS_BUILD_URL`, `SUGARPLUM_CROSS_BUILD_COMMIT`, `SUGARPLUM_CROSS_BUILD_MODE`, `SUGARPLUM_CROSS_BUILD_TARGETS`, `SUGARPLUM_CROSS_BUILD_PREFIX` and `SUGARPLUM_CROSS_BUILD_BASE_IMAGE_DIGEST` into its container. Use its command-line options instead of setting these on the Mac.
 
 ## Agent lock
 
