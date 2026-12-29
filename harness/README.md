@@ -111,7 +111,7 @@ For a run of the login session, `/opt/sugarplum` has to hold exactly the staged 
 
 To test another compositor on purpose, name its file on the Mac: `SUGARPLUM_HARNESS_WINDOWSERVER_BIN=PATH just vm-test calculator`. It goes to `stage/override/`, not over the current one, and the run says `NOT THE CURRENT TREE`. The SDDM modes refuse it, because SDDM starts the installed compositor.
 
-The run also says so if `SUGARPLUM_HARNESS_MIG_DEFINITIONS` names message definitions other than those that `rust/flake.lock` pins.
+The run also says so if `SUGARPLUM_HARNESS_MIG_DEFINITIONS` names a folder with message definitions other than those that `rust/flake.lock` pins.
 
 Darling itself is not rebuilt. A run stops if the VM's Darling is not the archive in `dist/`, and says `NOT THE CURRENT TREE` if that archive was not built from the commit pinned in `darling`.
 
