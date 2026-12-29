@@ -39,7 +39,7 @@ Pull requests of one piece of work form a **group**. Merge one group completely 
 
 **Inside a group**, what is pinned comes first:
 
-1. `skylight-idl`, which `skylight-protocol`, `rust` and `macos-internals` pin in `flake.lock`
+1. `skylight-idl`, which `skylight-protocol` and `macos-internals` pin in `flake.lock`, and `rust` in `Cargo.toml` and `Cargo.lock`
 2. `skylight-protocol`, which `rust` (in `flake.lock`), `macos-internals` and `sugarplum` pin
 3. `rust`, `compat` and `macos-internals`, in any order unless their texts give one
 4. `sugarplum`, last

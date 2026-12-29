@@ -30,16 +30,25 @@ cd "$root" || exit 1
 log() { printf '[%s] %s\n' "$(date +%H:%M:%S)" "$*"; }
 die() { printf '[%s] ERROR: %s\n' "$(date +%H:%M:%S)" "$*" >&2; exit 1; }
 # The definitions of the messages, which the builds of rust generate code from. Its development shell uses those that
-# rust/flake.lock pins, unless this names a file that is not of such a shell. Only then is there a file to sign.
+# rust/flake.lock pins, unless this names a folder that is not of such a shell. Only then are there files to sign: the folder and
+# the table beside it.
 vm_definitions=${SUGARPLUM_HARNESS_MIG_DEFINITIONS:-}
 case $vm_definitions in
-    "" | /nix/store/*-mig-definitions.json) vm_definitions= ;;
-    /*) [[ -f $vm_definitions && -r $vm_definitions ]] || die "SUGARPLUM_HARNESS_MIG_DEFINITIONS: there is no readable file $vm_definitions"
-        # A link is signed by the name it points to, not by what is in the file.
+    "" | /nix/store/*-source/definitions) vm_definitions= ;;
+    /*) [[ -d $vm_definitions && -r $vm_definitions ]] || die "SUGARPLUM_HARNESS_MIG_DEFINITIONS: there is no readable folder $vm_definitions"
+        # A link is signed by the name it points to, not by what is in the folder.
         vm_definitions=$(realpath "$vm_definitions") || exit 1 ;;
     *) die "SUGARPLUM_HARNESS_MIG_DEFINITIONS has to be an absolute path, and is $vm_definitions" ;;
 esac
 [[ $vm_definitions != *[[:space:]]* ]] || die "SUGARPLUM_HARNESS_MIG_DEFINITIONS: a path with a space does not work here: $vm_definitions"
+vm_definition_sources=$vm_definitions
+if [[ -n $vm_definitions ]]; then
+    for vm_table in "${vm_definitions%/*}"/*.tsv; do
+        [[ -r $vm_table ]] || die "SUGARPLUM_HARNESS_MIG_DEFINITIONS: there is no readable .tsv file with the table beside $vm_definitions"
+        [[ $vm_table != *[[:space:]]* ]] || die "SUGARPLUM_HARNESS_MIG_DEFINITIONS: a path with a space does not work here: $vm_table"
+        vm_definition_sources+=" $vm_table"
+    done
+fi
 # shellcheck source=vm-trees.sh
 . "$here/vm-trees.sh"
 # shellcheck source=vm-lock.sh
@@ -75,7 +84,7 @@ vm_darling_files=(usr/local/bin/darling usr/local/bin/darlingserver usr/local/li
 # in the comment of dyld-cache-probe count as its sources: the pinned probe, and the Darling it is built in.
 vm_build_table() {
     local rust='rust/crates rust/Cargo.toml rust/Cargo.lock rust/.cargo rust/rust-toolchain rust/rust-toolchain.toml'
-    rust+=" rust/scripts rust/flake.nix rust/flake.lock $vm_definitions"
+    rust+=" rust/scripts rust/flake.nix rust/flake.lock $vm_definition_sources"
     local cross=sugarplum/cross-build:debian13
     if [[ -z $vm_override ]]; then
         echo "windowserver|sugarplum/windowserver-build:debian13|dist/windowserver/sugarplum-windowserver|$rust|scripts/in-submodule.sh rust scripts/build-windowserver.sh \"\$PWD/dist/windowserver\""
@@ -261,7 +270,8 @@ vm_not_current() {
         echo "NOT THE CURRENT TREE: the compositor is $vm_override (SUGARPLUM_HARNESS_WINDOWSERVER_BIN), sha256 $(vm_sha < "$vm_override")"
     fi
     if [[ -n $vm_definitions ]]; then
-        echo "NOT THE CURRENT TREE: the message definitions are $vm_definitions (SUGARPLUM_HARNESS_MIG_DEFINITIONS), sha256 $(vm_sha < "$vm_definitions")"
+        # shellcheck disable=SC2086 # a list of paths without spaces
+        echo "NOT THE CURRENT TREE: the message definitions are $vm_definitions (SUGARPLUM_HARNESS_MIG_DEFINITIONS), signature $(vm_sig $vm_definition_sources | cut -d' ' -f1)"
     fi
     built=$(sed -n 's/^commit: *//p' "dist/$vm_darling.manifest.txt" | head -1)
     if [[ $built != "$vm_darling_pin" ]]; then
