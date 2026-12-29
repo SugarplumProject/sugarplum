@@ -171,12 +171,6 @@ cleanup() {
     cp "$DPREFIX$daemons_errlog" "$logs/launchservicesd.log" 2>/dev/null || true
     rm -f "$sock"
     rmdir "$run"
-    if [[ -f $ws ]]; then
-        while read -r owner wid; do
-            backing=/tmp/sugarplum/surfaces/$owner-$wid.shm
-            if [[ -f $backing && -O $backing ]]; then rm -- "$backing"; fi
-        done < <(sed -nE 's/.*window (created|flushed) pid=([0-9]+) wid=([0-9]+).*/\2 \3/p' "$ws" | sort -u)
-    fi
     cp -f "$DPREFIX$relay_errlog" "$logs/relay-launchd.log" 2>/dev/null || true
     if [[ $mode == textedit-windows ]]; then cp "$DPREFIX/var/log/apple-db.stderr" "$logs/apple-db.stderr" || rc=1; fi
     # launchd makes it when an app first needs the daemon.

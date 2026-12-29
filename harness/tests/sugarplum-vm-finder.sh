@@ -91,10 +91,6 @@ cleanup() {
             kill "$ws"
         fi
         wait "$ws"
-        while read -r owner wid; do
-            file=/tmp/sugarplum/surfaces/$owner-$wid.shm
-            if [[ -f $file && -O $file ]]; then rm -- "$file"; fi
-        done < <(sed -nE 's/.*window (created|flushed) pid=([0-9]+) wid=([0-9]+).*/\2 \3/p' "$logs/wayland.log" | sort -u)
     fi
     cp "$DPREFIX$daemons_errlog" "$logs/launchservicesd.log" 2>/dev/null
     apple_focus_log > "$logs/cas.log"

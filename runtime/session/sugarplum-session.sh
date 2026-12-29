@@ -179,11 +179,6 @@ if [[ $rc == 0 ]]; then rc=$shutdown_rc; fi
     relay_remove "$DPREFIX"
 ) >> "$log" 2>&1
 slog "cleanup: Mach relay removal status=$?"
-# Only remove backing files for windows observed by this session.
-while read -r owner wid; do
-    file=/tmp/sugarplum/surfaces/$owner-$wid.shm
-    if [[ -f $file && -O $file && ! -L $file ]]; then rm -f "$file"; fi
-done < <(sed -nE 's/.*window (created|flushed) pid=([0-9]+) wid=([0-9]+).*/\2 \3/p' "$logdir/wayland.log" | sort -u)
 rm -f "$sock" "$pidfile"
 slog "cleanup: removed $sock"
 slog "session end status=$rc"

@@ -10,12 +10,14 @@ clang_bin=/Library/Developer/CommandLineTools/usr/bin/clang
 sdk_dir=/Library/Developer/CommandLineTools/SDKs/MacOSX.sdk
 export TMPDIR=/tmp
 
-programs=("$out"/{memory-entry-probe,skylight-client-probe,freadlink-probe,finder-services-probe})
+programs=("$out"/{memory-entry-probe,skylight-client-probe,freadlink-probe,finder-services-probe,window-buffer-probe})
 rm -f "${programs[@]}"
 
 flags=(-arch x86_64 -mmacosx-version-min=11.0 -isysroot "$sdk_dir" -O2 -Wall "-Wl,-no_fixup_chains")
 # Two processes that share Mach memory entries, run by `just vm-test memory-entry`.
 "$clang_bin" "${flags[@]}" -o "$out/memory-entry-probe" "$here/memory_entry_probe.c"
+# Maps a sealed memfd from Linux, run by `just vm-test window-buffer`.
+"$clang_bin" "${flags[@]}" -o "$out/window-buffer-probe" "$here/window_buffer_probe.c"
 # The test client for Apple's SkyLight, run by `just vm-test mach-relay`: dlopens SkyLight, links no framework.
 "$clang_bin" "${flags[@]}" -o "$out/skylight-client-probe" "$here/skylight-client-probe.c"
 # Run by sugarplum-vm-finder.sh and sugarplum-vm-finder-services.sh.

@@ -4,6 +4,8 @@
 # files. The runner supplies $stage, $payload, $logs, $sock, $ws_logdir, as_user and its functions.
 #   login_test   waits for the windows of Dock and Finder, clicks Calculator in the Dock, types 2+3= and checks the pixels: the
 #                menu bar has to be Calculator's and its display has to show 5. Leaves desktop.png and calculator.png in $logs
+#   still_there  checks the same pixels again, after another user was logged in too
+# With SUGARPLUM_HARNESS_SESSION_BESIDE_OF, login_test ends with the checks of sugarplum-vm-two-sessions.sh.
 # shellcheck disable=SC2154,SC2034
 # shellcheck source=harness/tests/sugarplum-vm-dock-launch.sh
 source "$stage/sugarplum-vm-dock-launch.sh"
@@ -44,4 +46,18 @@ login_test() {
     # With SUGARPLUM_HARNESS_PIXEL_REPORT=1 it only counts them.
     ((pixel_mismatches == 0)) || return 1
     log "LOGIN user=$session_user: Dock and Finder are up, and Calculator, started from the Dock, shows 5"
+    [[ -n ${SUGARPLUM_HARNESS_SESSION_BESIDE_OF:-} ]] || return 0
+    # shellcheck source=harness/tests/sugarplum-vm-two-sessions.sh
+    (source "$stage/sugarplum-vm-two-sessions.sh" && two_sessions_test)
+}
+# After another user's session on another VT: the same picture as at the end of login_test.
+still_there() {
+    local x y display_region
+    mv "$logs/calculator.png" "$logs/calculator-before.png"
+    snap calculator || return 1
+    read -r x y < <(drawn_at 232x321 1) || return 1
+    display_region="52x42+$((x + 175))+$((y + 30))"
+    check_menu_frame calculator || return 1
+    ((pixel_mismatches == 0)) || return 1
+    log "LOGIN user=$session_user: the session is as it was before the other one"
 }
