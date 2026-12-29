@@ -67,7 +67,10 @@ PY
     find "$top" -type d -exec chmod 755 {} +
     chmod 755 "$system/usr/lib/dyld" "$system/usr/sbin/"* "$system/bin/bash"
     chmod 4755 "$top/opt/sugarplum/current/bin/darling"
+    # macOS gives a new file the group of its folder, and allows setgid only for a group that we are in.
+    chgrp "$(id -g)" "$system/usr/bin/write"
     chmod 2755 "$system/usr/bin/write"
+    [[ -g $system/usr/bin/write ]] || { echo 'image-inputs.sh: no setgid bit on usr/bin/write' >&2; return 1; }
     chmod 1777 "$system/private/tmp" "$system/private/var/tmp"
     mkdir -p "${1%/*}"
     tar -C "$top" --owner=0 --group=0 --format=posix --zstd -cf "$1" opt/sugarplum/current
