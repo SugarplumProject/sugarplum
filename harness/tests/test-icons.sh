@@ -4,14 +4,13 @@
 #     store only if the agent stored the icon of each app after Dock missed it. Either way each service must start once,
 #     announce itself and not crash;
 #  2. sugarplum-vm-dock.sh writes the state of the store that the check reads;
-#  3. runtime/icons.sh turns debug-level os_log on for the services only for SUGARPLUM_RUNTIME_OS_LOG_DEBUG=1, which
-#     sugarplum-vm-apple-lsd.sh sets for the icons mode. It inserts the software OpenCL library into the agent, which draws, alone.
+#  3. the runner turns debug-level os_log on for the icons mode alone. What the services do with that is in
+#     test-image-builder.sh and test-runtime.sh.
 # Needs Bash 5.
 # shellcheck disable=SC2016 # literal text of the runners
 set -Eeuo pipefail
 ((BASH_VERSINFO[0] >= 5)) || { echo "FAIL: needs Bash 5 (this is $BASH_VERSION); run it from the dev shell" >&2; exit 1; }
 here=$(cd "$(dirname "$0")" && pwd)
-runtime=$(cd "$here/../../runtime" && pwd)
 fail() { echo "FAIL: $*" >&2; exit 1; }
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
@@ -126,7 +125,7 @@ done
 
 # --- 2. the state of the store ----------------------------------------------------------------------------------------
 dock=$here/sugarplum-vm-dock.sh
-block=$(sed -n '/^if .*database_mode:-} == icons ]]; then$/,/^fi$/p' "$dock")
+block=$(sed -n '/^if .*database_mode == icons ]]; then$/,/^fi$/p' "$dock")
 [[ $block == *icon-store.txt* ]] || fail 'the Dock runner does not write icon-store.txt'
 state_of() { # DATABASE_MODE PREFIX
     rm -f "$tmp/icon-store.txt"
@@ -146,60 +145,16 @@ echo x > "$index"
 order=$(grep -oE '\$logs/icon-store.txt|^timeout -k 3 25 darling shell uname' "$dock" | sed 's/.* //; s/.*\///' | xargs)
 [[ $order == 'icon-store.txt uname' ]] || fail "the store state is not recorded once, before Darling boots: $order"
 
-# --- 3. the wrappers of the services ----------------------------------------------------------------------------------
-payload=$tmp/payload apple=$tmp/apple
-mkdir -p "$payload/shims" "$apple/daemons"
-: | tee "$payload"/shims/libapple-icons-{shim,cache}.dylib "$apple"/daemons/{system,com.apple.iconservicesagent,com.apple.iconservicesd}.sb \
-    "$apple"/daemons/iconservices{agent,d}
-python3 -I - "$apple/daemons" <<'PY'
-import plistlib, sys
-from pathlib import Path
-for name, more in (("iconservicesd", {"UserName": "_iconservices"}), ("iconservicesagent", {})):
-    label = "com.apple.iconservices." + name
-    job = {"Label": label, "ProgramArguments": ["/System/Library/CoreServices/" + name], **more}
-    Path(sys.argv[1], label + ".plist").write_bytes(plistlib.dumps(job))
-PY
-# As runtime/daemons.sh writes it with the switch on: its line must not reach the wrappers.
-printf '%s\n' 'export DYLD_SHARED_REGION=private' 'export DYLD_INSERT_LIBRARIES=/x.dylib' \
-    'export OS_ACTIVITY_MODE=debug' 'exec daemon' > "$tmp/first-wrapper.sh"
-prefix=$tmp/prefix
-for switch in 0 1; do
-    rm -rf "$prefix"
-    mkdir -p "$prefix/usr/local/libexec" "$prefix/System/Library/"{CoreServices,LaunchDaemons} "$prefix/var/log"
-    SUGARPLUM_RUNTIME_PAYLOAD=$payload SUGARPLUM_RUNTIME_APPLE=$apple SUGARPLUM_RUNTIME_OS_LOG_DEBUG=$switch \
-        bash "$runtime/icons.sh" "$prefix" "$tmp/first-wrapper.sh" || fail "runtime/icons.sh failed with the switch at $switch"
-    for job in iconservicesd iconservicesagent; do
-        wrapper=$prefix/usr/local/libexec/$job.sh
-        got=$(grep -cx 'export OS_ACTIVITY_MODE=debug' "$wrapper" || true)
-        [[ $got == "$switch" ]] || fail "$job with the switch at $switch: $got debug lines"
-        [[ $(head -1 "$wrapper") == 'export DYLD_SHARED_REGION=private' && $(tail -1 "$wrapper") == 'exec "$@"' ]] ||
-            fail "$job's wrapper is not complete"
-        # What the wrapper gives its service, with an exec that only says it.
-        # shellcheck disable=SC1090,SC2030,SC2034,SC2329 # the wrapper calls exec, and sets its variables in this subshell alone
-        inserted=$(
-            exec() { echo "$DYLD_INSERT_LIBRARIES"; }
-            DARLING_DYLD_CACHE_PROBE_IMAGE=/image
-            set -- "/System/Library/CoreServices/$job"
-            source "$wrapper" 2>/dev/null
-        ) || fail "$job's wrapper does not run"
-        want_libraries=/usr/lib/libdarling_crash_trace.dylib:/usr/local/libexec/libapple-icons-shim.dylib
-        if [[ $job == iconservicesagent ]]; then
-            want_libraries+=:/usr/local/libexec/libapple-icons-cache.dylib:/usr/lib/libsugarplum-software-opencl.dylib
-        fi
-        [[ $inserted == "$want_libraries" ]] || fail "the libraries of $job: $inserted"
-        if grep -qE '/x\.dylib|exec daemon' "$wrapper"; then fail "$job's wrapper has lines of the first wrapper that it must drop"; fi
-    done
-done
-# What sugarplum-vm-apple-lsd.sh installs in each mode, by its own lines, and whether the services then log debug messages.
-installed() { # MODE [SWITCH]
+# --- 3. the mode ------------------------------------------------------------------------------------------------------
+block=$(sed -n '/^if \[\[ $mode == icons \]\]; then$/,/^harness_prefix /p' "$dock")
+[[ $block == *harness_prefix* ]] || fail 'the Dock runner does not get its prefix ready'
+# shellcheck disable=SC2034,SC2329 # the eval'd lines use them
+debug_of() { # MODE: whether only the icon services log debug messages, whether all daemons do, and the prefix
     (
-        export prefix=/p SUGARPLUM_RUNTIME_OS_LOG_DEBUG=${2:-0}
-        for step in icons apps desktop; do eval "daemons_install_$step() { echo \"$step:\$SUGARPLUM_RUNTIME_OS_LOG_DEBUG\"; }"; done
-        set -- "$1"
-        eval "$(sed -n '/^    case \$1 in$/,/^    esac$/p' "$here/sugarplum-vm-apple-lsd.sh")"
-    ) | xargs
+        mode=$1 prefix_name=dock SUGARPLUM_RUNTIME_OS_LOG_DEBUG=0
+        harness_prefix() { echo "${icon_services_debug:-0} $SUGARPLUM_RUNTIME_OS_LOG_DEBUG $1"; }
+        eval "$block"
+    )
 }
-[[ $(installed icons) == 'icons:1 apps:0' ]] || fail "the icons mode installs: $(installed icons)"
-[[ $(installed dock-launch) == desktop:0 && $(installed dock-launch 1) == desktop:1 ]] || fail "dock-launch installs: $(installed dock-launch)"
-[[ $(installed db) == apps:0 && $(installed bundles) == apps:0 && -z $(installed finder) ]] || fail 'another mode installs the wrong things'
+[[ $(debug_of icons) == '1 0 dock' && $(debug_of db) == '0 0 dock' ]] || fail "debug messages: $(debug_of icons), $(debug_of db)"
 echo 'icons: ok'

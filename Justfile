@@ -38,6 +38,7 @@ check-here: check-commit (_checked-out "rust" "skylight-protocol")
         'bash scripts/test-darling-sources.sh' \
         'bash harness/tests/test-readiness.sh' \
         'bash harness/tests/test-icons.sh' \
+        'bash harness/tests/test-os-log.sh' \
         'bash harness/tests/test-vm-forward.sh' \
         'bash scripts/test-check-pins.sh' \
         'bash scripts/test-protocol-pin.sh' \

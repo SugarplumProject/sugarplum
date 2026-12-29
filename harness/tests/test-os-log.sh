@@ -36,10 +36,10 @@ source "$helper"
 helper_of() { # SCRIPT WANTED
     grep -q "^ *source .*/runtime/$2\"\$\|^ *source \"\${BASH_SOURCE\[0\]%/\*}/$2\"\$" "$1" || fail "${1##*/} does not source $2"
 }
-for script in "$runtime"/{apps,dock-setup,daemons,icons}.sh "$here"/sugarplum-vm-{finder,dock,dock-launch}.sh; do
+for script in "$runtime"/{apps,dock-setup,daemons}.sh "$here"/sugarplum-vm-{finder,dock,dock-launch}.sh; do
     grep -q 'os_log_env' "$script" || fail "${script##*/} does not use os_log_env"
 done
-for script in "$runtime"/{apps,daemons,icons}.sh; do helper_of "$script" os-log.sh; done
+for script in "$runtime"/{apps,daemons}.sh; do helper_of "$script" os-log.sh; done
 # session-app starts its app with launch().
 for script in "$runtime/dock-setup.sh" "$here"/sugarplum-vm-{finder,dock,dock-launch,session-app}.sh; do helper_of "$script" apps.sh; done
 echo 'os-log: ok'

@@ -25,16 +25,8 @@ readback_setup() {
     readback_inserts=:/usr/lib/libsugarplum-layer-readback.dylib:/usr/lib/libsugarplum-preference-access.dylib:/usr/lib/libsugarplum-mounted-volumes.dylib:/usr/lib/libsugarplum-software-opencl.dylib:/usr/lib/libsugarplum-system-gaps.dylib
     readback_env=("SUGARPLUM_LAYER_READBACK_SOCKET=/Volumes/SystemRoot$sock" "SUGARPLUM_LAYER_READBACK_LOG_FILE=/Volumes/SystemRoot$1/layer-readback.log")
 }
-# database_setup: sets db_inserts, the library that lets an app read what the LaunchServices database knows of the system's
-# bundles. It is empty if the prefix has no job for lsd: daemons.sh, which installs the job and the library, removes the job
-# where there is to be no database.
-database_setup() {
-    db_inserts=
-    # Without a prefix the path would be the host's, and macOS has that file.
-    if [[ -n ${DPREFIX:-} && -s $DPREFIX/System/Library/LaunchDaemons/com.apple.lsd.plist ]]; then
-        db_inserts=:/usr/local/libexec/libapple-db-shim.dylib
-    fi
-}
+# The library that lets an app read what the LaunchServices database knows of the system's bundles.
+db_inserts=:/usr/local/libexec/libapple-db-shim.dylib
 launch() {
     local name=$1 executable=$2 images=$3
     if [[ $executable != /System/Applications/* && $executable != /Volumes/SystemRoot/* ]]; then executable=/Volumes/SystemRoot$executable; fi
@@ -42,7 +34,6 @@ launch() {
     local inserts=/usr/lib/libdarling_crash_trace.dylib:/usr/lib/libaqua-app-metadata-test.dylib
     trace_setup "$attempt_dir/trace" || return 1
     readback_setup "$attempt_dir"
-    database_setup
     inserts+=$db_inserts$trace_inserts$readback_inserts
     echo "START $name"
     timeout -k 3 300 darling shell /usr/bin/env \
@@ -75,7 +66,6 @@ start_desktop_client() {
     fi
     mkdir "$logs/$name"
     trace_setup "$logs/$name/trace" || return 1
-    database_setup
     darling shell /usr/bin/env "${diagnostics[@]}" "${os_log_env[@]}" "${readback_env[@]}" \
         DYLD_SHARED_REGION=private "DYLD_SHARED_CACHE_DIR=/Volumes/SystemRoot$SUGARPLUM_RUNTIME_APPLE/dyld" \
         "DARLING_DYLD_CACHE_PROBE_IMAGE=$images" OBJC_DISABLE_PREOPTIMIZATION=YES \

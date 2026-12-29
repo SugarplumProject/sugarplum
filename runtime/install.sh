@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
 # Installs Sugarplum for everybody on this machine, or removes it again. Run it as root:
 #   install.sh install --payload DIR --apple DIR --key FILE
-#                      puts our files, Apple's files and the DSMOS key where paths.sh says, and the login session: the launcher,
-#                      its entry in SDDM's list and an SDDM setting. DIR and FILE are laid out as paths.sh describes them
+#                      puts our files, Apple's files and the DSMOS key where paths.sh says, makes the system image from them and
+#                      switches to it, and installs the login session: the launcher, its entry in SDDM's list and an SDDM setting.
+#                      DIR and FILE are laid out as paths.sh describes them
 #   install.sh uninstall
 #                      removes all of that, and nothing else. What the users have in their homes, their prefixes too, stays
 #   install.sh restart-needed
@@ -11,7 +12,12 @@
 # It refuses while any user has a session, and nobody can log in to one while it runs (take_lock). It can run again at any time:
 # what is already as it should be stays untouched, and the rest is made beside its place and then put there in one step. So a run
 # that is cut short leaves the old files or the new ones, never half of them.
-# The files it is given may belong to a user, so it takes nothing on trust. Root never opens them: a user could put a link to a
+# An image is images/ID (image.py), and `current` is a link to the one in use. An image is never changed: an update makes a new one, in
+# which what is the same is hard links into the old one. The one that was in use before stays, as `previous`. The payload and `current`
+# are replaced one after the other. If a run is cut short between the two, no session starts until this has run again (prepare.sh).
+# Whoever supplies the payload is trusted: root runs its image.py, and installs a setuid program that is in it. The care about links
+# and owners is against others: another user who can write to a folder on the way, and files that change while this runs.
+# The files it is given may belong to a user. Root never opens them: a user could put a link to a
 # file that only root can read in their place at any moment. Programs with the rights of that user read them (as_owner), and root
 # writes what they send to a folder that nobody else can enter. Then it looks at the copy: there may be only folders and files,
 # and among Apple's files links that stay in their tree. Only a tree of Apple's itself, its signature and the cache may be links,
@@ -27,6 +33,9 @@ key=/etc/sugarplum/dsmos-key
 launcher=/usr/local/bin/sugarplum-session
 desktop=/usr/local/share/wayland-sessions/sugarplum.desktop
 sddm=/etc/sddm.conf.d/sugarplum.conf
+images=/opt/sugarplum/images
+current=/opt/sugarplum/current
+previous=/opt/sugarplum/previous
 apple_trees=(ui opencl core finder-icons apps/Calculator.app apps/TextEdit.app)
 apple_signatures=(ui.sig opencl.sig core.sig finder-icons.sig)
 apple_daemons=(daemons/{launchservicesd,lsd,com.apple.lsd.plist,filecoordinationd,com.apple.FileCoordination.plist}
@@ -45,7 +54,10 @@ cleanup() { if ((${#scratch[@]})); then rm -rf -- "${scratch[@]}"; fi; }
 # What a run that was killed left beside the places of its files.
 remove_leftovers() {
     local path
-    for path in "$payload" "$apple" "$key" "$launcher" "$desktop" "$sddm"; do rm -rf -- "$root$path".new-??????; done
+    for path in "$payload" "$apple" "$key" "$launcher" "$desktop" "$sddm" "$current" "$previous"; do rm -rf -- "$root$path".new-??????; done
+    for path in "$root$images"/*; do
+        if [[ ${path##*/} =~ ^[0-9a-f]{16}\.new-[A-Za-z0-9]{6}$ ]]; then rm -rf -- "$path"; fi
+    done
 }
 
 # The pid of a session, of whichever user: its launcher or its compositor.
@@ -65,6 +77,30 @@ session_pid() {
 refuse_session() { # WHAT-NOW
     local pid
     if pid=$(session_pid); then die "a Sugarplum session is running (pid $pid). Log out first. $1"; fi
+}
+# The pid of a Darling that runs from one of our images, of whichever user. That of its server if it can be, which says more.
+darling_pid() {
+    local proc exe found=''
+    for proc in "$root"/proc/[0-9]*; do
+        exe=$(readlink "$proc/exe" 2>/dev/null) || continue
+        if [[ $exe == "$images"/* || $exe == "$current"/* ]]; then
+            found=${proc##*/}
+            if [[ ${exe% (deleted)} == */darlingserver ]]; then break; fi
+        fi
+    done
+    [[ -n $found ]] && echo "$found"
+}
+refuse_darling() { # WHAT-NOW
+    local pid user words=() whose='' how='with `darling shutdown`'
+    pid=$(darling_pid) || return 0
+    # darlingserver PREFIX UID GID ... It runs as root, but these are the user's.
+    mapfile -d '' -t words 2>/dev/null < "$root/proc/$pid/cmdline" || true
+    if [[ ${words[0]:-} == *darlingserver && ${words[1]:-} == /* && ${words[2]:-} =~ ^[0-9]+$ ]]; then
+        user=$(id -un -- "${words[2]}" 2>/dev/null) || user=${words[2]}
+        # Quoted, since a user chooses the name of the prefix.
+        whose=" for the user $user with the prefix ${words[1]@Q}" how="as that user: DPREFIX=${words[1]@Q} $current/bin/darling shutdown"
+    fi
+    die "Darling is running (pid $pid)$whose, and has the image in use. Shut it down first, $how. $1"
 }
 # Takes the lock, which this process has until it ends. A session shares it for as long as it runs (sugarplum-session.sh), so
 # there is none now and none can start, and neither can another one of these. Sessions of a launcher that did not know the lock
@@ -226,6 +262,7 @@ put_in_place() { # NEW PATH
     # After a power loss there must not be a folder with its new name and empty files, nor may the old one be gone by then.
     sync -f "$1"
     refuse_session "$2 stays as it was"
+    if [[ $2 == "$payload" ]]; then refuse_darling "$2 stays as it was"; fi
     if [[ -e $root$2 ]]; then mv --exchange -T -- "$1" "$root$2"; else mv -T -- "$1" "$root$2"; fi
     sync -f "$root${2%/*}"
     # What was there before, if anything.
@@ -233,23 +270,120 @@ put_in_place() { # NEW PATH
     echo "installed $2"
 }
 
+# The payload, the image that is made from it, and the switch to that. The image comes first, from the new payload beside its place:
+# then only two renames are left, which take no time.
 install_payload() { # SOURCE
-    local new file want have
+    local new='' file want have from=$root$payload id
     set_reader "$1" || die "cannot read $1"
-    for file in runtime/{paths,prepare,desktop}.sh runtime/session/sugarplum-session.sh runtime/session/sddm/sugarplum{.desktop,-sddm.conf} \
-        bin/sugarplum-windowserver bin/sugarplum-mach-relay darling-archive.sha256; do
+    for file in runtime/{paths,prepare,desktop}.sh runtime/image.{py,manifest} runtime/session/sugarplum-session.sh runtime/session/sddm/sugarplum{.desktop,-sddm.conf} \
+        bin/sugarplum-windowserver bin/sugarplum-mach-relay darling/darling.tar.zst; do
         as_owner test -s "$1/$file" || die "$1/$file is missing: that is not our payload"
     done
     want=$(tree_of_owner list --no-links "$1" .)
-    have=$(tree list --installed "$root$payload" . 2>/dev/null) || have=
-    if [[ $want == "$have" ]]; then
-        echo "unchanged $payload"
-        return 0
+    have=$(tree list --installed "$from" . 2>/dev/null | grep -v "^'image-id' ") || have=
+    if [[ $want != "$have" ]]; then
+        new_payload "$1"
+        from=$new
     fi
+    # Root runs this copy, which nobody else can change.
+    id=$(python3 -I "$from/runtime/image.py" id --payload "$from" --apple "$root$apple") && [[ $id =~ ^[0-9a-f]{16}$ ]] ||
+        die 'cannot say which image this gives. Nothing but the files of Apple was changed'
+    if [[ $(image_in_use) != "$id" ]]; then refuse_darling 'The payload and the image stay as they were'; fi
+    make_image "$from" "$id"
+    if [[ -z $new && $(cat "$root$payload/image-id" 2>/dev/null) == "$id" ]]; then
+        echo "unchanged $payload"
+    else
+        # The same files, but Apple's are others. The payload has to name the new image, and is replaced as a whole for that: by a copy of
+        # the installed one, which the ID and the image were made from. The given one can have changed since.
+        if [[ -z $new ]]; then
+            set_reader "$from" || die "cannot read $payload"
+            new_payload "$from"
+        fi
+        echo "$id" > "$new/image-id"
+        put_in_place "$new" "$payload"
+    fi
+    switch_image "$id"
+}
+new_payload() { # SOURCE: sets new
     new_folder "$payload"
     copy "$1" "$new" .
     tree check --no-links "$new" .
-    put_in_place "$new" "$payload"
+}
+
+# The ID of an image, or nothing if it is none of ours. It is at the start of image.json, which has 20 MB.
+id_of_image() { # IMAGE
+    head -c 100 "$1/image.json" 2>/dev/null | sed -nE '1s/^\{"format": 1, "id": "([0-9a-f]{16})".*/\1/p'
+}
+image_in_use() { if [[ -L $root$current ]]; then id_of_image "$root$current"; fi; }
+make_image() { # PAYLOAD ID
+    local image=$root$images/$2 new base differences
+    make_folder "$images"
+    if [[ -e $image || -L $image ]]; then
+        [[ -d $image && ! -L $image ]] || die "$images/$2 is there, but is not a folder"
+        differences='image.json is not the one of this image'
+        # The one in use is not read each time. README.md says how to check it.
+        if [[ $(id_of_image "$image") == "$2" ]] && { [[ $image -ef $root$current ]] || differences=$(python3 -I "$1/runtime/image.py" verify "$image" 2>&1); }; then
+            echo "unchanged $images/$2"
+            return 0
+        fi
+        echo "$images/$2 is damaged, and is made again:"
+        head -n 5 <<< "$differences"
+        # Under a name that the next run removes, if this one is cut short.
+        new_folder "$images/$2"
+        mv -T -- "$image" "$new/damaged"
+        rm -rf -- "$new"
+    fi
+    new_folder "$images/$2"
+    base=()
+    if [[ -n $(image_in_use) ]]; then
+        base=(--previous "$(realpath -- "$root$current")")
+    elif [[ -L $root$current ]]; then
+        echo "WARNING: cannot read the image that $current leads to. The new one takes nothing from it"
+    fi
+    python3 -I "$1/runtime/image.py" build --payload "$1" --apple "$root$apple" --out "$new" "${base[@]}" || die 'could not make the image'
+    chmod 0755 "$new"
+    sync -f "$new"
+    mv -T -- "$new" "$image"
+    sync -f "$root$images"
+    echo "installed $images/$2"
+}
+switch_image() { # ID
+    local old=''
+    if [[ $(image_in_use) == "$1" ]]; then
+        echo "unchanged $current"
+    else
+        if [[ -e $root$current && ! -L $root$current ]]; then die "$current is not a link"; fi
+        refuse_session "$current stays as it was"
+        refuse_darling "$current stays as it was"
+        if [[ -L $root$current ]]; then old=$(readlink -- "$root$current"); fi
+        # Darling sets a prefix up again if a folder in the top levels of the image is newer than its last boot. The image can be an old
+        # one that is used again.
+        touch -- "$root$images/$1/libexec/darling"
+        if [[ -n $old ]]; then put_link "$old" "$previous"; fi
+        put_link "images/$1" "$current"
+        sync -f "$root${current%/*}"
+        echo "installed $current -> images/$1"
+    fi
+    remove_images "$root$current" "$root$previous"
+}
+put_link() { # TARGET PATH
+    local new=$root$2.new-switch
+    ln -sfn -- "$1" "$new"
+    mv -fT -- "$new" "$root$2"
+}
+# Removes our images but for those that the links KEEP lead to. What has no image.json of ours is not ours to remove.
+remove_images() { # KEEP...
+    local image link
+    for image in "$root$images"/*; do
+        [[ -d $image && ! -L $image && $(id_of_image "$image") == "${image##*/}" ]] || continue
+        for link in "$@"; do
+            if [[ $image -ef $link ]]; then continue 2; fi
+        done
+        # Under another name first: if this is cut short, there must be no half image under its own, and the next run removes the rest.
+        mv -T -- "$image" "$image.new-remove"
+        rm -rf -- "$image.new-remove"
+        echo "removed $images/${image##*/}"
+    done
 }
 
 # The size and the UUID of a shared cache.
@@ -383,17 +517,22 @@ main() {
             if restart_needed; then echo 'NOTE: SDDM must be restarted to read ReuseSession=false (this ends graphical sessions)'; fi ;;
         uninstall)
             refuse_session 'Nothing was changed'
+            refuse_darling 'Nothing was changed'
             make_folder /opt/sugarplum
             take_lock
             rm -f -- "$root$launcher" "$root$desktop" "$root$sddm" "$root$key"
+            for path in "$current" "$previous"; do
+                if [[ -L $root$path ]]; then rm -f -- "$root$path"; fi
+            done
             rm -rf -- "$root$payload" "$root$apple"
+            remove_images
             remove_leftovers
-            for folder in "${apple%/*}" "${key%/*}" /opt/sugarplum; do
+            for folder in "$images" "${apple%/*}" "${key%/*}" /opt/sugarplum; do
                 # The lock last, as from then on an install or a login can start.
                 if [[ $folder == /opt/sugarplum ]]; then rm -f -- "$root$lock"; fi
                 if [[ -d $root$folder ]]; then rmdir --ignore-fail-on-non-empty -- "$root$folder"; fi
             done
-            echo "removed $launcher $desktop $sddm $key $payload $apple. The users' files, with their prefixes, are still there" ;;
+            echo "removed $launcher $desktop $sddm $key $payload $apple $current and our images. The users' files, with their prefixes, are still there" ;;
         *) usage ;;
     esac
 }

@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # Gets the prefix of the user's session ready. The launcher runs it at every login, before the compositor starts: it makes the
-# prefix if there is none, makes it anew if it is out of date (prefix.sh), and installs the daemons and apps in it (daemons.sh).
-# If nothing has changed, it only compares some small files and the two apps, and copies the daemons again. It never reads
-# the shared cache.
+# prefix if there is none, moves away what in it hides a file of the system image (prefix.sh), and writes what the daemons need in it
+# (daemons.sh).
+# If nothing has changed, it only writes some small files. It never reads the image as a whole, or the shared cache.
 # On SIGTERM, SIGHUP or SIGINT it stops all that it started and removes the prefix that it was making. What it could not remove,
 # since it was killed or the machine went down, it removes the next time.
 # It has the locks of a session (sugarplum-session.sh) for as long as it or anything of its work runs: those of the launcher, which
@@ -22,13 +22,11 @@ if [[ ${1:-} == work ]]; then
     source "${BASH_SOURCE[0]%/*}/daemons.sh"
     # shellcheck source=runtime/relay.sh
     source "${BASH_SOURCE[0]%/*}/relay.sh"
-    aqua_prefix_ensure finder "$prefix"
-    daemons_check 1
+    prefix_ensure "$prefix"
     # A session that was killed leaves Darling running, and the job of its Mach relay behind.
-    aqua_prefix_shutdown "$prefix" >/dev/null 2>&1 || true
-    relay_uninstall "$prefix"
-    daemons_install "$prefix" 1
-    daemons_install_desktop "$prefix"
+    prefix_shutdown "$prefix" >/dev/null 2>&1 || true
+    relay_remove "$prefix"
+    prefix_prepare "$prefix"
     exit 0
 fi
 
@@ -44,6 +42,12 @@ flock -n 9 || { echo 'prepare: this user has a session, or another prepare.sh is
 if [[ -e $install_lock ]]; then
     if ! is_open_as "$install_lock" 8; then exec 8< "$install_lock"; fi
     flock -s -n 8 || { echo 'prepare: Sugarplum is being installed or removed' >&2; exit 1; }
+fi
+# install.sh replaces the payload and switches the image one after the other. If it was cut short in between, they do not match.
+image=$(prefix_image)
+if [[ $(cat "$SUGARPLUM_RUNTIME_PAYLOAD/image-id" 2>/dev/null) != "$image" ]]; then
+    echo "prepare: the system image $image is not the one of the installed files: an update was cut short. Install Sugarplum again (install.sh)" >&2
+    exit 1
 fi
 
 descendants() { # PID: it and all that it started, also indirectly
@@ -68,17 +72,17 @@ stop() {
         done
         kill -KILL "${pids[@]}" 2>/dev/null || true
     fi
-    aqua_prefix_remove_copies "$prefix" || true
+    prefix_remove_copies "$prefix" || true
     exit 143
 }
 trap stop TERM HUP INT
-aqua_prefix_remove_copies "$prefix"
+prefix_remove_copies "$prefix"
 setpriv --pdeathsig KILL bash "${BASH_SOURCE[0]}" work "$$" &
 worker=$!
 status=0
 wait "$worker" || status=$?
 if ((status)); then
-    aqua_prefix_remove_copies "$prefix" || true
+    prefix_remove_copies "$prefix" || true
     echo "prepare: failed with status $status after $SECONDS s"
     exit "$status"
 fi

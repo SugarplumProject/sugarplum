@@ -82,7 +82,7 @@ cat >> "$payload/runtime/desktop.sh" <<'STUB'
 kill -0 "$3" || exit 1
 echo "$4" > "$FAKE_OUT/desktop-layout"
 source "$SUGARPLUM_RUNTIME_PAYLOAD/runtime/relay.sh"
-relay_install "$DPREFIX" "$2" "$1/mach-relay.log" /A/One
+relay_install "$DPREFIX" "$2" "$1/mach-relay.log"
 echo 'launchd says hello' > "$DPREFIX$relay_errlog"
 echo "${SUGARPLUM_RUNTIME_OS_LOG_DEBUG-unset}" > "$FAKE_OUT/oslog"
 trap 'echo stopped > "$FAKE_OUT/stopped"; exit 0' TERM
@@ -435,10 +435,10 @@ desk=$tmp/desk
 dpayload=$desk/payload
 dprefix=$desk/.local/share/sugarplum/prefix
 dlogs=$desk/logs
-mkdir -p "$dpayload"/{bin,images} "$dprefix/usr/local/libexec" "$desk/bin" "$desk/no-sleep"
+mkdir -p "$dpayload"/{bin,images} "$dprefix/System/Library/LaunchDaemons" "$desk/bin" "$desk/no-sleep"
 cp -R "$runtime" "$dpayload/"
 cp "$tmp/bin/id" "$desk/bin/"
-printf '#!/bin/sh\n' | tee "$dpayload/bin/sugarplum-mach-relay" > "$dprefix/usr/local/libexec/sugarplum-runningboardd"
+echo job > "$dprefix/System/Library/LaunchDaemons/com.apple.runningboard.plist" # from prepare.sh
 printf '/A/One\n/B/Two\n' > "$dpayload/images/calculator-boundary-selection.txt"
 echo /F/Finder > "$dpayload/images/finder-images.txt"
 echo /D/Dock > "$dpayload/images/dock-images.txt"
@@ -463,9 +463,6 @@ STUB
 chmod +x "$desk/bin/darling" "$desk/no-sleep/sleep"
 # Bound by its name alone, since the whole path can be too long for a socket.
 (cd "$desk" && python3 -I -c 'import socket; socket.socket(socket.AF_UNIX).bind("ws.sock")')
-# runtime/daemons.sh installs it: the session has the LaunchServices database.
-mkdir -p "$dprefix/System/Library/LaunchDaemons"
-echo job > "$dprefix/System/Library/LaunchDaemons/com.apple.lsd.plist"
 desk_env=("HOME=$desk" "SUGARPLUM_RUNTIME_PAYLOAD=$dpayload" SUGARPLUM_RUNTIME_APPLE=/opt/apple "SUGARPLUM_RUNTIME_KEY=$desk/dsmos-key"
     "DESK_OUT=$dlogs" "PATH=$desk/bin:$PATH")
 run_desktop() { # NAME=VALUE...: the output is in $desk/out, the status in $desktop_status; $compositor says if that still runs
@@ -484,7 +481,6 @@ run_desktop
 [[ $desktop_status == 0 && $compositor == up ]] || fail "the desktop script failed: $(cat "$desk/out")"
 [[ $(cat "$dlogs/steps") == $'boot relay=yes layout=yes\nclient serving=1\nclient serving=1' ]] || fail "the order of the desktop's steps: $(cat "$dlogs/steps")"
 grep -q '^KEYBOARD_LAYOUT layout=de source=com.apple.keylayout.German$' "$desk/out" || fail "the apps' layout is not the one given: $(cat "$desk/out")"
-[[ $(sed -n 's/^export DARLING_DYLD_CACHE_PROBE_IMAGE=//p' "$dprefix/usr/local/libexec/sugarplum-mach-relay.sh") == /A/One:/B/Two ]] || fail "the relay does not get launchservicesd's images"
 # Finder and Dock are on Apple's SkyLight, with what the readback library needs. Calculator, which
 # RunningBoard starts, logs in its own directory.
 apple_images=/System/Library/PrivateFrameworks/SkyLight.framework/Versions/A/SkyLight:/System/Library/PrivateFrameworks/WatchdogClient.framework/Versions/A/WatchdogClient:/System/Library/PrivateFrameworks/login.framework/login
@@ -642,7 +638,7 @@ echo 'runner ok'
 
 # 7. The runner's verdict on the apps on Apple's SkyLight, from the session's logs. finish() judges only the apps that were
 # started, and fails the run for a wrong SkyLight or a wrong layout of Calculator's, not for a degraded result.
-stage=$tmp/stage
+stage=$tmp/stage payload=$tmp/stage/payload
 work=$tmp/verdict-work
 mkdir -p "$stage/payload"
 ln -s "$here"/sugarplum-vm-* "$stage/"
