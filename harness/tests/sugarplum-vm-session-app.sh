@@ -13,7 +13,7 @@ set -Eeuo pipefail
 umask 077
 work=${SUGARPLUM_HARNESS_WORK:-$HOME/sugarplum-work}
 stage=$work/stage
-runtime_installed=1
+runtime_session=1
 # shellcheck source=harness/tests/sugarplum-vm-runtime.sh
 source "$stage/sugarplum-vm-runtime.sh"
 session=$SUGARPLUM_RUNTIME_STATE/session

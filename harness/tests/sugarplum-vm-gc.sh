@@ -9,6 +9,8 @@
 # transfer archives and superseded binaries in stage/. A `.keep` file in a directory protects it.
 # In the user's own session (~/.local/state/sugarplum and ~/.local/share/sugarplum/prefix) only its logs and Darwin's system logs
 # are collected, by the same rules.
+# What an update moved out of a prefix (PREFIX.set-aside) and an old prefix that a new one took the place of (PREFIX.before-images)
+# can be the user's, so nothing in them is ever collected.
 # Never touched: media/, secrets/, bin/, backup*/, the prefixes in $keep_prefixes and their system files, and nothing at all in
 # prefix-apple-desktop, which was the login session's before that had places of its own, and has the user's files.
 set -u
@@ -27,7 +29,10 @@ keep_runs=${SUGARPLUM_HARNESS_GC_KEEP_RUNS:-5}
 age_hours=${SUGARPLUM_HARNESS_GC_AGE_HOURS:-24}
 [[ $keep_runs =~ ^[0-9]+$ && $age_hours =~ ^[0-9]+$ ]] || { echo 'KEEP_RUNS and AGE_HOURS must be whole numbers' >&2; exit 2; }
 # Prefixes the runners reuse. Add a runner's new prefix here.
-keep_prefixes=' calculator-vm finder-diag apple-session apple-lsd-finder apple-db apple-icons apple-dock-launch apple-desktop memory-entry mach-relay apple-skylight image '
+keep_prefixes=' native-events finder dock db icons dock-launch relay memory cache-reserve '
+# Those of the runners from before the system image. The working trees of #223 and #229 still use them. Remove this line once both are
+# merged.
+keep_prefixes+='calculator-vm finder-diag apple-session apple-lsd-finder apple-db apple-icons apple-dock-launch apple-desktop memory-entry mach-relay apple-skylight image '
 [[ -d $work/logs ]] || { echo "No run logs in $work" >&2; exit 1; }
 
 if ((apply)); then
@@ -109,10 +114,14 @@ done
 drop 'Old run logs' ${old[@]+"${old[@]}"}
 drop 'Prefix copies inside run logs' "$work"/logs/*/incomplete-prefix "$work"/logs/*/uninitialized
 
+# What prefix.sh put beside a prefix, or something in there.
+is_kept_aside() { [[ ${1##*/} == *.set-aside* || ${1##*/} == *.before-images* ]]; }
+
 # Unlisted prefixes and interrupted or one-off mktemp copies.
 copies=()
 for dir in "$work"/prefix-* "$work"/*.??????; do
     [[ -d $dir && ! -L $dir && $dir != *.workdir ]] || continue
+    ! is_kept_aside "$dir" || continue
     name=${dir##*/}
     [[ $keep_prefixes != *" ${name#prefix-} "* ]] || continue
     if stale "$dir"; then
@@ -133,6 +142,7 @@ drop 'Orphaned work directories' ${orphans[@]+"${orphans[@]}"}
 # Darwin's system logs grow without bound inside every prefix. Runners copy what they need to logs/.
 system_logs=()
 for dir in "$work"/prefix-* "$work"/*.??????/prefix "$session_prefix"; do
+    ! is_kept_aside "$dir" || continue
     [[ -d $dir && ! -L $dir && " ${copies[*]-} " != *" $dir "* && $dir != "$work/prefix-apple-desktop" ]] || continue
     # Darling makes var a link to private/var. Any other link could lead out of the prefix.
     logs=$dir/var/log

@@ -1,8 +1,7 @@
 #!/usr/bin/env bash
-# TextEdit and Calculator on Apple's own SkyLight against our compositor, in prefix-apple-skylight. That has the finder
-# layer, because the save and open panels are FinderKit's, which needs its files. The Mach relay job (sugarplum-vm-relay.sh)
-# carries the apps' messages, the readback library presents their pixels, and SkyLight, WatchdogClient and login are in their
-# image lists. Run it through sugarplum-vm-apple-lsd.sh (just vm-test MODE), which prepares the prefix and its launchservicesd.
+# TextEdit and Calculator on Apple's own SkyLight against our compositor (just vm-test MODE), in prefix-native-events. The Mach
+# relay job (sugarplum-vm-relay.sh) carries the apps' messages, the readback library presents their pixels, and SkyLight,
+# WatchdogClient and login are in their image lists.
 #
 # SUGARPLUM_HARNESS_MODE:
 #   paired (default)  both apps: typing, a held Shift and Caps Lock across the apps, resize, close, and back to Calculator.
@@ -36,8 +35,8 @@
 #     Text added there must reach the same file with another Cmd+S. Cmd+W then shows Apple's notice that the volume does not
 #     support permanent version storage, and a click on OK closes it and the document. The run stops if that file is there
 #     before it saves, and cleanup() moves the one it saved to $logs.
-#     This mode alone also runs Big Sur's lsd: the open panel needs its database. Cmd+M is skipped (see the SKIP line). It
-#     prints PASS or FAIL per step and fails on the first FAIL. On winit it stops KDE from taking the shortcuts meanwhile.
+#     Cmd+M is skipped (see the SKIP line). It prints PASS or FAIL per step and fails on the first FAIL. On winit it stops KDE
+#     from taking the shortcuts meanwhile.
 #   scroll  both apps: types 60 numbered lines in TextEdit and scrolls them. A wheel turned down moves towards the start of the
 #     document and one turned up towards its end, and so do two fingers on a touchpad. Then Calculator is in front, beside the
 #     numbers and not over them, and a wheel over TextEdit still scrolls it and leaves Calculator in front. Each scroll prints
@@ -70,8 +69,7 @@
 # (else `menu:<label>`), the first app has the layout de or us if that was chosen (else `layout:<letters>`), and every routine
 # the server logged as unhandled is in apple_skylight_expected_unhandled below. It does not change the exit status, but a wrong layout fails layout-de.
 #
-# Backs up the prior launchservicesd and compositor once, and copies the new launchservicesd log lines to
-# $logs/launchservicesd.log. Runs on the VM from ~/sugarplum-work/stage.
+# launchservicesd's log is in $logs/launchservicesd.log. Runs on the VM from ~/sugarplum-work/stage.
 set -Eeuo pipefail
 umask 077
 # The routines the apps ask for that the server still answers as unhandled. Any other `unhandled routine=` makes
@@ -81,7 +79,6 @@ work=$HOME/sugarplum-work
 stage=$work/stage
 # shellcheck source=harness/tests/sugarplum-vm-runtime.sh
 source "$stage/sugarplum-vm-runtime.sh"
-media=$stage/media/20G1443
 mode=${SUGARPLUM_HARNESS_MODE:-paired}
 case $mode in
     # TextEdit's window is closed before the end, so it is judged by the list of when both were ready.
@@ -93,39 +90,23 @@ case $mode in
     scroll) apps=(calculator textedit) ;;
     *) echo "ERROR: no such mode: $mode (paired, calculator, layout-de, textedit-windows or scroll)" >&2; exit 2 ;;
 esac
-export DPREFIX=${DPREFIX:-$work/prefix-apple-skylight}
-# shellcheck source=runtime/prefix.sh
-source "$payload/runtime/prefix.sh"
-aqua_prefix_ensure finder "$DPREFIX"
-system=$(image_system "$DPREFIX")
-# The helpers are installed by sugarplum-vm-apple-lsd.sh (just vm-test $mode runs it). Do not launch
-# an app into a prefix that has no launchservicesd job: the app would wait for it forever.
-for f in System/Library/LaunchDaemons/com.apple.coreservices.launchservicesd.plist System/Library/CoreServices/launchservicesd \
-    usr/local/libexec/apple-launchservicesd.sh System/Library/LaunchDaemons/com.apple.FileCoordination.plist usr/sbin/filecoordinationd \
-    usr/local/libexec/{apple-filecoordination.sh,libapple-filecoordination-shim.dylib} \
-    usr/lib/libsugarplum-{layer-readback,preference-access,mounted-volumes,software-opencl,system-gaps}.dylib; do
-    [[ -s $system/$f ]] || { echo "ERROR: $system/$f is missing: run this mode through sugarplum-vm-apple-lsd.sh (just vm-test $mode)" >&2; exit 1; }
-done
-# TextEdit's open panel needs the LaunchServices database.
-if [[ $mode == textedit-windows && ! -s $DPREFIX/System/Library/LaunchDaemons/com.apple.lsd.plist ]]; then
-    echo "ERROR: $DPREFIX has no job for lsd: run this mode through sugarplum-vm-apple-lsd.sh (just vm-test $mode)" >&2
-    exit 1
-fi
 # shellcheck source=harness/tests/sugarplum-vm-relay.sh
 source "$stage/sugarplum-vm-relay.sh"
 # shellcheck source=harness/tests/sugarplum-vm-apple-skylight.sh
 source "$stage/sugarplum-vm-apple-skylight.sh"
 # shellcheck source=harness/tests/sugarplum-vm-binaries.sh
 source "$stage/sugarplum-vm-binaries.sh"
-windowserver=${SUGARPLUM_HARNESS_WINDOWSERVER_BIN:-$work/bin/sugarplum-windowserver}
+windowserver=$SUGARPLUM_HARNESS_WINDOWSERVER_BIN
 XDG_RUNTIME_DIR=/run/user/$(id -u)
 export XDG_RUNTIME_DIR WAYLAND_DISPLAY=wayland-0 WINIT_UNIX_BACKEND=wayland QT_QPA_PLATFORM=wayland
 export DBUS_SESSION_BUS_ADDRESS=unix:path=$XDG_RUNTIME_DIR/bus
 unset DISPLAY
 logs=$(mktemp -d "$work/logs/native-events-$(date +%Y%m%d-%H%M%S).XXXXXX")
+echo "LOGS=$logs"
+exec > >(tee "$logs/harness.log") 2>&1
+harness_prefix native-events
 run=$(mktemp -d /tmp/aqua-paired-vm.XXXXXX)
 sock=$run/windowserver.sock
-echo "LOGS=$logs"
 export SUDO_ASKPASS=$stage/vm-askpass.sh
 # shellcheck source=harness/sugarplum-vm-backend.sh
 source "$stage/sugarplum-vm-backend.sh"
@@ -136,12 +117,7 @@ failed_checks=0 # paired, layout-de and scroll: the FAIL lines so far; the run e
 keyboard_layout=${SUGARPLUM_HARNESS_KEYBOARD_LAYOUT:-us}
 if [[ $mode == layout-de ]]; then keyboard_layout=de; fi
 apple_skylight_expected_letters=$(apple_skylight_layout_letters "$keyboard_layout")
-lsd_candidates=("$DPREFIX/private/var/log/sugarplum-launchservicesd.log" "$DPREFIX/var/log/sugarplum-launchservicesd.log" "$DPREFIX/private/tmp/sugarplum-launchservicesd.log")
-declare -A lsd_base=()
-for f in "${lsd_candidates[@]}"; do
-    if [[ -f $f ]]; then lsd_base[$f]=$(wc -l < "$f"); else lsd_base[$f]=0; fi
-done
-stock=/usr/local/libexec/darling/usr/lib/dyld
+stock=$SUGARPLUM_RUNTIME_DARLING_ROOT/usr/lib/dyld
 prior=$(stat -c '%y' "$stock")
 ws=$logs/wayland.log
 saved_file= # textedit-windows: the file that this run saves, once claim_saved_file has found that it is not there yet
@@ -192,9 +168,7 @@ cleanup() {
     timeout -k 2 10 darling shutdown </dev/null >> "$logs/setup.log" 2>&1 || true
     # TextEdit is gone, so it cannot write the file again.
     remove_saved_file || { echo "could not move $saved_file to $logs"; rc=1; }
-    for f in "${lsd_candidates[@]}"; do
-        if [[ -f $f ]]; then tail -n "+$((lsd_base[$f] + 1))" "$f" >> "$logs/launchservicesd.log" 2>/dev/null || true; fi
-    done
+    cp "$DPREFIX$daemons_errlog" "$logs/launchservicesd.log" 2>/dev/null || true
     rm -f "$sock"
     rmdir "$run"
     if [[ -f $ws ]]; then
@@ -237,14 +211,9 @@ trap cleanup EXIT
 trap 'exit 129' HUP
 trap 'exit 130' INT
 trap 'exit 143' TERM
-exec > >(tee "$logs/harness.log") 2>&1
 sudo -A -v
 timeout -k 2 10 darling shutdown </dev/null > "$logs/setup.log" 2>&1 || true
 echo "SUGARPLUM_HARNESS_MODE=$mode SUGARPLUM_HARNESS_KEYBOARD_LAYOUT=$keyboard_layout SUGARPLUM_HARNESS_BACKEND=$(aqua_backend)"
-if [[ $system == "$DPREFIX" ]]; then
-    install -m 0755 "$stage/libaqua-app-metadata-test.dylib" "$DPREFIX/usr/lib/libaqua-app-metadata-test.dylib"
-    install -m 0755 "$payload/darling/iokitd-patched" "$DPREFIX/usr/sbin/iokitd"
-fi
 darling_setup() {
     timeout -k 3 25 darling shell uname -a </dev/null
     timeout -k 2 10 darling shell /bin/cp -f "/Volumes/SystemRoot$payload/overlays/System/Library/CoreServices/SystemVersion.plist" /System/Library/CoreServices/SystemVersion.plist </dev/null
@@ -252,8 +221,7 @@ darling_setup() {
 } >> "$logs/setup.log" 2>&1
 apple_skylight_forget_windows com.apple.calculator com.apple.TextEdit
 apple_skylight_keyboard_layout "$keyboard_layout"
-# The images of launchservicesd, from the same list: the relay tells it which app is in front.
-relay_install "$DPREFIX" "$sock" "$logs/mach-relay.log" "$(paste -sd: "$payload/images/calculator-boundary-selection.txt")"
+relay_install "$DPREFIX" "$sock" "$logs/mach-relay.log"
 aqua_backend_enter "$logs/compositor.pid"
 SUGARPLUM_WINDOWSERVER_LOG_FILE="$logs/windowserver.log" SUGARPLUM_LOG=info,sugarplum_windowserver=debug,sugarplum_windowserver_base=debug aqua_backend_exec "$windowserver" --socket "$sock" --width 1280 --height 800 > "$ws" 2>&1 &
 ws_pid=$!
@@ -377,11 +345,11 @@ start_ready() {
     return 1
 }
 start_calculator() {
-    start_ready calculator "$media/root/System/Applications/Calculator.app/Contents/MacOS/Calculator" "$calc:$apple_skylight" 'window flushed.*size=232x321'
+    start_ready calculator "$SUGARPLUM_RUNTIME_APPLE/apps/Calculator.app/Contents/MacOS/Calculator" "$calc:$apple_skylight" 'window flushed.*size=232x321'
 }
 # TextEdit first draws its document window at 586x476 and then makes it 601x491, its size on Big Sur.
 start_textedit() {
-    start_ready textedit "$stage/textedit/TextEdit.app/Contents/MacOS/TextEdit" "$selection:$apple_skylight" 'window flushed.*pos=\(118,54\).*601x491'
+    start_ready textedit "$SUGARPLUM_RUNTIME_APPLE/apps/TextEdit.app/Contents/MacOS/TextEdit" "$selection:$apple_skylight" 'window flushed.*pos=\(118,54\).*601x491'
 }
 # Say how the apps are doing at the end of a mode ($app_end, for the report) and fail if one is gone.
 check_apps() {

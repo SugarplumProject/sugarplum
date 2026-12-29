@@ -1,112 +1,63 @@
 #!/usr/bin/env bash
-# Offline checks (any host with GNU coreutils) of runtime/prefix.sh with a fake darling: the base layer is
-# assembled from fake inputs, a second ensure leaves it untouched, a changed input or assembler version rebuilds and
-# swaps it (old one removed, no temporary leftovers), a running session or a missing stamp refuses the swap, framework
-# links appear, no prefix keeps a file at SkyLight's path, and the stock dyld mtime check holds. The finder layer needs Apple's Finder bytes, so only its overlay
-# list is covered. Also how the OpenCL files are chosen from the installer and prepared for the prefixes (the second on macOS).
+# Offline checks (any host with GNU coreutils) of runtime/prefix.sh, with an image of made-up files (image-inputs.sh) and a fake darling:
+#  1. a prefix is made if there is none, and one that has nothing to move is left alone;
+#  2. an update of the image keeps every file of the user. What hides a file of the image is moved aside, also with the same image;
+#  3. a prefix of the time when it had the whole system in it is converted. The old one stays, untouched;
+#  4. a failure or an interruption at any point leaves the old prefix, and the next run goes on;
+#  5. what it refuses: other folders, paths that are no prefix, a session that runs, a missing image.
+# Also when the LaunchServices database is discarded (daemons.sh), and how the OpenCL files are
+# chosen from the installer and prepared for the image (the second on macOS).
+# Needs Bash 5, zstd and GNU tar. The extended attributes and the files that an overlay has for deleted ones are only tested on Linux, the
+# latter only as root and on a file system that takes them:
+#   docker run --rm --tmpfs /t:exec -e TMPDIR=/t -v "$PWD:/repo:ro" IMAGE bash /repo/harness/tests/test-prefix.sh
+# shellcheck disable=SC2016
 set -Eeuo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
 runtime=$(cd "$here/../../runtime" && pwd)
 tmp=$(mktemp -d)
-trap 'rm -rf "$tmp"' EXIT
-work=$tmp/home/state payload=$tmp/payload apple=$tmp/apple
-export HOME=$tmp/home SUGARPLUM_RUNTIME_DARLING_ROOT=$tmp/darling SUGARPLUM_RUNTIME_STATE=$work SUGARPLUM_RUNTIME_PAYLOAD=$payload SUGARPLUM_RUNTIME_APPLE=$apple
-mkdir -p "$tmp/bin" "$tmp/darling/usr/lib" "$work" "$payload/darling"
-echo stock > "$tmp/darling/usr/lib/dyld"
-sky=System/Library/PrivateFrameworks/SkyLight.framework/Versions/A
-mkdir -p "$tmp/darling/$sky"
-echo darling-stock-skylight > "$tmp/darling/$sky/SkyLight"
-cat > "$tmp/bin/darling" <<'SH'
-#!/bin/sh
-case $1 in
-    shell)
-        a=$DPREFIX/System/Library/Security/Certificates.bundle/Contents/Resources
-        mkdir -p "$a" "$DPREFIX/Library/Keychains"
-        echo x > "$a/certsIndex.data"; echo x > "$a/certsTable.data"; echo x > "$DPREFIX/Library/Keychains/System.keychain" ;;
-esac
+tmp=$(cd "$tmp" && pwd -P)
+trap 'chmod -R u+rwx "${tmp:?}"; rm -rf "${tmp:?}"' EXIT
+fail() { echo "FAIL: $*" >&2; [[ ! -s $tmp/out ]] || tail -20 "$tmp/out" >&2; exit 1; }
+unset "${!SUGARPLUM_@}" "${!XDG_@}" DPREFIX
+work=$tmp/home/state payload=$tmp/payload apple=$tmp/apple current=$tmp/current
+export HOME=$tmp/home FAKE=$tmp/fake TMPDIR=$tmp SUGARPLUM_RUNTIME_STATE=$work SUGARPLUM_RUNTIME_PAYLOAD=$payload SUGARPLUM_RUNTIME_APPLE=$apple SUGARPLUM_RUNTIME_CURRENT=$current
+mkdir -p "$tmp/bin" "$work" "$FAKE" "$tmp/gone"
+# Takes a file or a folder away. Nothing is deleted before the end.
+aside() { mv -T -- "$1" "$(mktemp -d "$tmp/gone/XXXXXX")/x"; }
+# shellcheck source=harness/tests/image-inputs.sh
+source "$here/image-inputs.sh"
+make_payload "$payload"
+make_apple "$apple"
+pin "$payload" "$apple"
+make_image "$payload" "$apple" "$current"
+printf '#!/bin/sh\nif [ "$1" = -un ]; then echo carol; else exec /usr/bin/id "$@"; fi\n' > "$tmp/bin/id"
+# What Darling writes in a prefix at its first boot, and on top of the image at every boot. $FAKE/hang makes that take forever, and
+# $FAKE/fail makes it fail.
+cat > "$tmp/bin/darling-stand-in" <<'SH'
+#!/usr/bin/env bash
+echo "$1 $DPREFIX" >> "$FAKE/calls"
+if [[ -e /dev/fd/8 || -e /dev/fd/9 ]]; then echo "$1" >> "$FAKE/has-a-lock"; fi
+[[ $1 == shell ]] || exit 0
+[[ ! -e $FAKE/fail ]] || exit 1
+a=$DPREFIX/System/Library/Security/Certificates.bundle/Contents/Resources
+mkdir -p "$a" "$DPREFIX"/{Library/{Keychains,Preferences},Applications,Volumes,usr/local/share,private/{etc,var/{db,log,tmp}},System/Library/CoreServices,Users/carol/{Documents,Library/Preferences},Users/Shared} "$DPREFIX.workdir/work"
+echo x | tee "$a/certsIndex.data" "$a/certsTable.data" "$DPREFIX/Library/Keychains/System.keychain" "$DPREFIX/.init" > "$DPREFIX/private/etc/hosts"
+echo booted | tee "$DPREFIX/System/Library/CoreServices/SystemVersion.plist" > "$DPREFIX/Library/Preferences/.GlobalPreferences.plist"
+echo new > "$DPREFIX/Users/carol/new-prefix"
+ln -sfn private/var "$DPREFIX/var"
+if [[ -e $FAKE/hang ]]; then echo "$$" > "$FAKE/hanging"; exec sleep 300; fi
 exit 0
 SH
-chmod +x "$tmp/bin/darling"
+chmod +x "$tmp/bin/"*
 export PATH=$tmp/bin:$PATH
-echo probe > "$payload/darling/dyld-cache-probe"
-echo libprobe > "$payload/darling/libdyld-cache-probe.dylib"
-echo iokitd > "$payload/darling/iokitd-patched"
-echo archive-hash  x > "$payload/darling-archive.sha256"
-o=$payload/overlays
-mkdir -p "$apple/ui/System/Library/Frameworks/AppKit.framework/Versions/C/Resources" "$apple/ui/usr/share/icu" \
-    "$apple/ui/System/Library/PrivateFrameworks/GenerationalStorage.framework/Versions/A/Resources" \
-    "$apple/opencl/System/Library/Frameworks/OpenCL.framework/Versions/A/Resources" \
-    "$o/System/Library/CoreServices" "$o/usr/lib/system"
-echo p > "$apple/ui/System/Library/Frameworks/AppKit.framework/Versions/C/Resources/Info.plist"
-storage=System/Library/PrivateFrameworks/GenerationalStorage.framework
-echo g > "$apple/ui/$storage/Versions/A/Resources/Info.plist"
-echo icu > "$apple/ui/usr/share/icu/icudt66l.dat"
-echo runtime > "$apple/opencl/System/Library/Frameworks/OpenCL.framework/Versions/A/Resources/runtime.x86_64.bc"
-for f in System/Library/CoreServices/SystemVersion.plist usr/lib/libdarling_crash_trace.dylib usr/lib/libsugarplum-layer-readback.dylib \
-    usr/lib/libsugarplum-preference-access.dylib usr/lib/libsugarplum-mounted-volumes.dylib usr/lib/libsugarplum-software-opencl.dylib usr/lib/libsugarplum-system-gaps.dylib usr/lib/libaqua-app-metadata-test.dylib usr/lib/system/libsystem_eligibility.dylib; do echo "$f" > "$o/$f"; done
-absent=(System/Library/PrivateFrameworks/Gone.framework/Versions/A/Gone usr/lib/libgone.dylib)
-for f in "${absent[@]}"; do mkdir -p "$o/${f%/*}"; echo 'Not a library on purpose, for the test' > "$o/$f"; done
-echo ui1 > "$apple/ui.sig"; echo cl1 > "$apple/opencl.sig"
 # shellcheck source=runtime/prefix.sh
 source "$runtime/prefix.sh"
-fail() { echo "FAIL: $*" >&2; exit 1; }
 prefix=$work/prefix-test
 
-# The wrapper must prepare the prefix the runner uses.
-# What the wrapper chooses for its argument and SUGARPLUM_HARNESS_MODE, from its own lines: runner, mode, layer, prefix and whether it
-# runs lsd for the LaunchServices database (1 or 0).
-# shellcheck disable=SC2034,SC2154 # the eval'd lines read the mode and set the rest
-wrapper_choice() {
-    (
-        SUGARPLUM_HARNESS_MODE=${2:-}
-        set -- ${1:+"$1"}
-        eval "$(sed -n '/^prefix=/,/^esac/p' "$here/sugarplum-vm-apple-lsd.sh")"
-        echo "$runner $SUGARPLUM_HARNESS_MODE $layer ${prefix#"$work"/} $database"
-    )
-}
-# The runner's own choice, from its lines: layer and prefix.
-# shellcheck disable=SC2034,SC2154 # the same
-runner_choice() {
-    (
-        mode=$1
-        unset DPREFIX
-        eval "$(sed -n '/^case \$mode in/,/^export DPREFIX=/p' "$here/sugarplum-vm-native-events.sh")"
-        echo "$(sed -n 's/^aqua_prefix_ensure \([a-z]*\) "$DPREFIX"$/\1/p' "$here/sugarplum-vm-native-events.sh") ${DPREFIX#"$work"/}"
-    )
-}
-for mode in paired calculator layout-de textedit-windows scroll; do
-    # The open panel of textedit-windows needs the database. The other modes run without it.
-    want="native-events $mode finder prefix-apple-skylight 0"
-    if [[ $mode == textedit-windows ]]; then want=${want%0}1; fi
-    [[ $(wrapper_choice native-events "$mode") == "$want" ]] || fail "the wrapper on $mode: $(wrapper_choice native-events "$mode")"
-    [[ $(wrapper_choice '' "$mode") == "$want" ]] || fail "the wrapper without an argument on $mode: $(wrapper_choice '' "$mode")"
-    [[ $(wrapper_choice "$mode") == "$want" ]] || fail "the wrapper with the argument $mode: $(wrapper_choice "$mode")"
-    [[ $(runner_choice "$mode") == 'finder prefix-apple-skylight' ]] || fail "the runner on $mode: $(runner_choice "$mode")"
-done
-for mode in paired-mixed calculator-apple-skylight; do
-    if (runner_choice "$mode") > /dev/null 2>&1; then fail "the runner still has the mode $mode"; fi
-done
-[[ $(wrapper_choice session) == 'session  base prefix-apple-session 0' ]] || fail "the wrapper on session: $(wrapper_choice session)"
-[[ $(wrapper_choice finder) == 'finder  finder prefix-apple-lsd-finder 0' ]] || fail "the wrapper on finder: $(wrapper_choice finder)"
-[[ $(wrapper_choice lifecycle) == 'dock  finder prefix-apple-lsd-finder 0' ]] || fail "the wrapper on lifecycle: $(wrapper_choice lifecycle)"
-# The mode is only that of the native runner.
-[[ $(wrapper_choice menus textedit-windows) == *' prefix-apple-lsd-finder 0' ]] || fail "the wrapper on menus: $(wrapper_choice menus textedit-windows)"
-for mode in db icons dock-launch; do
-    [[ $(wrapper_choice "$mode") == "dock  finder prefix-apple-$mode 1" ]] || fail "the wrapper on $mode: $(wrapper_choice "$mode")"
-done
-
-if (wrapper_choice desktop) > /dev/null 2>&1; then fail "the wrapper still prepares the session's prefix"; fi
-
-# What runtime/daemons.sh does about the LaunchServices database. test-runtime.sh has the rest of that script.
+# --- the LaunchServices database --------------------------------------------------------------------------------------
 # shellcheck source=runtime/daemons.sh
 source "$runtime/daemons.sh"
-# A run without the database finds no job of an earlier run with it, and keeps the rest.
 db=$tmp/database
-mkdir -p "$db/System/Library/LaunchDaemons" "$db/var/log"
-touch "$db/$launchservicesd_job" "$db/$lsd_job" "$db/var/log/apple-db.stderr" "$db/var/log/other.stderr"
-remove_database_job "$db"
-[[ $(cd "$db" && find . -type f | LC_ALL=C sort | xargs) == "./$launchservicesd_job ./var/log/other.stderr" ]] || fail "what is left without the database: $(cd "$db" && find . -type f)"
-remove_database_job "$db" || fail 'a prefix without the job is refused'
 # A database is kept until the shim or CoreTypes changes, and one of unknown origin is not. Nothing else is deleted.
 vault=$db/0/com.apple.LaunchServices.dv
 store=$vault/com.apple.LaunchServices-2549-v2.csstore
@@ -129,117 +80,315 @@ echo info2 > "$db/info"
 if (rm "$db/info"; discard_old_database "$vault" "$db/shim" "$db/info") > /dev/null 2>&1; then fail 'a missing CoreTypes is accepted'; fi
 [[ -e $store ]] || fail 'a missing CoreTypes discards the database'
 
-[[ $(aqua_prefix_status base "$prefix" || true) == missing ]] || fail 'status of a missing prefix'
-aqua_prefix_ensure base "$prefix" 2>/dev/null
-[[ $(aqua_prefix_status base "$prefix") == ok ]] || fail 'status after assembly'
-fw=$prefix/System/Library/Frameworks/AppKit.framework
-[[ -L $fw/Versions/Current && $(readlink "$fw/Versions/Current") == C && $(readlink "$fw/Resources") == Versions/Current/Resources ]] || fail 'framework links'
-[[ -x $prefix/usr/lib/dyld && -x $prefix/usr/sbin/iokitd && -s $prefix/usr/share/icu/icudt66l.dat \
-    && -s $prefix/System/Library/Frameworks/OpenCL.framework/Resources/runtime.x86_64.bc ]] || fail 'base layer files'
-[[ -s $prefix/$storage/Resources/Info.plist ]] || fail 'the base layer lacks GenerationalStorage'
-[[ $(aqua_prefix_inputs finder | tr ' ' '\n' | grep -cx opencl) == 1 ]] || fail 'the finder layer is not built again for other OpenCL files'
-for f in libsugarplum-layer-readback libsugarplum-preference-access libsugarplum-mounted-volumes libsugarplum-software-opencl libsugarplum-system-gaps libdarling_crash_trace libaqua-app-metadata-test system/libsystem_eligibility; do
-    cmp -s "$o/usr/lib/$f.dylib" "$prefix/usr/lib/$f.dylib" || fail "the base layer lacks $f"
+# --- 1. a new prefix, and the same image ------------------------------------------------------------------------------
+ensure() { status=0; prefix_ensure "$prefix" > "$tmp/out" 2>&1 || status=$?; }
+state_of() { prefix_state "${1:-$prefix}" "$(prefix_image)" 2>/dev/null || true; }
+# But for Darling's own folder, which has to stay.
+beside() { (cd "$work" && find . -mindepth 1 -maxdepth 1 -name 'prefix-test.*' ! -name prefix-test.workdir | LC_ALL=C sort | xargs); }
+# Everything about the files of a folder.
+listing() { (cd "$1" && find . -exec stat -c '%N %a %s %Y %i' {} + && find . -type f -exec sha256sum {} +) | LC_ALL=C sort; }
+# The same without the marker, which also changes the time of the folder it is in.
+without_marker() { listing "$prefix" | grep -vE "image-prefix|^'?\.'? "; }
+[[ $(state_of) == missing ]] || fail 'the state of a missing prefix'
+ensure
+((status == 0)) || fail "a new prefix: status $status"
+[[ $(cat "$prefix/.sugarplum-image-prefix") == "version 1"$'\n'"image $(prefix_image)" && $(state_of) == ok && $(stat -c %a "$prefix") == 700 && -z $(beside) ]] || fail "the new prefix: $(ls -la "$prefix") $(beside)"
+[[ ! -e $prefix/usr/lib && ! -e $prefix/System/Applications ]] || fail 'there is a part of the system in the prefix'
+[[ $(cut -d' ' -f1 "$FAKE/calls" | xargs) == 'shell shutdown' ]] || fail "what Darling was asked: $(cat "$FAKE/calls")"
+before=$(listing "$prefix")
+: > "$FAKE/calls"
+ensure
+[[ $status == 0 && $(listing "$prefix") == "$before" && $(cat "$FAKE/calls") == "shutdown $prefix" && ! -s $tmp/out && -z $(beside) ]] || fail 'a prefix of the same image was touched'
+[[ $(bash "$runtime/prefix.sh" check "$prefix") == ok && $(bash "$runtime/prefix.sh" check || true) == missing ]] || fail 'prefix.sh check'
+
+# --- 2. an update -----------------------------------------------------------------------------------------------------
+# The files that were lost when an update made the prefix anew.
+mine() { # PREFIX: the user's files in there
+    put 'a report' "$1/Users/Shared/report.txt"
+    put 'an app' "$1/Applications/MyApp.app/Contents/MacOS/MyApp"
+    chmod 755 "$1/Applications/MyApp.app/Contents/MacOS/MyApp"
+    put 'a setting' "$1/Library/Preferences/org.example.plist"
+    put 'a letter' "$1/Users/carol/Documents/a b.txt"
+    chmod 640 "$1/Users/carol/Documents/a b.txt"
+    put 'a tool' "$1/usr/local/bin/tool"
+    put 'an option' "$1/opt/thing/file"
+    put 'a plugin' "$1/Library/Audio Plug-Ins/x/y"
+}
+still_mine() { # PREFIX WHAT
+    [[ $(cat "$1/Users/Shared/report.txt" "$1/Applications/MyApp.app/Contents/MacOS/MyApp" "$1/Library/Preferences/org.example.plist" "$1/Users/carol/Documents/a b.txt" \
+        "$1/usr/local/bin/tool" "$1/opt/thing/file" "$1/Library/Audio Plug-Ins/x/y") == $'a report\nan app\na setting\na letter\na tool\nan option\na plugin' &&
+        $(stat -c %a "$1/Users/carol/Documents/a b.txt" "$1/Applications/MyApp.app/Contents/MacOS/MyApp" | xargs) == '640 755' ]] || fail "$2: a file of the user is lost or changed"
+}
+update() { echo "library $1" > "$payload/overlays/usr/lib/libdarling_crash_trace.dylib"; make_image "$payload" "$apple" "$current"; } # TEXT
+broken() { # PROGRAM CONDITION: it fails then
+    printf '#!/usr/bin/env bash\nif %s; then exit 1; fi\nexec %q "$@"\n' "$2" "$(type -P "$1")" > "$tmp/bin/$1"
+    chmod +x "$tmp/bin/$1"
+    hash -r
+}
+whole() { command -p rm "${tmp:?}/bin/$1"; hash -r; }
+mine "$prefix"
+jobs=System/Library/LaunchDaemons
+declared=("$jobs"/{com.apple.runningboard,com.apple.iconservices.iconservicesagent,org.sugarplum.mach-relay}.plist private/var/db/file System/Library/Caches/x)
+for f in "${declared[@]}"; do put declared "$prefix/$f"; done
+before=$(without_marker)
+update 1
+[[ $(state_of) == 'other image' ]] || fail "the state after an update: $(state_of)"
+ensure
+[[ $status == 0 && $(state_of) == ok && $(without_marker) == "$before" && -z $(beside) ]] || fail "an update: $(diff <(echo "$before") <(without_marker))"
+still_mine "$prefix" 'an update'
+# Files that hide one of the image.
+hiding=(usr/lib/libdarling_crash_trace.dylib System/Library/CoreServices/Finder.app/Contents/MacOS/Finder "$jobs/com.apple.lsd.plist")
+for image in 'the same image' 'another image'; do
+    for f in "${hiding[@]}"; do put "old $f" "$prefix/$f"; done
+    put 'a file where the image has a folder' "$prefix/System/Library/Keyboard Layouts"
+    mkdir -p "$prefix/usr/libexec/lsd" # and the other way around
+    put 'in the same folder, but nothing of the image' "$prefix/usr/lib/mine.dylib"
+    ln -s /elsewhere "$prefix/usr/share"
+    if [[ $image == another* ]]; then update 2; fi
+    : > "$FAKE/calls"
+    ensure
+    aside=$prefix.set-aside/$(prefix_image)
+    ((status == 0)) && [[ $(state_of) == ok && $(cat "$FAKE/calls") == "shutdown $prefix" ]] || fail "files that hide one of $image: status $status"
+    for f in "${hiding[@]}"; do [[ ! -e $prefix/$f && $(cat "$aside/$f") == "old $f" ]] && grep -qF "moved $f, which hid" "$tmp/out" || fail "$image: $f was not moved aside"; done
+    [[ -f "$aside/System/Library/Keyboard Layouts" && -d $aside/usr/libexec/lsd && -L $aside/usr/share && ! -e $prefix/usr/libexec/lsd && ! -L $prefix/usr/share ]] || fail "$image: files of another type"
+    [[ $(cat "$prefix/usr/lib/mine.dylib") == 'in the same folder'* && $(grep -c moved "$tmp/out") == 6 ]] || fail "$image: too much was moved: $(cat "$tmp/out")"
+    for f in "${declared[@]}"; do [[ $(cat "$prefix/$f") == declared ]] || fail "$f was moved aside, though the prefix may have it"; done
+    [[ $(cat "$prefix/System/Library/CoreServices/SystemVersion.plist") == booted ]] || fail "Darling's own file was moved aside"
+    still_mine "$prefix" "files that hide one of $image"
 done
-for f in "${absent[@]}"; do cmp -s "$o/$f" "$prefix/$f" || fail "$f does not look absent in the base layer"; done
-[[ ! -e $prefix/$sky ]] || fail 'the base layer has something at the path of SkyLight'
-[[ $(cat "$prefix/usr/lib/dyld") == probe ]] || fail 'dyld probe installed as usr/lib/dyld'
-[[ $(cat "$prefix/usr/lib/system/libdyld.dylib") == libprobe ]] || fail 'the libdyld of the probe is not installed'
-echo runtime-state > "$prefix/var-log-marker"
-inode=$(stat -c %i "$prefix/.sugarplum-prefix")
-aqua_prefix_ensure base "$prefix" 2>/dev/null
-[[ $(stat -c %i "$prefix/.sugarplum-prefix") == "$inode" && -f $prefix/var-log-marker ]] || fail 'a current prefix was touched'
+before=$(listing "$prefix")
+ensure
+[[ $status == 0 && $(listing "$prefix") == "$before" && ! -s $tmp/out ]] || fail 'a prefix that has nothing to move any more was touched'
+# One that cannot be moved does not stop the user, and is tried again.
+put stuck "$prefix/usr/lib/dyld"
+put other "$prefix/usr/sbin/iokitd"
+update 3
+if ((EUID != 0)); then
+    chmod 500 "$prefix/usr/lib"
+    ensure
+    [[ $status == 0 && $(state_of) == 'other image' && -e $prefix/usr/lib/dyld && ! -e $prefix/usr/sbin/iokitd ]] && grep -q 'could not move usr/lib/dyld' "$tmp/out" || fail "a file that cannot be moved: status $status"
+    chmod 755 "$prefix/usr/lib"
+fi
+ensure
+[[ $status == 0 && $(state_of) == ok && ! -e $prefix/usr/lib/dyld ]] || fail 'the file is not moved the next time'
+# A folder that cannot be read does not keep the rest from being moved, before it and after it.
+if ((EUID != 0)); then
+    unreadable() { # STATE
+        mkdir -p "$prefix/usr/libexec/lsd"
+        put before "$prefix/usr/lib/libdarling_crash_trace.dylib"
+        put after "$prefix/usr/sbin/iokitd"
+        chmod 000 "$prefix/usr/libexec"
+        ensure
+        chmod 755 "$prefix/usr/libexec"
+        [[ $status == 0 && $(state_of) == "$1" && ! -e $prefix/usr/lib/libdarling_crash_trace.dylib && ! -e $prefix/usr/sbin/iokitd && -e $prefix/usr/libexec/lsd ]] &&
+            grep -q 'could not look at usr/libexec: Permission denied' "$tmp/out" && grep -q "going on with $prefix" "$tmp/out" || fail "a folder that cannot be read: status $status"
+    }
+    unreadable ok
+    update unreadable
+    unreadable 'other image'
+    ensure
+    [[ $status == 0 && $(state_of) == ok && ! -e $prefix/usr/libexec/lsd ]] || fail 'the folder is not looked at the next time'
+fi
+# What a power loss can leave of the marker says nothing about the prefix.
+for left in '' '\0\0\0\0' 'version' 'something else\n'; do
+    # shellcheck disable=SC2059 # the bytes
+    printf "$left" > "$prefix/.sugarplum-image-prefix"
+    [[ $(state_of) == 'other image' ]] || fail "the state with the marker '$left': $(state_of)"
+    ensure
+    [[ $status == 0 && $(state_of) == ok ]] || fail "the marker '$left': status $status"
+done
+# The new marker gets its name only when it is on the disk.
+before=$(cat "$prefix/.sugarplum-image-prefix")
+update marker
+broken sync true
+ensure
+whole sync
+[[ $status != 0 && $(cat "$prefix/.sugarplum-image-prefix") == "$before" ]] || fail "a disk that does not take the marker: status $status"
+ensure
+((status == 0)) || fail 'the marker the next time'
+# The same image a second time, after another: what was moved aside for it the first time is not overwritten.
+put stuck "$prefix/usr/lib/dyld"
+ensure
+put again "$prefix/usr/lib/dyld"
+echo "version 1"$'\n'"image 0123456789abcdef" > "$prefix/.sugarplum-image-prefix"
+ensure
+[[ $status == 0 && $(cat "$prefix.set-aside/$(prefix_image)/usr/lib/dyld" "$prefix.set-aside/$(prefix_image)-2/usr/lib/dyld" | xargs) == 'stuck again' ]] || fail 'a file that was moved aside before is lost'
+if ((EUID == 0)) && [[ $(uname -s) == Linux ]] && mknod "$tmp/whiteout" c 0 0 2>/dev/null; then
+    mv "$tmp/whiteout" "$prefix/usr/sbin/iokitd"
+    ensure
+    [[ $status == 0 && ! -e $prefix/usr/sbin/iokitd && -c $prefix.set-aside/$(prefix_image)/usr/sbin/iokitd ]] || fail 'a deleted file of the image stays deleted'
+    mknod "$prefix/usr/lib/dyld" c 0 0
+    update whiteout
+    ensure
+    [[ $status == 0 && ! -e $prefix/usr/lib/dyld && -c $prefix.set-aside/$(prefix_image)/usr/lib/dyld ]] || fail 'a deleted file stays deleted after an update'
+    mknod "$prefix/usr/lib/not-in-the-image" c 0 0
+    ensure
+    [[ $status == 0 && -c $prefix/usr/lib/not-in-the-image && ! -s $tmp/out ]] || fail 'the mark of a file that the image lacks was moved'
+    echo 'whiteout ok'
+fi
+echo 'update ok'
 
-# An overlay change refreshes that file without rebuilding the prefix; a stamped input change rebuilds it.
-tracer=usr/lib/libdarling_crash_trace.dylib
-dirino=$(stat -c %i "$prefix")
-echo new-tracer > "$o/$tracer"
-aqua_prefix_ensure base "$prefix" 2>/dev/null
-[[ $(cat "$prefix/$tracer") == new-tracer && -f $prefix/var-log-marker && $(stat -c %i "$prefix") == "$dirino" \
-    && $(stat -c %i "$prefix/.sugarplum-prefix") == "$inode" && $(aqua_prefix_status base "$prefix") == ok ]] || fail 'overlay change rebuilt the prefix or was not refreshed'
-for f in "$prefix/usr/lib"/*.new.*; do [[ ! -e $f ]] || fail 'temporary overlay file left'; done
-mkdir -p "$work/session"; sleep 30 & spid=$!; echo "$spid" > "$work/session/windowserver.pid"
-echo busy-tracer > "$o/$tracer"
-if aqua_prefix_ensure base "$prefix" 2>/dev/null; then fail 'refreshed an overlay while a session runs'; fi
-[[ $(cat "$prefix/$tracer") == new-tracer ]] || fail 'refused refresh changed the file'
-kill "$spid"; rm -f "$work/session/windowserver.pid"
-aqua_prefix_ensure base "$prefix" 2>/dev/null
-[[ $(cat "$prefix/$tracer") == busy-tracer ]] || fail 'overlay refresh after the session'
-# A library that no longer has to look absent: its file must go.
-mv "$o/${absent[1]}" "$tmp/no-longer-absent"
-[[ $(aqua_prefix_status base "$prefix" || true) == stale ]] || fail 'a shorter list of absent libraries leaves the prefix current'
-echo ui2 > "$apple/ui.sig"
-mkdir -p "$work/session"; sleep 30 & spid=$!; echo "$spid" > "$work/session/windowserver.pid"
-if aqua_prefix_ensure base "$prefix" 2>/dev/null; then fail 'rebuilt while a session runs'; fi
-[[ -f $prefix/var-log-marker ]] || fail 'refused rebuild changed the prefix'
-kill "$spid"; rm -f "$work/session/windowserver.pid"
-# Older versions of an open document, as an app that was stopped leaves them.
-mkdir -p "$prefix/versions.genstore/staging"; touch "$prefix/versions.genstore/old.rtf"; chmod 500 "$prefix/versions.genstore"
-aqua_prefix_ensure base "$prefix" 2>/dev/null
-[[ ! -e $prefix/var-log-marker && $(aqua_prefix_status base "$prefix") == ok ]] || fail 'stale prefix was not swapped'
-[[ ! -e $prefix/${absent[1]} && -e $prefix/${absent[0]} ]] || fail 'a library that no longer has to look absent is still hidden'
-[[ -z $(ls -d "$work"/prefix-test.* 2>/dev/null) ]] || fail 'temporary directories left behind'
+# --- 3. an old prefix -------------------------------------------------------------------------------------------------
+clear_away() { local each; for each in "$prefix" "$prefix".*; do if [[ -e $each ]]; then aside "$each"; fi; done; }
+old_prefix() { # as prefix.sh made them: the whole system, and the user's files
+    DPREFIX=$prefix darling-stand-in shell uname
+    aside "$prefix/Users/carol/new-prefix"
+    echo 'layer=finder version=3' > "$prefix/.sugarplum-prefix"
+    put 'an old library' "$prefix/usr/lib/libdarling_crash_trace.dylib"
+    put 'an old wrapper' "$prefix/usr/local/libexec/apple-launchservicesd.sh"
+    put 'an old layout' "$prefix/System/Library/Keyboard Layouts/German.keylayout"
+    put 'an old app' "$prefix/System/Applications/Calculator.app/Contents/MacOS/Calculator"
+    mine "$prefix"
+    echo 'my setting' > "$prefix/Library/Preferences/.GlobalPreferences.plist"
+    put cache "$prefix/Users/carol/Library/Caches/x"
+    put cache "$prefix/Library/Caches/x"
+    put 'not a cache' "$prefix/Users/carol/Documents/Library/Caches/x"
+    put log "$prefix/private/var/log/system.log"
+    ln -s /Volumes/SystemRoot/elsewhere "$prefix/Users/carol/link"
+    ln "$prefix/Users/Shared/report.txt" "$prefix/Users/carol/same report.txt"
+    mkdir "$prefix/Users/carol/versions.genstore"
+    touch "$prefix/Users/carol/versions.genstore/old"
+    chmod 500 "$prefix/Users/carol/versions.genstore"
+    touch -d '2021-02-03 04:05:06' "$prefix/Users/Shared/report.txt" "$prefix/Users/carol/Documents"
+}
+clear_away
+old_prefix
+# Python has these only on Linux.
+attribute() { python3 -I -c 'import os, sys; path, *value = sys.argv[1:]; print(os.setxattr(path, "user.test", value[0].encode()) if value else os.getxattr(path, "user.test").decode())' "$@" 2>/dev/null; }
+has_attributes=0
+if attribute "$prefix/Users/Shared/report.txt" value > /dev/null; then has_attributes=1; fi
+[[ $(state_of) == old ]] || fail "the state of an old prefix: $(state_of)"
+before=$(listing "$prefix")
+ensure
+((status == 0)) && [[ $(state_of) == ok && -f $prefix/.sugarplum-image-prefix && ! -e $prefix/.sugarplum-prefix ]] || fail "an old prefix: status $status"
+still_mine "$prefix" 'an old prefix'
+[[ $(listing "$prefix.before-images") == "$before" ]] || fail "the old prefix was changed: $(diff <(echo "$before") <(listing "$prefix.before-images") | head -5)"
+[[ $(beside) == ./prefix-test.before-images ]] || fail "beside the prefix: $(beside)"
+[[ ! -e $prefix/usr/lib && ! -e $prefix/usr/local/libexec && ! -e $prefix/System/Applications && ! -e "$prefix/System/Library/Keyboard Layouts" ]] || fail 'the old system came along'
+[[ $(cat "$prefix/Library/Preferences/.GlobalPreferences.plist") == 'my setting' ]] || fail 'the old setting does not win'
+[[ ! -e $prefix/Users/carol/Library/Caches && ! -e $prefix/Library/Caches && ! -e $prefix/private/var/log/system.log && ! -e $prefix/Users/carol/new-prefix ]] || fail 'the new prefix has more than it should'
+[[ -s $prefix/Users/carol/Documents/Library/Caches/x && $(readlink "$prefix/Users/carol/link") == /Volumes/SystemRoot/elsewhere && -e $prefix/Users/carol/versions.genstore/old &&
+    $(stat -c %a "$prefix/Users/carol/versions.genstore") == 500 && $(stat -c %y "$prefix/Users/Shared/report.txt" "$prefix/Users/carol/Documents" | cut -c1-19 | sort -u) == '2021-02-03 04:05:06' &&
+    "$prefix/Users/Shared/report.txt" -ef "$prefix/Users/carol/same report.txt" && ! "$prefix/Users/Shared/report.txt" -ef "$prefix.before-images/Users/Shared/report.txt" ]] || fail 'modes, times or links'
+if ((has_attributes)); then [[ $(attribute "$prefix/Users/Shared/report.txt") == value ]] || fail 'an extended attribute is lost'; echo 'attributes ok'; fi
+for words in 'carried over Users/Shared' 'carried over Applications/MyApp.app' "the old prefix is $prefix.before-images" 'such as private/var and private/etc, is only in the old one'; do grep -qF "$words" "$tmp/out" || fail "it does not say: $words"; done
+# The name is taken.
+aside "$prefix"
+old_prefix
+ensure
+[[ $status == 0 && -d $prefix.before-images && -d $prefix.before-images-2 ]] || fail 'a second old prefix'
+echo 'conversion ok'
 
-echo other-archive x > "$payload/darling-archive.sha256"
-[[ $(aqua_prefix_status base "$prefix" || true) == stale ]] || fail 'another Darling archive leaves the prefix current'
-echo archive-hash x > "$payload/darling-archive.sha256"
-[[ $(aqua_prefix_status base "$prefix") == ok ]] || fail 'the first Darling archive is not taken back'
-echo cl2 > "$apple/opencl.sig"
-[[ $(aqua_prefix_status base "$prefix" || true) == stale ]] || fail 'other OpenCL files leave the prefix current'
-rm "$apple/opencl.sig"
-if aqua_prefix_ensure base "$prefix" 2>/dev/null; then fail 'a prefix without staged OpenCL files was accepted'; fi
-echo cl1 > "$apple/opencl.sig"
+# --- 4. failures ------------------------------------------------------------------------------------------------------
+fresh_old() { clear_away; old_prefix; before=$(listing "$prefix"); }
+untouched() { [[ $status != 0 && $(listing "$prefix") == "$before" && $(state_of) == old && -z $(beside) ]] || fail "$1: status $status, $(beside), $(diff <(echo "$before") <(listing "$prefix") | head -3)"; }
+fresh_old
+touch "$FAKE/fail"
+ensure
+untouched 'Darling does not start'
+aside "$FAKE/fail"
+if ((EUID != 0)); then
+    chmod 000 "$prefix/Users/Shared/report.txt"
+    before=$(listing "$prefix" 2>/dev/null || true)
+    ensure
+    [[ $status != 0 && $(listing "$prefix" 2>/dev/null || true) == "$before" && -z $(beside) ]] &&
+        grep -qF "cannot read $prefix/Users/Shared/report.txt: Permission denied. Make it readable, or move it out of $prefix, and log in again" "$tmp/out" || fail 'a file that cannot be read'
+    chmod 644 "$prefix/Users/Shared/report.txt"
+fi
+for folder in Users/carol Users; do
+    mv "$prefix/$folder" "$tmp/real"
+    ln -s "$tmp/real" "$prefix/$folder"
+    before=$(listing "$prefix")
+    ensure
+    untouched "a link in the place of $folder"
+    grep -q 'is not a folder' "$tmp/out" || fail "a link in the place of $folder: the reason is not said"
+    aside "$prefix/$folder"
+    mv "$tmp/real" "$prefix/$folder"
+done
+before=$(listing "$prefix")
+broken mv '[[ $1 == --exchange ]]'
+ensure
+whole mv
+untouched 'an exchange that fails'
+broken sync true
+ensure
+whole sync
+untouched 'a disk that does not take the new prefix'
+# It is killed as Darling makes the new prefix. The next run removes that one.
+touch "$FAKE/hang"
+bash -c 'source "$1"; prefix_ensure "$2"' _ "$runtime/prefix.sh" "$prefix" > "$tmp/out" 2>&1 &
+pid=$!
+for _ in {1..200}; do [[ -s $FAKE/hanging ]] && break; sleep .05; done
+# shellcheck disable=SC2046 # one word for each
+kill -KILL "$pid" $(pgrep -f "$runtime/prefix.sh fill $prefix") "$(cat "$FAKE/hanging")" 2>/dev/null || true
+wait "$pid" 2>/dev/null || true
+aside "$FAKE/hang"
+[[ $(listing "$prefix") == "$before" && $(beside) == *prefix-test.new-* ]] || fail 'a run that was killed'
+# It is killed between the exchange and the new name for the old prefix, which has the name of an unfinished one then.
+broken mv '[[ $1 == -T && $3 == *.before-images ]]'
+ensure
+whole mv
+((status == 0)) && [[ $(state_of) == ok ]] || fail "without the new name: status $status"
+stranded=$(cd "$work" && ls -d prefix-test.new-??????/.sugarplum-prefix)
+[[ $(wc -l <<< "$stranded") -eq 1 ]] || fail "the old prefix is not where it was put: $stranded"
+prefix_remove_copies "$prefix" 2> "$tmp/out"
+[[ $(beside) == ./prefix-test.before-images && $(listing "$prefix.before-images") == "$before" ]] || fail "the old prefix is lost: $(beside)"
+still_mine "$prefix" 'after the failures'
+[[ ! -e $FAKE/has-a-lock ]] || fail 'Darling got a lock'
+echo 'failures ok'
 
-echo ui3 > "$apple/ui.sig"; rm "$prefix/.sugarplum-prefix"
-if aqua_prefix_ensure base "$prefix" 2>/dev/null; then fail 'touched an unstamped prefix'; fi
-[[ $(aqua_prefix_status base "$prefix" || true) == unstamped ]] || fail 'unstamped status'
-rm -rf "$prefix"
-# Resources from before GenerationalStorage was among them.
-mv "$apple/ui/$storage" "$tmp/storage"
-if out=$(aqua_prefix_ensure base "$prefix" 2>&1); then fail 'a prefix without GenerationalStorage was accepted'; fi
-[[ $out == *'have no GenerationalStorage.framework'* && ! -e $prefix ]] || fail "without GenerationalStorage: $out"
-mv "$tmp/storage" "$apple/ui/$storage"
-echo wrong > "$o/usr/lib/libdarling_crash_trace.dylib"
-chmod 000 "$o/usr/lib/libdarling_crash_trace.dylib"
-if aqua_prefix_ensure base "$prefix" 2>/dev/null; then fail 'a failed assembly was accepted'; fi
-chmod 644 "$o/usr/lib/libdarling_crash_trace.dylib"
-[[ ! -e $prefix && -z $(ls -d "$work"/prefix-test.* 2>/dev/null) ]] || fail 'failed assembly left files'
-finder_overlays=$(aqua_prefix_overlays finder | cut -d'|' -f2 | xargs)
-[[ $finder_overlays == "$(aqua_prefix_overlays base | cut -d'|' -f2 | xargs)" ]] || fail "the overlays of the finder layer: $finder_overlays"
-# Not grep -q, which stops reading at the match and so fails the pipeline.
-aqua_prefix_overlays finder | grep '/finder-overlay/libsystem_eligibility.dylib|usr/lib/system/libsystem_eligibility.dylib|' > /dev/null || fail 'the finder layer lacks the Finder variant of libsystem_eligibility'
-
-# A caller's hook stands in for all of it, and its failure counts.
-other_system() { echo "hook $*"; [[ $1 != */bad ]]; }
-[[ $(aqua_prefix_ensure_hook=other_system; aqua_prefix_ensure base /p/one) == 'hook /p/one' ]] || fail 'the hook is not called with the prefix'
-if (aqua_prefix_ensure_hook=other_system; aqua_prefix_ensure base /p/bad) > /dev/null; then fail 'a hook that fails passes'; fi
+# --- 5. refusals ------------------------------------------------------------------------------------------------------
+refused() { [[ $status != 0 && $(listing "$prefix") == "$before" ]] && grep -qF "$2" "$tmp/out" || fail "$1: status $status"; } # WHAT WORDS
+busy() { # COMMAND...: while a session runs
+    local session
+    mkdir -p "$work/session"
+    sleep 30 &
+    session=$!
+    echo "$session" > "$work/session/windowserver.pid"
+    "$@"
+    kill "$session"
+    aside "$work/session/windowserver.pid"
+}
+before=$(listing "$prefix")
+busy ensure
+((status == 0)) || fail 'a session does not matter to a prefix that is ready'
+# Darling has the prefix then, and it is not looked at.
+put old "$prefix/usr/lib/dyld"
+: > "$FAKE/calls"
+busy ensure
+[[ $status == 0 && -e $prefix/usr/lib/dyld && ! -s $FAKE/calls && ! -s $tmp/out ]] || fail "the prefix of a session that runs was touched: status $status"
+ensure
+[[ $status == 0 && ! -e $prefix/usr/lib/dyld ]] || fail 'the file after the session'
+before=$(listing "$prefix")
+update 4
+busy ensure
+refused 'an update during a session' 'a Sugarplum session is running'
+ensure
+((status == 0)) || fail 'the update after the session'
+fresh_old
+busy ensure
+refused 'an old prefix during a session' 'a Sugarplum session is running'
+aside "$prefix/.sugarplum-prefix"
+before=$(listing "$prefix")
+ensure
+refused 'a folder of unknown origin' 'was not made by prefix.sh'
+[[ $(state_of) == unknown ]] || fail 'the state of a folder of unknown origin'
+echo 'version 2' > "$prefix/.sugarplum-image-prefix"
+before=$(listing "$prefix")
+ensure
+refused 'a prefix of a later version' 'was made by another version of Sugarplum'
 # Only an absolute path to a folder with a name for a prefix is one.
 ln -s "$prefix" "$work/prefix-link"
 for bad in prefix-relative /etc "$work/session" "$work/prefix-link"; do
-    if out=$(aqua_prefix_ensure base "$bad" 2>&1) || [[ $out != *'refusing prefix path'* ]]; then fail "the path $bad: $out"; fi
+    if out=$(prefix_ensure "$bad" 2>&1) || [[ $out != *'refusing prefix path'* ]]; then fail "the path $bad: $out"; fi
 done
+aside "$current"
+ensure
+refused 'no image' 'does not lead to a system image'
+echo 'refusals ok'
 
-# A prefix of version 2 has two files at SkyLight's path, and its layer can have a name that is gone. It is built again
-# without them, not refreshed.
-old=$work/prefix-old
-for layer in base apple-skylight; do
-    rm -rf "$old"
-    aqua_prefix_ensure base "$old" 2>/dev/null
-    mkdir -p "$old/$sky"
-    echo old | tee "$old/$sky/SkyLight" > "$old/$sky/SkyLightStock"
-    sed -i.bak "s/^layer=.*/layer=$layer version=2/" "$old/.sugarplum-prefix"
-    aqua_prefix_ensure base "$old" 2>/dev/null || fail "a prefix of version 2 with the layer $layer is not built again"
-    [[ ! -e $old/$sky && -s $old/$tracer && $(aqua_prefix_status base "$old") == ok ]] || fail "a prefix of version 2 with the layer $layer kept its files"
-done
-# In a current one such a file is an error, and so is a Darling without its stock SkyLight.
-mkdir -p "$old/$sky"
-echo other > "$old/$sky/SkyLight"
-if aqua_prefix_ensure base "$old" 2>/dev/null; then fail "a prefix with a file at the path of SkyLight passed"; fi
-rm -r "${old:?}/$sky"
-aqua_prefix_ensure base "$old" 2>/dev/null || fail 'a good prefix does not pass'
-rm "$tmp/darling/$sky/SkyLight"
-if aqua_prefix_ensure base "$old" 2>/dev/null; then fail "a Darling without its stock SkyLight passed"; fi
-
+# --- the installer's files --------------------------------------------------------------------------------------------
+storage=System/Library/PrivateFrameworks/GenerationalStorage.framework
 # The folders of the frameworks: what is on disk beside the cache, without the daemons in Support.
 eval "$(sed -n '/^framework_pattern() {/,/^}/p' "$here/../tools/extract-bootstrap-media.sh")"
 wanted=("$storage"/{Resources,Versions/Current,Versions/A/Resources/Info.plist})
@@ -290,4 +439,4 @@ if [[ -x $clt/install_name_tool ]]; then
     mkdir -p "$media/$libraries/3425AMD"
     if prepared "$media" "$tmp/tree"; then fail 'OpenCL files without the client were accepted'; fi
 fi
-echo 'prefix assembler tests passed'
+echo 'prefix: ok'

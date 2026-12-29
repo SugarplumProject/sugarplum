@@ -6,14 +6,12 @@ probe=$(mktemp -d)
 logs=$probe
 stage=$probe/stage
 trap 'rm -rf "$probe"' EXIT
-# The runners and what they share with the session, as they are staged.
-mkdir -p "$stage/payload"
+payload=$probe/payload
+export SUGARPLUM_RUNTIME_PAYLOAD=$payload
+mkdir -p "$stage" "$payload"
 ln -s "$here"/sugarplum-vm-* "$stage/"
-ln -s "$here/../../runtime" "$stage/payload/runtime"
-ln -s "$here/../../config/cache-allowlists" "$stage/payload/images"
-HOME=$probe
-# shellcheck source=harness/tests/sugarplum-vm-runtime.sh
-source "$stage/sugarplum-vm-runtime.sh"
+ln -s "$here/../../runtime" "$payload/runtime"
+ln -s "$here/../../config/cache-allowlists" "$payload/images"
 # shellcheck source=harness/sugarplum-vm-lifecycle.sh
 source "$stage/sugarplum-vm-lifecycle.sh"
 dock_pid=85

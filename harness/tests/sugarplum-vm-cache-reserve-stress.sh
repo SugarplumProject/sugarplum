@@ -13,22 +13,19 @@ work=$HOME/sugarplum-work
 stage=${stage:-$work/stage}
 # shellcheck source=harness/tests/sugarplum-vm-runtime.sh
 source "$stage/sugarplum-vm-runtime.sh"
-export DPREFIX=${DPREFIX:-$work/prefix-calculator-vm}
-# shellcheck source=runtime/prefix.sh
-source "$payload/runtime/prefix.sh"
-aqua_prefix_ensure base "$DPREFIX"
-stock=/usr/local/libexec/darling/usr/lib/dyld
+stock=$SUGARPLUM_RUNTIME_DARLING_ROOT/usr/lib/dyld
 log=$work/logs/cache-reserve-$label-$(date +%Y%m%d-%H%M%S).log
 mkdir -p "$work/logs"
+harness_prefix cache-reserve > "$log" 2>&1 || { cat "$log"; exit 1; }
+cat "$log"
 prior=$(stat -c '%y' "$stock")
-timeout -k 2 10 darling shutdown </dev/null >/dev/null 2>&1 || true
-echo "mldr sha256: $(sha256sum /usr/local/libexec/darling/usr/libexec/darling/mldr | cut -d' ' -f1)" | tee "$log"
+echo "mldr sha256: $(sha256sum "$SUGARPLUM_RUNTIME_DARLING_ROOT/usr/libexec/darling/mldr" | cut -d' ' -f1)" | tee -a "$log"
 # shellcheck disable=SC2016 # expanded inside Darling's bash
 timeout -k 5 1800 darling shell /bin/bash -c '
     for ((i = 1; i <= '"$count"'; i++)); do
         echo "ITER $i"
         /usr/bin/env DYLD_SHARED_REGION=private \
-            DYLD_SHARED_CACHE_DIR=/Volumes/SystemRoot'"$work"'/media/dyld \
+            DYLD_SHARED_CACHE_DIR=/Volumes/SystemRoot'"$SUGARPLUM_RUNTIME_APPLE"'/dyld \
             DARLING_DYLD_CACHE_PROBE_IMAGE=/System/Library/Frameworks/AppKit.framework/Versions/C/AppKit \
             /bin/echo ok 2>&1 || echo "EXIT $?"
     done' </dev/null >> "$log" 2>&1 || echo "darling shell exited with $?" | tee -a "$log"

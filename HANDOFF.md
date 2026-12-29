@@ -28,11 +28,11 @@ Runtime keys use `SUGARPLUM_*` / `DARLING_*` per [ENVIRONMENT_VARIABLES.md](docs
 ## Active runtime workflow
 
 - The development workspace is `~/sugarplum-work`. Staging migrates the previous workspace and leaves a symlink for absolute paths stored in existing prefixes.
-- On a new VM run `just vm-bootstrap` first (`--check` to see what is pending). Every runner assembles its own prefix on first use (see [Prefix layers](harness/README.md)); the SDDM session is installed in `/opt/sugarplum`, and each user's prefix is `~/.local/share/sugarplum/prefix` with the `finder` layer, made at the login ([`runtime/`](runtime/README.md)). Native controls use `~/sugarplum-work/bin/sugarplum-windowserver`. The bootstrap also makes SDDM log the user in to KDE at boot; KDE is then on tty2, and the DRM runners find its VT themselves.
+- On a new VM run `just vm-bootstrap` first (`--check` to see what is pending). Every `just vm-test` mode and `just deploy` install the current tree in `/opt/sugarplum`: our files, and a read-only [system image](runtime/README.md#the-system-image) with Darling and Big Sur's files. A prefix has only what a user and the running system write. Each runner has its own in `~/sugarplum-work`, and each user's is `~/.local/share/sugarplum/prefix`. The bootstrap also makes SDDM log the user in to KDE at boot; KDE is then on tty2, and the DRM runners find its VT themselves.
 - `just vm-test` first builds and copies to the VM whatever differs from the working tree, compositor included, and the run fails if it did not use exactly those files ([how](harness/README.md#current-binaries)). Do not copy binaries by hand. Each run ends its check with a `BINARIES` line and saves `binaries.txt` in its logs; quote that line with a result.
 - Runtime logs and screenshots are kept locally in gitignored `logs/vm/` (and build logs in `logs/build/`).
 - Keep the [verified cache selection](config/cache-allowlists/calculator-boundary-selection.txt), [patched dyld](https://github.com/SugarplumProject/darling-dyld/tree/cache-probe), [overlays](https://github.com/SugarplumProject/compat/blob/main/README.md), and Apple UI and ICU/ATS resources together in the isolated runtime setup.
-- The `base` layer installs our dyld with its `libdyld`, and `iokitd` from the Darling archive as `usr/sbin/iokitd` in each prefix; keep stock `/usr/local/libexec/darling` unchanged.
+- Our dyld with its `libdyld` takes the place of Darling's in the image. Never change a finished image, or the Darling of older working trees in `/usr/local/libexec/darling`.
 
 ## Common commands
 
@@ -40,7 +40,7 @@ Run `just` from the repository root for the [recipe list](Justfile):
 - `just check` — runs `cargo fmt --check`, `cargo clippy`, `cargo test` and `cargo doc` for macOS crates, and the Cargo manifest and Markdown link checks.
 - `just build-windowserver` — cross-compiles `sugarplum-windowserver` to `dist/windowserver/sugarplum-windowserver`.
 - `just build-windowserver --check` — Linux Clippy and rustdoc, plus test binaries in `dist/windowserver/tests/` to run on the VM. `just check` cannot build the compositor, so run this after changing it.
-- `just build-darling` — cross-builds Darling via `scripts/cross-build-darling.sh`.
+- `just build-darling` — cross-builds Darling for the system image via `scripts/cross-build-darling.sh`.
 - `just build-overlays` — builds the overlay libraries into `dist/overlays/`, the readback library and the Mach relay into `dist/mach-o/`, and the test programs into `dist/probes/`.
 - `just extract-media --media InstallAssistant.pkg` — extracts Big Sur `20G1443` media into `media/20G1443/`.
 - `just deploy` — makes the VM's files current, then installs the SDDM session from them for every user of the VM. The next login updates the user's prefix.
@@ -51,8 +51,8 @@ Run `just` from the repository root for the [recipe list](Justfile):
 
 ## Build and packaging
 
-- Darling cross-build archive: `dist/darling-9898db4b29af-x86_64-debian13.tar.zst` (~173 MB, 66,785 entries rooted at `usr/local`, built December 27 from [our forks](docs/DARLING_FORKS.md), sha256 `eb637b7f4a5aab024c12730109d0b864a4a279f283b4bf46ca25631ff475cbc8`). Builds are not byte-reproducible, and the first configure of a build folder leaves unused `/work/build` search paths in the libraries that a later one does not.
-- OrbStack reuses the existing source, build, and ccache volumes `aqua4darling-src`, `aqua4darling-build`, and `aqua4darling-ccache`.
+- Darling cross-build archive: `dist/darling-9898db4b29af-x86_64-debian13-opt-sugarplum-current.tar.zst` (~173 MB, rooted at `opt/sugarplum/current`, built December 28 from [our forks](docs/DARLING_FORKS.md), sha256 `efae75376ff3e36b3fc6d81b49d33d78319287cbe0511f30f6600460fe165d97`). Builds are not byte-reproducible, and the first configure of a build folder leaves unused `/work/build` search paths in the libraries that a later one does not.
+- OrbStack reuses the source, build and ccache volumes `aqua4darling-src`, `aqua4darling-build-opt-sugarplum-current` and `aqua4darling-ccache`. `just build-dyld-probe` still reads `aqua4darling-build`, from a build without `--prefix`.
 
 ## Extracted Big Sur media
 

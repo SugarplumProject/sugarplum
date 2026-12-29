@@ -1,23 +1,20 @@
 #!/usr/bin/env bash
-# Check protected-page service prerequisites with the Finder prefix and cache list.
+# Check protected-page service prerequisites in prefix-finder with Finder's cache list.
 set -euo pipefail
 umask 077
 work=$HOME/sugarplum-work
 stage=$work/stage
 # shellcheck source=harness/tests/sugarplum-vm-runtime.sh
 source "$stage/sugarplum-vm-runtime.sh"
-export DPREFIX=$work/prefix-finder-diag
-# shellcheck source=runtime/prefix.sh
-source "$payload/runtime/prefix.sh"
-aqua_prefix_ensure finder "$DPREFIX"
 test -x "$stage/finder-services-probe"
 images=/System/Library/Frameworks/AppKit.framework/Versions/C/AppKit:/System/Library/PrivateFrameworks/RemoteViewServices.framework/Versions/A/RemoteViewServices
 images+=:$(paste -sd: "$payload/images/calculator-boundary-selection.txt")
 images+=:$(paste -sd: "$payload/images/finder-images.txt")
-stock=/usr/local/libexec/darling/usr/lib/dyld
+stock=$SUGARPLUM_RUNTIME_DARLING_ROOT/usr/lib/dyld
 before=$(stat -c %y "$stock")
 log=$(mktemp "$work/logs/finder-services-$(date +%Y%m%d-%H%M%S).XXXXXX")
 echo "LOG=$log"
+harness_prefix finder > "$log" 2>&1 || { cat "$log"; exit 1; }
 cleanup() {
     rc=$?
     timeout -k 2 10 darling shutdown </dev/null >> "$log" 2>&1 || rc=1
@@ -29,7 +26,7 @@ cleanup() {
 trap cleanup EXIT
 timeout -k 3 25 darling shell uname -a </dev/null >> "$log" 2>&1
 timeout -k 2 30 darling shell /usr/bin/env DYLD_SHARED_REGION=private \
-    "DYLD_SHARED_CACHE_DIR=/Volumes/SystemRoot$work/media/dyld" \
+    "DYLD_SHARED_CACHE_DIR=/Volumes/SystemRoot$SUGARPLUM_RUNTIME_APPLE/dyld" \
     "DARLING_DYLD_CACHE_PROBE_IMAGE=$images" OBJC_DISABLE_PREOPTIMIZATION=YES \
     "/Volumes/SystemRoot$stage/finder-services-probe" </dev/null >> "$log" 2>&1
 grep '^service=' "$log"

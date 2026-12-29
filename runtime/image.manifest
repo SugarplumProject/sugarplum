@@ -1,0 +1,140 @@
+# What is in a system image. image.py makes one from this, and nothing gets into an image that is not named here.
+#
+# A line has a kind, its words, and options as NAME=VALUE. A later line wins over an earlier one at the same place.
+# SOURCE is a file or folder of the payload (payload:NAME) or of Apple's (apple:NAME), see paths.sh. PATH is where it goes. With a
+# slash in front it is one that the apps see, which is in libexec/darling in the image, and else one in the image itself.
+#   archive SOURCE PREFIX       all that is in the archive, without PREFIX, which every name in it has to start with
+#   tree SOURCE PATH            all that is in a folder of Apple's. Its signature is in SOURCE.sig, if there is one
+#   overlay SOURCE PATH         every file in a folder of ours, which has nothing but files
+#   file SOURCE PATH MODE       one file. `thin` takes the Intel part of a universal one, and sha256= is the hash that the result
+#                               has to have
+#   job SOURCE PATH             a launchd job, made from another one. SOURCE can be darling:PATH here, a job in the archive. Its label
+#                               has to be label=, and it has to run was=. It gets the program and arguments run=, writes its output
+#                               to log=, and loses the keys remove=, which have to be there: KEY, FOLDER/KEY or KEY=VALUE. Lists have commas
+#   link TARGET PATH            a link
+#   folder PATH                 a folder, in the place of what is there
+#   frameworks                  the links Versions/Current and Resources of the frameworks that the lines before brought without them
+#   mode MODE PATH              another mode for what is there already
+#   capability NAME PATH        a Linux capability for it
+#   require PATH                fails if there is no such file in the end, or if it is empty. sha256= is the hash that it has to have,
+#                               and from= the SOURCE that it has to be from
+# Files are 0644, or 0755 if they can be run, and folders 0755. All belong to root. No other setuid or setgid bit gets in than those
+# named here.
+
+# --- Darling --------------------------------------------------------------------------------------------------------
+archive payload:darling/darling.tar.zst opt/sugarplum/current/
+# The launcher starts Darling's server and mounts the prefix as root.
+mode 4755 bin/darling
+capability cap_sys_admin+ep /usr/sbin/fseventsd
+
+# --- Big Sur's resources --------------------------------------------------------------------------------------------
+# Fonts, ColorSync, keyboard layouts, SystemAppearance, ICU 66 and the frameworks' resources, and what OpenCL needs beside the cache to
+# compile for the CPU in the app.
+tree apple:ui /
+tree apple:opencl /
+# Finder.app and Dock.app.
+tree apple:core /System/Library/CoreServices
+# CoreTypes, IconServices, IconFoundation and CoreGlyphs.
+tree apple:finder-icons /
+frameworks
+tree apple:apps/Calculator.app /System/Applications/Calculator.app
+tree apple:apps/TextEdit.app /System/Applications/TextEdit.app
+mode 0755 /System/Applications/Calculator.app/Contents/MacOS/Calculator
+mode 0755 /System/Applications/TextEdit.app/Contents/MacOS/TextEdit
+
+# Finder needs these links to the root. Darling has a link at Data, which leads nowhere from in here. The names are those that Darling or
+# a prefix has.
+folder /System/Volumes/Data
+link ../../../Applications /System/Volumes/Data/Applications
+link ../../../Library /System/Volumes/Data/Library
+link ../../../System /System/Volumes/Data/System
+link ../../../Users /System/Volumes/Data/Users
+link ../../../Volumes /System/Volumes/Data/Volumes
+link ../../../bin /System/Volumes/Data/bin
+link ../../../dev /System/Volumes/Data/dev
+link ../../../etc /System/Volumes/Data/etc
+link ../../../private /System/Volumes/Data/private
+link ../../../proc /System/Volumes/Data/proc
+link ../../../sbin /System/Volumes/Data/sbin
+link ../../../tmp /System/Volumes/Data/tmp
+link ../../../usr /System/Volumes/Data/usr
+link ../../../var /System/Volumes/Data/var
+
+# --- our libraries --------------------------------------------------------------------------------------------------
+# What every app runs with, SystemVersion.plist, and the files that no loader accepts, for libraries that must look absent
+# (compat/src/absent-libraries.txt).
+overlay payload:overlays /
+# The variant for Finder.
+file payload:finder-overlay/libsystem_eligibility.dylib /usr/lib/system/libsystem_eligibility.dylib 0755
+# Darling's dyld, but with Big Sur's cache.
+file payload:darling/dyld-cache-probe /usr/lib/dyld 0755
+file payload:darling/libdyld-cache-probe.dylib /usr/lib/system/libdyld.dylib 0755
+
+# --- Apple's daemons ------------------------------------------------------------------------------------------------
+# launchd drops the image list (about 20 KB) from both a job's environment and its arguments. So each job starts a wrapper, which exports
+# the list and execs the daemon under the same pid.
+file payload:images/calculator-boundary-selection.txt /usr/share/sugarplum/images/calculator-boundary-selection.txt 0644
+file payload:runtime/image/daemon-environment.sh /usr/local/libexec/sugarplum-daemon-environment.sh 0644
+
+# launchservicesd, with our RunningBoard.
+file apple:daemons/launchservicesd /System/Library/CoreServices/launchservicesd 0755 thin sha256=130d88446c9c62f549bb8ddea2bef13dd40402e80e1ffb5eea62f851ca562833
+file payload:shims/RunningBoard /System/Library/PrivateFrameworks/RunningBoard.framework/Versions/A/RunningBoard 0755
+file payload:shims/libapple-lsd-shim.dylib /usr/local/libexec/libapple-lsd-shim.dylib 0755
+file payload:runtime/image/apple-launchservicesd.sh /usr/local/libexec/apple-launchservicesd.sh 0644
+job darling:/System/Library/LaunchDaemons/com.apple.coreservices.launchservicesd.plist /System/Library/LaunchDaemons/com.apple.coreservices.launchservicesd.plist label=com.apple.coreservices.launchservicesd run=/bin/bash,/usr/local/libexec/apple-launchservicesd.sh log=/var/log/apple-launchservicesd.stderr
+
+# Apps open and save files through filecoordinationd. Darling's own answers in the message format of a later macOS, so Big Sur's
+# Foundation takes it for crashed and an app cannot save. The job leaves out com.apple.ProgressReporting: Finder waited for an answer
+# from it forever.
+file apple:daemons/filecoordinationd /usr/sbin/filecoordinationd 0755 thin sha256=403019c8ad8fbf1fa37198da87efa396c6ef04b6fdabb09062419e3615dea483
+file payload:shims/libapple-filecoordination-shim.dylib /usr/local/libexec/libapple-filecoordination-shim.dylib 0755
+file payload:runtime/image/apple-filecoordination.sh /usr/local/libexec/apple-filecoordination.sh 0644
+job apple:daemons/com.apple.FileCoordination.plist /System/Library/LaunchDaemons/com.apple.FileCoordination.plist label=com.apple.FileCoordination was=/usr/sbin/filecoordinationd run=/bin/bash,/usr/local/libexec/apple-filecoordination.sh log=/var/log/apple-filecoordination.stderr remove=MachServices/com.apple.ProgressReporting
+
+# lsd, which keeps the LaunchServices database. The apps have its library too.
+file apple:daemons/lsd /usr/libexec/lsd 0755 thin sha256=7edf911d454f62118915abd889929affb2b4d4516b26022fadfdaf5ecaac97c9
+file payload:shims/libapple-db-shim.dylib /usr/local/libexec/libapple-db-shim.dylib 0755
+file payload:runtime/image/apple-db.sh /usr/local/libexec/apple-db.sh 0644
+job apple:daemons/com.apple.lsd.plist /System/Library/LaunchDaemons/com.apple.lsd.plist label=com.apple.lsd was=/usr/libexec/lsd,runAsRoot run=/bin/bash,/usr/local/libexec/apple-db.sh log=/var/log/apple-db.stderr
+
+# The icon services. The original store job did not reach the wrapper with _iconservices, so it runs as root, like lsd.
+file apple:daemons/iconservicesd /System/Library/CoreServices/iconservicesd 0755 thin sha256=ca32909b53958f834bd52c0a7901ffb0d517a6166b37eda385ab60741b03fc9f
+file apple:daemons/iconservicesagent /System/Library/CoreServices/iconservicesagent 0755 thin sha256=3a74ed56a5e5ff36b8073e45f454c04d1ab4c13275bcc61c2db4ab4af18dbdc5
+file apple:daemons/system.sb /System/Library/Sandbox/Profiles/system.sb 0644
+file apple:daemons/com.apple.iconservicesd.sb /System/Library/Sandbox/Profiles/com.apple.iconservicesd.sb 0644
+file apple:daemons/com.apple.iconservicesagent.sb /System/Library/Sandbox/Profiles/com.apple.iconservicesagent.sb 0644
+file payload:shims/libapple-icons-shim.dylib /usr/local/libexec/libapple-icons-shim.dylib 0755
+file payload:shims/libapple-icons-cache.dylib /usr/local/libexec/libapple-icons-cache.dylib 0755
+file payload:runtime/image/iconservicesd.sh /usr/local/libexec/iconservicesd.sh 0644
+file payload:runtime/image/iconservicesagent.sh /usr/local/libexec/iconservicesagent.sh 0644
+job apple:daemons/com.apple.iconservices.iconservicesd.plist /System/Library/LaunchDaemons/com.apple.iconservices.iconservicesd.plist label=com.apple.iconservices.iconservicesd was=/System/Library/CoreServices/iconservicesd run=/bin/bash,/usr/local/libexec/iconservicesd.sh,/System/Library/CoreServices/iconservicesd log=/var/log/iconservicesd.stderr remove=UserName=_iconservices
+
+# --- the user's own jobs -------------------------------------------------------------------------------------------
+# These two run as the user, whom a job has to name, and launchd starts none of a user that the prefix does not know. So daemons.sh puts
+# them into each prefix, with the user's name.
+job apple:daemons/com.apple.iconservices.iconservicesagent.plist /usr/share/sugarplum/user-jobs/com.apple.iconservices.iconservicesagent.plist label=com.apple.iconservices.iconservicesagent was=/System/Library/CoreServices/iconservicesagent run=/bin/bash,/usr/local/libexec/iconservicesagent.sh,/System/Library/CoreServices/iconservicesagent log=/var/log/iconservicesagent.stderr
+# Our runningboardd, which starts what is clicked in the Dock.
+file payload:shims/sugarplum-runningboardd /usr/local/libexec/sugarplum-runningboardd 0755
+job darling:/System/Library/LaunchDaemons/com.apple.runningboard.plist /usr/share/sugarplum/user-jobs/com.apple.runningboard.plist label=com.apple.runningboard run=/usr/local/libexec/sugarplum-runningboardd log=/var/log/apple-runningboardd.stderr
+# For the Dock's preferences.
+file payload:shims/libapple-dock-prefs-shim.dylib /usr/local/libexec/libapple-dock-prefs-shim.dylib 0755
+
+# --- the Mach relay ------------------------------------------------------------------------------------------------
+# Its job is of one run, and so in the prefix (relay.sh).
+file payload:bin/sugarplum-mach-relay /usr/local/libexec/sugarplum-mach-relay 0755
+file payload:runtime/image/sugarplum-mach-relay.sh /usr/local/libexec/sugarplum-mach-relay.sh 0644
+
+# --- checks --------------------------------------------------------------------------------------------------------
+# The apps list Apple's SkyLight in the cache. What does not, such as launchservicesd, gets Darling's stock one, only as a link-time
+# dependency of CoreGraphics.
+require /System/Library/PrivateFrameworks/SkyLight.framework/Versions/A/SkyLight from=payload:darling/darling.tar.zst
+require /System/Library/CoreServices/Finder.app/Contents/MacOS/Finder sha256=5d7d0db44dbe733892220377c67e7417ba4b918abde4d347433a0f24badd1e82
+require /System/Library/CoreServices/Dock.app/Contents/MacOS/Dock sha256=daefa8a250c97dbf4e08e0d36a66b67a82669f811a639ad65608b3159f3cc3bd
+# Foundation crashes when an app saves over a file if this framework is missing.
+require /System/Library/PrivateFrameworks/GenerationalStorage.framework/Versions/A/Resources/Info.plist
+require /System/Library/PrivateFrameworks/IconFoundation.framework/Versions/A/Resources/Info.plist
+require /System/Library/PrivateFrameworks/IconServices.framework/Versions/A/Resources/Info.plist
+require /System/Library/CoreServices/CoreTypes.bundle/Contents/Info.plist
+require /System/Library/CoreServices/CoreTypes.bundle/Contents/Resources/GenericFolderIcon.icns
+require /System/Library/CoreServices/CoreGlyphs.bundle/Contents/Resources/Assets.car
+require /System/Library/CoreServices/CoreGlyphsPrivate.bundle/Contents/Resources/Assets.car

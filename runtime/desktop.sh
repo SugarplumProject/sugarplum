@@ -17,17 +17,16 @@ for ((i=0; i<150; i++)); do
     sleep .2
 done
 test -S "$sock"
-test -s "$DPREFIX/usr/local/libexec/sugarplum-runningboardd"
+test -s "$DPREFIX/System/Library/LaunchDaemons/com.apple.runningboard.plist"
 dsmos_key=$(< "$SUGARPLUM_RUNTIME_KEY")
 test "${#dsmos_key}" = 64
 # shellcheck source=runtime/relay.sh
 source "${BASH_SOURCE[0]%/*}/relay.sh"
 # shellcheck source=runtime/dock-setup.sh
 source "${BASH_SOURCE[0]%/*}/dock-setup.sh"
-# The apps' layout, and the relay with launchservicesd's images. launchd loads the relay's job as
-# Darling boots, and it connects to the compositor then.
+# The apps' layout, and the relay. launchd loads the relay's job as Darling boots, and it connects to the compositor then.
 apple_skylight_keyboard_layout "$keyboard_layout"
-relay_install "$DPREFIX" "$sock" "$logs/mach-relay.log" "$(paste -sd: "$images/calculator-boundary-selection.txt")"
+relay_install "$DPREFIX" "$sock" "$logs/mach-relay.log"
 timeout -k 3 25 darling shell uname -a </dev/null
 version=/System/Library/CoreServices/SystemVersion.plist
 timeout -k 2 10 darling shell /bin/cp -f "/Volumes/SystemRoot$SUGARPLUM_RUNTIME_PAYLOAD/overlays$version" "$version" </dev/null

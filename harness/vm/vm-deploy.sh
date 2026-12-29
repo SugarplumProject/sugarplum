@@ -2,7 +2,7 @@
 # Deploys the current working tree to the VM's sugarplum SDDM session (`just deploy`): makes the VM's files current
 # (vm-current.sh: builds, then copies what differs to ~/sugarplum-work), then has runtime/install.sh install them for every user
 # of the VM, in /opt/sugarplum and with the session files, under the VM's lock (vm-lock.sh). Refuses while anybody has a session.
-# The next login updates the user's prefix. Does not rebuild Darling.
+# Does not rebuild Darling.
 set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
 # shellcheck source=vm-env.sh
@@ -23,6 +23,6 @@ no_session() { "$here/vm-ssh.sh" "$idle" || exit 1; }
 vm_make_current 'just deploy' no_session
 vm_run_locked 'set -e
 cd ~/sugarplum-work
-bash stage/sugarplum-vm-sddm-session.sh install
+bash stage/sugarplum-vm-install.sh
 cd /opt/sugarplum/payload
 sha256sum bin/* overlays/usr/lib/libsugarplum-layer-readback.dylib'

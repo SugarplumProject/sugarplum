@@ -1,10 +1,10 @@
 #!/usr/bin/env bash
 # Sourced by vm-current.sh: ssh and scp wrappers, and what vm-bootstrap.sh puts a Big Sur media tree on the Debian VM with:
-# prepare_opencl, which changes the OpenCL tree for the prefixes, and stage_tree, which copies a tree under a content signature
+# prepare_opencl, which changes the OpenCL tree for the system image, and stage_tree, which copies a tree under a content signature
 # (harness/tools/tree-sig.py). Needs $here (harness/vm), $root (the repository), log and die, and vm-env.sh sourced with the VM
 # selected. Sets no shell options.
 # stage_tree compares the VM's signature with the source's and copies only when they differ. It writes the signature to
-# DEST.sig, which runtime/prefix.sh reads for a prefix's stamp.
+# DEST.sig, which runtime/image.py takes for what is in the tree.
 # shellcheck disable=SC2154
 
 # vmx never reads the caller's stdin (inside `while read` loops ssh would eat it); vmx_in forwards stdin.
@@ -17,7 +17,7 @@ tree_sig() { python3 -I "$root/harness/tools/tree-sig.py" "$1"; }
 # Remote signature of a directory under the VM home, computed by the same script (sent over stdin).
 vm_tree_sig() { vmx_in "python3 -I - $(printf %q "$1")" < "$root/harness/tools/tree-sig.py" || true; }
 
-# prepare_opencl MEDIA TREE: the extracted OpenCL files as the prefixes need them. OpenGL's client opens its variant without a
+# prepare_opencl MEDIA TREE: the extracted OpenCL files as the system image needs them. OpenGL's client opens its variant without a
 # daemon as Libraries/libCoreVMClient.mono.dylib, which Big Sur does not ship: this puts the one for LLVM 3.2 there. (The one in
 # 3600 needs a newer LLVM than OpenCL's Vectorizer.dylib, and crashes in it.) That one links an LLVM of its own in 3425AMD. It
 # gets the LLVM that the rest of OpenCL uses, which has the same version and all it needs, so that the app loads only one.

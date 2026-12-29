@@ -3,8 +3,7 @@
 # apps, for the user who runs this. Those apps are on Apple's SkyLight: the Mach relay has to run before the first one starts.
 # The caller supplies DPREFIX, logs and sock. dock_magnify=1 gives a Dock that magnifies its tiles.
 # Calculator's logs are in $logs/calculator. RunningBoard appends to app.log, so a second Calculator of the same session is in
-# there too. The prefix has the LaunchServices database, so the apps also get its library, as database_setup in apps.sh gives it
-# to the others.
+# there too.
 # shellcheck disable=SC2154
 # shellcheck source=runtime/apps.sh
 source "${BASH_SOURCE[0]%/*}/apps.sh"
@@ -54,7 +53,7 @@ DYLD_SHARED_REGION=private
 DYLD_SHARED_CACHE_DIR=/Volumes/SystemRoot$SUGARPLUM_RUNTIME_APPLE/dyld
 DARLING_DYLD_CACHE_PROBE_IMAGE=$calc:$apple_skylight
 OBJC_DISABLE_PREOPTIMIZATION=YES
-DYLD_INSERT_LIBRARIES=/usr/lib/libdarling_crash_trace.dylib:/usr/lib/libaqua-app-metadata-test.dylib:/usr/local/libexec/libapple-db-shim.dylib$readback_inserts
+DYLD_INSERT_LIBRARIES=/usr/lib/libdarling_crash_trace.dylib:/usr/lib/libaqua-app-metadata-test.dylib$db_inserts$readback_inserts
 EOF
 if ((${#os_log_env[@]})); then printf '%s\n' "${os_log_env[@]}" >> "$DPREFIX/var/db/sugarplum-runningboard.env"; fi
 chmod 644 "$DPREFIX/var/db/sugarplum-runningboard.env"
