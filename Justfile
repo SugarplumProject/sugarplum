@@ -32,6 +32,7 @@ check-here: check-commit (_checked-out "rust" "skylight-protocol")
         'bash harness/tests/test-prepare.sh' \
         'bash harness/tests/test-install.sh' \
         'bash harness/tests/test-image.sh' \
+        'bash harness/tests/test-image-builder.sh' \
         'bash harness/tests/test-relay-harness.sh' \
         'bash harness/tests/test-runtime.sh' \
         'bash scripts/test-darling-sources.sh' \
