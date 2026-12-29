@@ -1,20 +1,18 @@
 #!/usr/bin/env bash
 # Goal 27, step 2: Apple's own SkyLight connects to sugarplum-windowserver through the Mach relay.
 # Runs on the VM from ~/sugarplum-work/stage (`just vm-test mach-relay`).
-#  - the prefix ~/sugarplum-work/prefix-mach-relay has the base layer, and `dlopen(.../SkyLight)` gets Big Sur's SkyLight from the
-#    shared cache. The runtime settings are those of
-#    the Calculator runners (private shared region, the Calculator image list, the crash tracer) plus $apple_skylight of
-#    sugarplum-vm-apple-skylight.sh in the image list: SkyLight and what it needs that list lacks;
-#  - a LaunchDaemon plist runs stage/payload/bin/sugarplum-mach-relay with MachServices com.apple.windowserver.active (the names in
+#  - it runs in ~/sugarplum-work/prefix-relay, and `dlopen(.../SkyLight)` gets Big Sur's SkyLight from the shared cache. The
+#    runtime settings are those of the Calculator runners (private shared region, the Calculator image list, the crash tracer)
+#    plus $apple_skylight of sugarplum-vm-apple-skylight.sh in the image list: SkyLight and what it needs that list lacks;
+#  - a LaunchDaemon plist runs the image's sugarplum-mach-relay with MachServices com.apple.windowserver.active (the names in
 #    SERVICE_NAMES of rust/crates/mach-relay/src/relay.rs; add com.apple.windowserver to both if a run shows the client looks it up);
 #  - sugarplum-windowserver starts as in the other runners (SUGARPLUM_HARNESS_BACKEND=drm: vt8 under seatd, with the VT
 #    restored by sugarplum-vm-vt.sh on every exit path);
 #  - stage/skylight-client-probe runs under Darling and prints `PROBE cid=` / `PROBE pid` / `RESULT PASS|FAIL`.
 # Checks: the probe passed; the compositor logged a `Mach connection` line with the probe's own cid and pid (the
 # `PROBE cid=` and `expected=` values of probe.log); it logged `window released at disconnect` for that same cid and pid
-# after the connection line (any other client's disconnect does not count); the stock
-# /usr/local/libexec/darling/usr/lib/dyld mtime did not change. The checks are the relay_* functions of
-# sugarplum-vm-relay.sh, which harness/tests/test-relay-harness.sh runs offline against doctored logs. harness.log records
+# after the connection line (any other client's disconnect does not count); the mtime of the image's dyld did not change. The
+# checks are the relay_* functions of sugarplum-vm-relay.sh, which harness/tests/test-relay-harness.sh runs offline against doctored logs. harness.log records
 # `THERMAL ... host_thermal=` at the start and the end (the Mac's thermal state, see sugarplum-vm-thermal.sh). The
 # LaunchDaemon plist is removed from the prefix on every exit path. The compositor socket is in a directory made for this
 # run. Prints the sorted list of
@@ -28,21 +26,19 @@ work=$HOME/sugarplum-work
 stage=$work/stage
 # shellcheck source=harness/tests/sugarplum-vm-runtime.sh
 source "$stage/sugarplum-vm-runtime.sh"
-windowserver=${SUGARPLUM_HARNESS_WINDOWSERVER_BIN:-$work/bin/sugarplum-windowserver}
-stock=/usr/local/libexec/darling/usr/lib/dyld
+windowserver=$SUGARPLUM_HARNESS_WINDOWSERVER_BIN
+stock=$SUGARPLUM_RUNTIME_DARLING_ROOT/usr/lib/dyld
 logs=$(mktemp -d "$work/logs/mach-relay-$(date +%Y%m%d-%H%M%S).XXXXXX")
 run=$(mktemp -d /tmp/sugarplum-mach-relay.XXXXXX)
 sock=$run/windowserver.sock
 hold_ms=3000
 export SUDO_ASKPASS=$stage/vm-askpass.sh
-export DPREFIX=$work/prefix-mach-relay
+export DPREFIX=$work/prefix-relay
 echo "LOGS=$logs"
 exec > >(tee "$logs/harness.log") 2>&1
 
 # shellcheck source=harness/tests/sugarplum-vm-backend.sh
 source "$stage/sugarplum-vm-backend.sh"
-# shellcheck source=runtime/prefix.sh
-source "$payload/runtime/prefix.sh"
 # shellcheck source=harness/tests/sugarplum-vm-relay.sh
 source "$stage/sugarplum-vm-relay.sh"
 # shellcheck source=harness/tests/sugarplum-vm-apple-skylight.sh
@@ -83,14 +79,10 @@ trap 'exit 129' HUP
 trap 'exit 130' INT
 trap 'exit 143' TERM
 
-for file in payload/bin/sugarplum-mach-relay skylight-client-probe; do
-    [[ -s $stage/$file ]] || { echo "Missing $file. Run it through just vm-test." >&2; exit 1; }
-done
-[[ -x $windowserver ]] || { echo "Missing $windowserver. Run it through just vm-test." >&2; exit 1; }
+[[ -s $stage/skylight-client-probe ]] || { echo 'Missing skylight-client-probe. Run it through just vm-test.' >&2; exit 1; }
 thermal_note start
 sudo -A -v
-aqua_prefix_ensure base "$DPREFIX"
-timeout -k 2 10 darling shutdown </dev/null >/dev/null 2>&1 || true
+harness_prefix relay
 
 # The relay job. The environment points it at the compositor's socket and a log file in this run's directory.
 relay_install "$DPREFIX" "$sock" "$logs/mach-relay.log"
@@ -126,7 +118,7 @@ aqua_check_binaries "$ws_pid" "$DPREFIX"
 # Apple's SkyLight, from the Big Sur cache.
 images=$(paste -sd: "$payload/images/calculator-boundary-selection.txt"):$apple_skylight
 probe_rc=0
-timeout -k 5 150 darling shell /usr/bin/env DYLD_SHARED_REGION=private "DYLD_SHARED_CACHE_DIR=/Volumes/SystemRoot$work/media/dyld" \
+timeout -k 5 150 darling shell /usr/bin/env DYLD_SHARED_REGION=private "DYLD_SHARED_CACHE_DIR=/Volumes/SystemRoot$SUGARPLUM_RUNTIME_APPLE/dyld" \
     "DARLING_DYLD_CACHE_PROBE_IMAGE=$images" OBJC_DISABLE_PREOPTIMIZATION=YES \
     DYLD_INSERT_LIBRARIES=/usr/lib/libdarling_crash_trace.dylib \
     /usr/local/bin/skylight-client-probe --hold-ms "$hold_ms" </dev/null > "$logs/probe.log" 2>&1 || probe_rc=$?

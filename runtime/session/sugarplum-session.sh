@@ -176,7 +176,7 @@ if [[ $rc == 0 ]]; then rc=$shutdown_rc; fi
     # shellcheck source=/dev/null
     source "$runtime/relay.sh" || exit 1
     if [[ -f $DPREFIX$relay_errlog ]]; then cp -f "$DPREFIX$relay_errlog" "$logdir/relay-launchd.log"; fi
-    relay_uninstall "$DPREFIX"
+    relay_remove "$DPREFIX"
 ) >> "$log" 2>&1
 slog "cleanup: Mach relay removal status=$?"
 rm -f "$sock" "$pidfile"

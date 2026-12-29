@@ -1,28 +1,27 @@
 #!/usr/bin/env bash
 # Sourced by the VM runners that start a compositor or a probe: proves which binaries of ours a run used.
-# aqua_check_binaries COMPOSITOR_PID PREFIX [INSTALLED]
-#                                             call it once the compositor is up and everything is installed in the prefix,
-#                                             before the first app. Either of the first two may be empty. INSTALLED is
-#                                             /opt/sugarplum for a run of the login session, which uses what is there.
-# `just vm-test` stages ~/sugarplum-work/stage/manifest.sha256, the hashes of the files built from the working tree, and passes
-# its hash in SUGARPLUM_HARNESS_MANIFEST. The function checks that
-#   - the manifest is that one, and every file it lists is as it says;
-#   - the running compositor (/proc/PID/exe, not the file on disk) is the listed one;
-#   - every file of ours in the prefix is a listed one: a copy an earlier run left there fails. So does a prefix without any, which
-#     is the wrong one or cannot be read. With an image they can all be in that;
-#   - for the login session, that INSTALLED has the files that are staged for it, no other and none less, in its payload and for
-#     Apple's daemons, and that the running compositor is the one in there. Of the listed files that are staged it then looks
-#     only at those in stage/, since it needs none of the others, so that it can run from a copy of stage/ alone.
-# It prints a `BINARY OK|STALE sha256 path` line for the compositor and each file in the prefix, any `NOT THE CURRENT TREE`
+# aqua_check_binaries COMPOSITOR_PID PREFIX   call it once the compositor is up and everything is installed in the prefix, before the
+#                                             first app. Either may be empty
+# `just vm-test` stages ~/sugarplum-work/stage/manifest.sha256, the hashes of the files built from the working tree, installs them, and
+# passes the manifest's hash in SUGARPLUM_HARNESS_MANIFEST. The function checks that
+#   - the manifest is that one, and every file it lists in stage/ is as it says;
+#   - /opt/sugarplum has the files that are staged for it, no other and none less, in its payload and for Apple's daemons;
+#   - the system image in use is the payload's, was made from these files and from a Darling of the pinned commit, and still has
+#     our files, Darling's programs of our fork (DARLING below) and Apple's daemons as it was made with;
+#   - the running compositor (/proc/PID/exe, not the file on disk) is the one in the payload;
+#   - the prefix was got ready for this image, and nothing of ours or anybody's in it hides a file of the image, but for what the
+#     running system writes (prefix_own in runtime/prefix.sh).
+# It prints a `BINARY OK|STALE` line for the compositor, the image and each of these files in there, any `NOT THE CURRENT TREE`
 # line of the manifest, and `BINARIES CURRENT`, `BINARIES NOT THE CURRENT TREE`, `BINARIES STALE` (returns 1), or
 # `BINARIES UNKNOWN` when the runner was not started by `just vm-test`. All of it is in $logs/binaries.txt, with the manifest
 # in $logs/manifest.sha256.
-# The caller supplies $work, $stage and $logs, and if the session is that of another user, the array aqua_binaries_as, a command
-# that runs another one as that user.
+# The caller supplies $work, $stage and $logs and has sourced sugarplum-vm-runtime.sh, and if the session is that of another user, it
+# sets the array aqua_binaries_as, a command that runs another one as that user.
 # shellcheck disable=SC2154
 
-# Tests override it.
+# Tests override these two.
 aqua_binaries_proc=${aqua_binaries_proc:-/proc}
+aqua_binaries_root=${aqua_binaries_root:-/opt/sugarplum}
 aqua_binaries_as=()
 
 aqua_check_binaries() {
@@ -33,8 +32,8 @@ aqua_check_binaries() {
 }
 
 aqua_binaries_report() {
-    local pid=$1 prefix=$2 installed=${3:-} listed exe manifest=$stage/manifest.sha256 want=${SUGARPLUM_HARNESS_MANIFEST:-} stale=0 found=0 hash path name staged find_names=()
-    local compositor=${SUGARPLUM_HARNESS_WINDOWSERVER_BIN:-$work/bin/sugarplum-windowserver}
+    local pid=$1 prefix=$2 listed exe hash manifest=$stage/manifest.sha256 want=${SUGARPLUM_HARNESS_MANIFEST:-} stale=0
+    local compositor=$aqua_binaries_root/payload/bin/sugarplum-windowserver
     if [[ -s $manifest ]]; then
         cp "$manifest" "$logs/manifest.sha256"
     elif [[ -n $want ]]; then
@@ -48,35 +47,15 @@ aqua_binaries_report() {
         echo 'STALE the manifest is not the one just vm-test staged: another vm-stage or vm-test ran since'
         stale=1
     fi
-    if [[ -n $installed ]]; then compositor=$installed/payload/bin/sugarplum-windowserver; fi
-    listed=$(sed -E "s#^([0-9a-f]{64}  )sugarplum-work/#\\1$work/#" "$manifest")
-    if [[ -n $installed ]]; then listed=$(grep -vE "^[0-9a-f]{64}  $work/(bin|media)/" <<< "$listed"); fi
+    # Those in media/ are only looked at where they are installed, so that a run needs no more than a copy of stage/.
+    listed=$(sed -nE "s#^([0-9a-f]{64}  )sugarplum-work/stage/#\\1$stage/#p" "$manifest")
     # Prints `path: FAILED` for each file that differs.
-    # An image is mounted over Darling's system directory, and has our dyld and iokitd in the place of the stock ones.
-    if [[ -n ${SUGARPLUM_HARNESS_IMAGE:-} ]]; then listed=$(grep -vE '  /usr/local/libexec/darling/usr/(lib/dyld|sbin/iokitd)$' <<< "$listed"); fi
     LC_ALL=C sha256sum --quiet -c - 2>&1 <<< "$listed" || stale=1
-
-    # An image can have a Darling of its own, which the manifest does not list. Its archive is named after the commit.
-    local image_darling='' pin
-    if [[ -n ${SUGARPLUM_HARNESS_IMAGE:-} && -s /opt/sugarplum/images/$SUGARPLUM_HARNESS_IMAGE/for-current ]]; then
-        image_darling=$(< "/opt/sugarplum/images/$SUGARPLUM_HARNESS_IMAGE/for-current")
-        pin=$(sed -n 's/^# submodule darling //p' "$manifest")
-        if [[ -n $pin && $image_darling == "darling-${pin:0:12}-"* ]]; then
-            echo "BINARY OK Darling of image $SUGARPLUM_HARNESS_IMAGE: $image_darling"
-        else
-            echo "BINARY STALE Darling of image $SUGARPLUM_HARNESS_IMAGE: $image_darling, not of the pinned ${pin:-unknown}"
-            stale=1
-        fi
-    fi
 
     if [[ -n $pid ]]; then
         hash=$("${aqua_binaries_as[@]}" cat "$aqua_binaries_proc/$pid/exe" | sha256sum | cut -d' ' -f1) || hash=unreadable
-        name=sugarplum-work/${compositor#"$work"/} exe=$compositor
-        if [[ -n $installed ]]; then
-            name=sugarplum-work/stage/payload/bin/sugarplum-windowserver
-            exe=$("${aqua_binaries_as[@]}" readlink "$aqua_binaries_proc/$pid/exe") || exe=unreadable
-        fi
-        if [[ $exe == "$compositor" ]] && grep -qxF "$hash  $name" "$manifest"; then
+        exe=$("${aqua_binaries_as[@]}" readlink "$aqua_binaries_proc/$pid/exe") || exe=unreadable
+        if [[ $exe == "$compositor" ]] && grep -qxF "$hash  sugarplum-work/stage/payload/bin/sugarplum-windowserver" "$manifest"; then
             echo "BINARY OK $hash $compositor (running, pid $pid)"
         else
             echo "BINARY STALE $hash $exe (running, pid $pid)"
@@ -84,29 +63,10 @@ aqua_binaries_report() {
         fi
     fi
 
-    if [[ -n $installed ]]; then
-        aqua_binaries_installed "$manifest" sugarplum-work/stage/payload "$installed/payload" || stale=1
-        aqua_binaries_installed "$manifest" sugarplum-work/media/daemons "$installed/apple/20G1443/daemons" || stale=1
-    fi
-
-    if [[ -n $prefix ]]; then
-        staged=$(aqua_binaries_staged "$manifest")
-        while read -r _ name; do find_names+=(-o -name "$name"); done <<< "$staged"
-        while IFS= read -r path; do
-            found=1
-            hash=$("${aqua_binaries_as[@]}" cat "$path" | sha256sum | cut -d' ' -f1)
-            if grep -qxF "$hash ${path##*/}" <<< "$staged"; then
-                echo "BINARY OK $hash $path"
-            else
-                echo "BINARY STALE $hash $path"
-                stale=1
-            fi
-        done < <("${aqua_binaries_as[@]}" find "$prefix" ${SUGARPLUM_HARNESS_IMAGE:+"/opt/sugarplum/images/$SUGARPLUM_HARNESS_IMAGE/libexec/darling"} -xdev -type f ! -path "*/usr/share/file/*" \( "${find_names[@]:1}" \) 2>/dev/null | sort)
-        if ((!found)); then
-            echo "BINARY STALE none of ours was found in $prefix"
-            stale=1
-        fi
-    fi
+    aqua_binaries_installed "$manifest" sugarplum-work/stage/payload "$aqua_binaries_root/payload" || stale=1
+    aqua_binaries_installed "$manifest" sugarplum-work/media/daemons "$aqua_binaries_root/apple/20G1443/daemons" || stale=1
+    aqua_binaries_image "$manifest" || stale=1
+    if [[ -n $prefix ]]; then aqua_binaries_prefix "$prefix" || stale=1; fi
 
     grep '^# NOT THE CURRENT TREE' "$manifest" | cut -c3- || true
     if ((stale)); then
@@ -122,24 +82,119 @@ aqua_binaries_report() {
 }
 
 # Fails unless FOLDER has exactly the files that the manifest lists in LISTED, with the same content. Prints one line, and one
-# more for each file that is different, missing (`<`) or not listed (`>`).
+# more for each file that is different, missing (`<`) or not listed (`>`). image-id is install.sh's own.
 aqua_binaries_installed() { # MANIFEST LISTED FOLDER
     local want have
     want=$(sed -nE "s#^([0-9a-f]{64}  )$2/#\\1./#p" "$1" | LC_ALL=C sort -k 2)
-    have=$(cd "$3" 2>/dev/null && find . ! -type d -exec sha256sum {} + | LC_ALL=C sort -k 2)
+    have=$(cd "$3" 2>/dev/null && find . ! -type d ! -path ./image-id -exec sha256sum {} + | LC_ALL=C sort -k 2)
     if [[ -n $want && $want == "$have" ]]; then
         echo "BINARY OK $3 has the $(wc -l <<< "$want" | tr -d ' ') staged files and no other"
         return 0
     fi
-    echo "BINARY STALE $3 is not what is staged (sugarplum-vm-sddm-session.sh install):"
+    echo "BINARY STALE $3 is not what is staged (sugarplum-vm-install.sh):"
     diff <(cat <<< "$want") <(cat <<< "$have") | grep '^[<>]'
     return 1
 }
 
-# `sha256 name` for each binary of ours in the manifest, with the name it has in a prefix. The tracer is left out: a run that
-# uses it installs it later, when it launches an app.
-aqua_binaries_staged() {
-    sed -nE 's#^([0-9a-f]{64})  sugarplum-work/(stage|media/daemons)/(.*/)?([^/]*)$#\1 \4#p' "$1" |
-        sed 's/ dyld-cache-probe$/ dyld/; s/ libdyld-cache-probe\.dylib$/ libdyld.dylib/; s/ iokitd-patched$/ iokitd/' |
-        grep -vE '\.(sh|py|gdb|txt|plist|sb|conf|desktop|sha256)$| libsugarplum-trace\.dylib$| sugarplum-windowserver$'
+# The image in use (image.json, see runtime/image.py) against the manifest.
+aqua_binaries_image() { # MANIFEST
+    python3 -I - "$1" "$aqua_binaries_root" <<'PY'
+import hashlib, json, os, re, sys
+
+manifest, root = sys.argv[1:]
+ARCHIVE = "payload:darling/darling.tar.zst"
+# What we change in Darling is in these. The archive's hash says that they are those of the pinned commit.
+DARLING = ("bin/darling", "bin/darlingserver", "libexec/darling/usr/libexec/darling/mldr", "libexec/darling/usr/sbin/iokitd")
+stale = False
+
+
+def say(ok, text):
+    global stale
+    stale |= not ok
+    print(f"BINARY {'OK' if ok else 'STALE'} {text}")
+
+
+def read(path):
+    with open(path, encoding="utf-8") as stream:
+        return stream.read()
+
+
+try:
+    image = os.path.realpath(f"{root}/current", strict=True)
+    record = json.loads(read(f"{image}/image.json"))
+    belongs = read(f"{root}/payload/image-id").strip()
+    archive = read(f"{root}/payload/darling-archive.sha256").split()
+except (OSError, ValueError) as error:
+    say(False, f"{root}/current is no image of the payload: {error}")
+    sys.exit(1)
+text = read(manifest)
+staged = {name: digest for digest, name in re.findall(r"(?m)^([0-9a-f]{64})  sugarplum-work/(.*)$", text)}
+
+say(record["id"] == os.path.basename(image) == belongs, f"image {record['id']} at {image}, and the payload's is {belongs}")
+wrong = 0
+for source, digest in record["inputs"].items():
+    kind, _, name = source.partition(":")
+    if kind == "payload":
+        listed = staged.get(f"stage/payload/{name}")
+    elif name.startswith("daemons/"):
+        listed = staged.get(f"media/{name}")
+    else:
+        # One of Apple's trees, which nothing builds.
+        continue
+    if listed != digest:
+        wrong += 1
+        say(False, f"{digest} {source}, which the image was made from, and staged is {listed or 'none'}")
+if not wrong:
+    say(True, "the image was made from the staged files")
+
+pin = re.search(r"(?m)^# submodule darling ([0-9a-f]{40})$", text)
+commit = pin[1] if pin else "unknown"
+say(len(archive) == 2 and archive[0] == record["inputs"].get(ARCHIVE) and archive[1].startswith(f"darling-{commit[:12]}-"),
+    f"the image's Darling is {archive[-1] if archive else 'unknown'}, and pinned is {commit}")
+
+for path in DARLING:
+    if path not in record["paths"]:
+        say(False, f"{image}/{path} is not in the image")
+for path, entry in sorted(record["paths"].items()):
+    if entry["type"] != "file":
+        continue
+    if path not in DARLING and (entry["from"] == ARCHIVE or not entry["from"].startswith(("payload:", "apple:daemons/"))):
+        continue
+    try:
+        with open(f"{image}/{path}", "rb") as stream:
+            digest = hashlib.file_digest(stream, "sha256").hexdigest()
+    except OSError as error:
+        digest = error.strerror
+    say(digest == entry["sha256"], f"{digest} {image}/{path}")
+sys.exit(stale)
+PY
+}
+
+aqua_binaries_prefix() { # PREFIX
+    "${aqua_binaries_as[@]}" python3 -I - "$aqua_binaries_root" "$1" "${prefix_own[@]}" <<'PY'
+import importlib.util, os, sys
+
+root, prefix, *own = sys.argv[1:]
+sys.dont_write_bytecode = True
+spec = importlib.util.spec_from_file_location("prefix_files", f"{root}/payload/runtime/prefix-files.py")
+prefix_files = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(prefix_files)
+image = os.path.realpath(f"{root}/current")
+try:
+    with open(f"{prefix}/.sugarplum-image-prefix", encoding="utf-8") as stream:
+        ready = f"image {os.path.basename(image)}" in stream.read().splitlines()
+    unknown = []
+    found = list(prefix_files.hiding(prefix, f"{image}/libexec/darling", own, unknown))
+except (OSError, ValueError) as error:
+    sys.exit(print(f"BINARY STALE {prefix} is no prefix of the image, or cannot be read: {error}") or 1)
+if not ready:
+    print(f"BINARY STALE {prefix} was not got ready for this image")
+for path in found:
+    print(f"BINARY STALE {prefix}/{path} hides the image's")
+for each in unknown:
+    print(f"BINARY STALE {prefix}: could not look at {each}")
+if ready and not found and not unknown:
+    print(f"BINARY OK {prefix} hides nothing of the image")
+sys.exit(bool(found or unknown) or not ready)
+PY
 }

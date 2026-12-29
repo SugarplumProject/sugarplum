@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Print the directory of extracted Big Sur files that has launchservicesd, for compat/shims/build-apple-lsd.sh. Extracts the
-# daemon from the installer first (extract-finder-icons.sh) if no media tree has it. Only the path goes to stdout.
+# Print the directory of extracted Big Sur files that has launchservicesd, for apple-daemons.sh. Extracts the daemon
+# from the installer first (extract-finder-icons.sh) if no media tree has it. Only the path goes to stdout.
 set -euo pipefail
 repo=$(cd "$(dirname "$0")/../.." && pwd)
 daemon=System/Library/CoreServices/launchservicesd

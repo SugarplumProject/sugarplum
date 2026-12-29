@@ -1,16 +1,13 @@
 #!/usr/bin/env bash
 # `just vm-test window-buffer`: whether a program in Darling can map and write a sealed memfd that a Linux program made and
 # sent over a socket, which is how WindowServer hands out window buffers (#229). Starts sugarplum-vm-window-buffer.py on Linux
-# and stage/window-buffer-probe (harness/probes/window_buffer_probe.c) in Darling, in the `base` prefix of the memory-entry
+# and stage/window-buffer-probe (harness/probes/window_buffer_probe.c) in Darling, in the prefix of the memory-entry
 # mode, with no cache or dyld overrides. Prints both ends' lines and a SUMMARY, and exits with 0 only if both passed and the
-# stock dyld is unchanged. Logs: ~/sugarplum-work/logs/window-buffer-<timestamp>/.
+# dyld of the image is unchanged. Logs: ~/sugarplum-work/logs/window-buffer-<timestamp>/.
 set -Eeuo pipefail
 work=$HOME/sugarplum-work; stage=$work/stage; probe=$stage/window-buffer-probe
 # shellcheck source=harness/tests/sugarplum-vm-runtime.sh
 source "$stage/sugarplum-vm-runtime.sh"
-export DPREFIX=$work/prefix-memory-entry
-# shellcheck source=runtime/prefix.sh
-source "$payload/runtime/prefix.sh"
 # shellcheck source=harness/tests/sugarplum-vm-thermal.sh
 source "$stage/sugarplum-vm-thermal.sh"
 # shellcheck source=harness/tests/sugarplum-vm-binaries.sh
@@ -19,8 +16,8 @@ run=$work/logs/window-buffer-$(date +%Y%m%d-%H%M%S); mkdir -p "$run"
 exec > >(tee "$run/harness.log") 2>&1
 thermal_note start
 fail() { echo "SUMMARY FAIL $* logs=$run"; exit 1; }
-aqua_prefix_ensure base "$DPREFIX" || fail "the prefix could not be assembled"
-stock=/usr/local/libexec/darling/usr/lib/dyld; prior=$(stat -c '%y' "$stock")
+harness_prefix memory || fail "the prefix is not ready"
+stock=$SUGARPLUM_RUNTIME_DARLING_ROOT/usr/lib/dyld; prior=$(stat -c '%y' "$stock")
 socket_dir=$(mktemp -d /tmp/sugarplum-window-buffer.XXXXXX)
 host_pid=
 cleanup() {
@@ -32,7 +29,6 @@ cleanup() {
 trap cleanup EXIT
 logs=$run aqua_check_binaries '' "$DPREFIX" || fail "stale binaries (binaries.txt)"
 [[ -x $probe ]] || fail "missing $probe (run it through just vm-test)"
-timeout -k 2 10 darling shutdown </dev/null >/dev/null 2>&1 || true
 if ! timeout -k 3 30 darling shell uname -a </dev/null > "$run/darling-boot.log" 2>&1; then
   tail -n 10 "$run/darling-boot.log" || true
   fail "darling did not boot (darling-boot.log)"

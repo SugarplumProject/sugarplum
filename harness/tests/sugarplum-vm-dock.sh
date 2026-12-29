@@ -1,13 +1,15 @@
 #!/usr/bin/env bash
-# Bounded Dock startup diagnostic (DRM backend only) in prefix-finder-diag (assembled on demand with the finder layer). Modelled on
-# sugarplum-vm-finder.sh: checks the Dock hash, requires the staged DSMOS key, starts the compositor, launches Dock
-# with the Calculator, Finder and Dock image lists, screenshots the first flush (dock-first) and a stack sample
-# at 20 s, then waits for Dock or the timeout (SUGARPLUM_HARNESS_DOCK_TIMEOUT, default 45 s, 10..600; 124 = Dock was
-# still running, the expected result for a healthy agent). Prints DOCK_WINDOWS creates= flushes= titles=.
+# Bounded Dock startup diagnostic (DRM backend only): sugarplum-vm-dock.sh [MODE]. Modelled on sugarplum-vm-finder.sh. The mode
+# `dock`, the default, starts the compositor, launches Dock with the Calculator, Finder and Dock image lists, screenshots the
+# first flush (dock-first) and a stack sample at 20 s, then waits for Dock or the timeout (SUGARPLUM_HARNESS_DOCK_TIMEOUT, default
+# 45 s, 10..600; 124 = Dock was still running, the expected result for a healthy agent). Prints DOCK_WINDOWS creates= flushes=
+# titles=.
 #
-# With --apple-lsd, `lifecycle`, `bundles`, `db`, `icons` and `dock-launch` run their own steps against Dock instead. All but
-# dock-launch start Calculator and TextEdit themselves (sugarplum-vm-lifecycle.sh). dock-launch (sugarplum-vm-dock-launch.sh)
-# starts Calculator with a click on its Dock tile, and Finder.
+# `lifecycle`, `bundles`, `db`, `icons` and `dock-launch` run their own steps against Dock instead. All but dock-launch start
+# Calculator and TextEdit themselves (sugarplum-vm-lifecycle.sh). dock-launch (sugarplum-vm-dock-launch.sh) starts Calculator
+# with a click on its Dock tile, and Finder.
+# `db`, `icons` and `dock-launch` each have a prefix of their own, prefix-MODE, whose databases tell of that mode alone. The others are
+# in prefix-dock.
 #
 # Dock and every app a mode starts are on Apple's own SkyLight, through the Mach relay and the readback library. As in
 # sugarplum-vm-finder.sh, a run in which Dock was started ends with the report and the APPLE_SKYLIGHT_* lines. It fails unless
@@ -18,36 +20,34 @@ work=$HOME/sugarplum-work
 stage=$work/stage
 # shellcheck source=harness/tests/sugarplum-vm-runtime.sh
 source "$stage/sugarplum-vm-runtime.sh"
-if [[ ${1:-} == --apple-lsd ]]; then
-    if [[ ${2:-} == db || ${2:-} == icons || ${2:-} == dock-launch ]]; then
-        export DPREFIX=$work/prefix-apple-$2
+mode=${1:-dock}
+prefix_name=dock
+steps= # what sugarplum-vm-lifecycle.sh does in this mode
+database_mode=
+case $mode in
+    dock) ;;
+    lifecycle | bundles) steps=$mode ;;
+    db | icons | dock-launch)
+        prefix_name=$mode
+        steps=bundles
         database_mode=icons
-        if [[ $2 == db ]]; then database_mode=db; fi
-        dock_mode=$2
-        set -- --apple-lsd bundles
-    else
-        export DPREFIX=$work/prefix-apple-lsd-finder
-    fi
-else
-    export DPREFIX=$work/prefix-finder-diag
-fi
+        if [[ $mode == db ]]; then database_mode=db; fi ;;
+    *) echo "no such mode: $mode (dock, lifecycle, bundles, db, icons or dock-launch)" >&2; exit 2 ;;
+esac
 XDG_RUNTIME_DIR=/run/user/$(id -u)
 export XDG_RUNTIME_DIR WAYLAND_DISPLAY=wayland-0 WINIT_UNIX_BACKEND=wayland QT_QPA_PLATFORM=wayland
 export DBUS_SESSION_BUS_ADDRESS=unix:path=$XDG_RUNTIME_DIR/bus
 unset DISPLAY
 dock_timeout=${SUGARPLUM_HARNESS_DOCK_TIMEOUT:-45}
-if [[ ${2:-} == lifecycle || ${2:-} == bundles ]]; then
-    [[ ${1:-} == --apple-lsd ]] || exit 2
+if [[ -n $steps ]]; then
     test -x "$stage/apple-lsd/apple-lsd-list"
     dock_timeout=540
-    if [[ ${dock_mode:-} == dock-launch ]]; then dock_timeout=300; fi
+    if [[ $mode == dock-launch ]]; then dock_timeout=300; fi
 fi
 if [[ ! $dock_timeout =~ ^[0-9]+$ ]] || ((dock_timeout < 10 || dock_timeout > 600)); then
     echo "SUGARPLUM_HARNESS_DOCK_TIMEOUT must be an integer from 10 to 600 (got '$dock_timeout')" >&2
     exit 2
 fi
-# shellcheck source=runtime/prefix.sh
-source "$payload/runtime/prefix.sh"
 # shellcheck source=runtime/apps.sh
 source "$payload/runtime/apps.sh"
 # shellcheck source=harness/tests/sugarplum-vm-binaries.sh
@@ -56,15 +56,10 @@ source "$stage/sugarplum-vm-binaries.sh"
 source "$stage/sugarplum-vm-relay.sh"
 # shellcheck source=harness/tests/sugarplum-vm-apple-skylight.sh
 source "$stage/sugarplum-vm-apple-skylight.sh"
-aqua_prefix_ensure finder "$DPREFIX"
+# shellcheck source=harness/tests/sugarplum-vm-log-since.sh
+source "$stage/sugarplum-vm-log-since.sh"
 exe=/System/Library/CoreServices/Dock.app/Contents/MacOS/Dock
-echo "daefa8a250c97dbf4e08e0d36a66b67a82669f811a639ad65608b3159f3cc3bd  $DPREFIX$exe" | sha256sum -c -
-keyfile=$work/secrets/dsmos-key
-if [[ ! -f $keyfile || $(wc -c < "$keyfile") -ne 64 ]]; then
-    echo "$keyfile is missing or not 64 bytes; run harness/vm-stage-dsmos-key.sh on the Mac" >&2
-    exit 1
-fi
-dsmos_key=$(< "$keyfile")
+dsmos_key=$(< "$SUGARPLUM_RUNTIME_KEY")
 logs=$(mktemp -d "$work/logs/dock-$(date +%Y%m%d-%H%M%S).XXXXXX")
 echo "LOGS=$logs"
 exec > >(tee "$logs/harness.log") 2>&1
@@ -77,29 +72,31 @@ if [[ $(aqua_backend) != drm ]]; then
     echo 'The Dock diagnostic runs on the drm backend only (set SUGARPLUM_HARNESS_BACKEND=drm)' >&2
     exit 2
 fi
-if [[ ! -s $payload/images/dock-images.txt ]]; then
-    echo "$payload/images/dock-images.txt is missing or empty; run it through just vm-test" >&2
-    exit 1
+if [[ $mode == icons ]]; then
+    # What the check of this mode reads are debug-level messages of both icon services (sugarplum-vm-check-icons.sh). In the other
+    # modes they stay quiet unless SUGARPLUM_HARNESS_OS_LOG_DEBUG asks for them. The other daemons stay quiet here too: lsd alone would
+    # write tens of thousands of lines.
+    # shellcheck disable=SC2034 # read by runtime/daemons.sh
+    icon_services_debug=1
 fi
+harness_prefix "$prefix_name"
 app_pids=()
 # For the verdict (sugarplum-vm-apple-skylight.sh).
 apps=(dock) # each mode adds the ones it starts
-mode=${dock_mode:-dock}
 windows_up=0 # 1 once every app of the mode has a drawn window
 app_end='Dock was not started'
 # The routines the apps ask for that the server is known to leave unhandled, as in sugarplum-vm-finder.sh.
 apple_skylight_expected_unhandled=(HWCaptureWindowListToIOSurface)
 keyboard_layout=${SUGARPLUM_HARNESS_KEYBOARD_LAYOUT:-us}
-stock_root=/usr/local/libexec/darling
-stock=$stock_root/usr/lib/dyld
+stock=$SUGARPLUM_RUNTIME_DARLING_ROOT/usr/lib/dyld
 prior=$(stat -c %y "$stock")
-if [[ -n ${database_mode:-} ]]; then
+if [[ -n $database_mode ]]; then
     system_log=$DPREFIX/var/log/system.log
-    system_offset=$(stat -c %s "$system_log" 2>/dev/null || echo 0)
+    system_mark=$(log_mark "$system_log")
     trace=$DPREFIX/var/log/libtrace_messages.log
-    offset=$(stat -c %s "$trace" 2>/dev/null || echo 0)
+    trace_mark=$(log_mark "$trace")
 fi
-if [[ ${database_mode:-} == icons ]]; then
+if [[ $database_mode == icons ]]; then
     # In a new prefix the icon store has no index, and Dock's lookups miss (sugarplum-vm-check-icons.sh).
     icon_store=cold
     if [[ -s $DPREFIX/var/db/aqua-icon-cache/com.apple.iconservices/store.index ]]; then icon_store=warm; fi
@@ -125,7 +122,7 @@ cleanup() {
     fi
     timeout -k 2 10 darling shutdown </dev/null >> "$logs/setup.log" 2>&1
     cp -f "$DPREFIX$relay_errlog" "$logs/relay-launchd.log" 2>/dev/null
-    relay_uninstall "$DPREFIX"
+    relay_remove "$DPREFIX"
     for child in "${app_pids[@]}"; do
         kill "$child" 2>/dev/null
         wait "$child"
@@ -135,34 +132,34 @@ cleanup() {
         kill -KILL "$ws" 2>/dev/null
         wait "$ws"
     fi
-    if [[ -f $lsd ]]; then tail -n "+$((lines + 1))" "$lsd" > "$logs/launchservicesd.log"; fi
-    if [[ -n ${database_mode:-} ]]; then
+    cp "$DPREFIX$daemons_errlog" "$logs/launchservicesd.log" 2>/dev/null
+    if [[ -n $database_mode ]]; then
         if [[ $database_mode == icons ]]; then
             grep -aF '[icons]' "$logs/app.log" > "$logs/icons-client.log"
-            tail -c "+$((system_offset + 1))" "$system_log" | grep -ai iconservices > "$logs/icons-system.log"
+            log_since "$system_log" "$system_mark" | grep -ai iconservices > "$logs/icons-system.log"
             for file in "$DPREFIX"/var/log/iconservices*.stderr; do
                 if [[ -f $file ]]; then cp "$file" "$logs/"; fi
             done
-            tail -c "+$((offset + 1))" "$trace" | grep -ai iconservices > "$logs/icons.log"
+            log_since "$trace" "$trace_mark" | grep -ai iconservices > "$logs/icons.log"
         fi
         cp "$DPREFIX/var/log/apple-db.stderr" "$logs/apple-db.stderr" || rc=1
         # launchd makes it when an app first needs the daemon.
         if [[ -f $DPREFIX/var/log/apple-filecoordination.stderr ]]; then
             cp "$DPREFIX/var/log/apple-filecoordination.stderr" "$logs/" || rc=1
         fi
-        tail -c "+$((offset + 1))" "$trace" | grep -aE '\[(lsd|Dock|apple-db-query) \(' > "$logs/db-trace.log" || rc=1
-        if [[ ${dock_mode:-} == dock-launch ]]; then
-            tail -c "+$((offset + 1))" "$trace" | grep -aiE 'RunningBoard|RBSLaunch|LSOpen|executeLaunch' > "$logs/launch-trace.log" || true
+        log_since "$trace" "$trace_mark" | grep -aE '\[(lsd|Dock|apple-db-query) \(' > "$logs/db-trace.log" || rc=1
+        if [[ $mode == dock-launch ]]; then
+            log_since "$trace" "$trace_mark" | grep -aiE 'RunningBoard|RBSLaunch|LSOpen|executeLaunch' > "$logs/launch-trace.log" || true
             if [[ -f $DPREFIX/var/log/apple-runningboardd.stderr ]]; then
                 cp "$DPREFIX/var/log/apple-runningboardd.stderr" "$logs/runningboardd.stderr" || rc=1
             fi
         fi
         if [[ $rc == 0 ]]; then
-            if [[ ${dock_mode:-} != dock-launch ]]; then
+            if [[ $mode != dock-launch ]]; then
                 python3 "$stage/sugarplum-vm-dock-events.py" "$logs" > "$logs/dock-events.log" || rc=1
             fi
             bash "$stage/sugarplum-vm-check-db.sh" "$logs" || rc=1
-            if [[ $database_mode == icons && ${dock_mode:-} != dock-launch ]]; then
+            if [[ $database_mode == icons && $mode != dock-launch ]]; then
                 bash "$stage/sugarplum-vm-check-icons.sh" "$logs" || rc=1
             fi
         fi
@@ -182,15 +179,6 @@ cleanup() {
     if [[ -f $logs/app.log ]]; then apple_skylight_verdict "$logs/windowserver.log"; fi
     exit "$rc"
 }
-lsd=$DPREFIX/var/log/sugarplum-launchservicesd.log
-if [[ ! -f $lsd && -f $DPREFIX/private/var/log/sugarplum-launchservicesd.log ]]; then
-    lsd=$DPREFIX/private/var/log/sugarplum-launchservicesd.log
-fi
-if [[ ${1:-} == --apple-lsd ]]; then
-    lsd=$DPREFIX/var/log/apple-launchservicesd.stderr
-fi
-lines=0
-if [[ -f $lsd ]]; then lines=$(wc -l < "$lsd"); fi
 trap cleanup EXIT
 trap 'exit 129' HUP
 trap 'exit 130' INT
@@ -209,19 +197,18 @@ sample_host() {
     fi
 }
 sample_host
-if [[ ${dock_mode:-} == dock-launch ]]; then
+if [[ $mode == dock-launch ]]; then
     dock_magnify=${SUGARPLUM_HARNESS_DOCK_SWEEP:-}
     # shellcheck source=runtime/dock-setup.sh
     source "$payload/runtime/dock-setup.sh"
 fi
 apple_skylight_forget_windows com.apple.calculator com.apple.finder com.apple.TextEdit
 apple_skylight_keyboard_layout "$keyboard_layout"
-# The images of launchservicesd, from the same list: the relay tells it which app is in front.
-relay_install "$DPREFIX" "$sock" "$logs/mach-relay.log" "$(paste -sd: "$payload/images/calculator-boundary-selection.txt")"
+relay_install "$DPREFIX" "$sock" "$logs/mach-relay.log"
 aqua_backend_enter "$logs/compositor.pid"
 SUGARPLUM_WINDOWSERVER_LOG_FILE="$logs/windowserver.log" \
     SUGARPLUM_LOG=info,sugarplum_windowserver=debug,sugarplum_windowserver_base=debug \
-    aqua_backend_exec "${SUGARPLUM_HARNESS_WINDOWSERVER_BIN:-$work/bin/sugarplum-windowserver}" --socket "$sock" --width 1280 --height 800 > "$logs/wayland.log" 2>&1 &
+    aqua_backend_exec "$SUGARPLUM_HARNESS_WINDOWSERVER_BIN" --socket "$sock" --width 1280 --height 800 > "$logs/wayland.log" 2>&1 &
 ws=$!
 echo "$ws" > "$logs/compositor.pid"
 for ((i=0; i<75; i++)); do
@@ -241,21 +228,15 @@ grep -Eq '^BuildVersion:[[:space:]]+20G1443$' "$logs/setup.log"
 relay_wait "$logs/mach-relay.log" || { echo 'the relay did not start (see relay-launchd.log)' >&2; exit 1; }
 aqua_check_binaries "$ws" "$DPREFIX"
 images=$selection
-if [[ -s $payload/images/finder-images.txt ]]; then
-    cp "$payload/images/finder-images.txt" "$logs/"
-    images+=:$(paste -sd: "$logs/finder-images.txt")
-fi
+cp "$payload/images/finder-images.txt" "$logs/"
+images+=:$(paste -sd: "$logs/finder-images.txt")
 cp "$payload/images/dock-images.txt" "$logs/"
 images+=:$(paste -sd: "$logs/dock-images.txt"):$apple_skylight
-db_library=
 icon_library=
 prefs_library=
-if [[ ${database_mode:-} == icons ]]; then icon_library=:/usr/local/libexec/libapple-icons-cache.dylib; fi
-if [[ ${dock_mode:-} == dock-launch ]]; then
+if [[ $database_mode == icons ]]; then icon_library=:/usr/local/libexec/libapple-icons-cache.dylib; fi
+if [[ $mode == dock-launch ]]; then
     prefs_library=:/usr/local/libexec/libapple-dock-prefs-shim.dylib
-fi
-if [[ -n ${database_mode:-} ]]; then
-    db_library=:/usr/local/libexec/libapple-db-shim.dylib
 fi
 readback_setup "$logs"
 # Not debug for the bitmap module: it would write every frame of Dock's screen-sized window to a file.
@@ -264,21 +245,21 @@ SUGARPLUM_RUNTIME_APP_LOG=${SUGARPLUM_HARNESS_APP_LOG:-sugarplum_layer_readback=
 trace_setup "$logs/trace"
 # The database check counts Dock's debug-level "Loaded LS database" message, so a database run turns debug os_log on
 # for the Dock process alone, whatever SUGARPLUM_HARNESS_OS_LOG_DEBUG says (launchservicesd, lsd and
-# the other apps stay quiet; for the icon services see sugarplum-vm-apple-lsd.sh).
+# the other apps stay quiet).
 dock_os_log_env=("${os_log_env[@]}")
-if [[ -n ${database_mode:-} ]]; then dock_os_log_env=(OS_ACTIVITY_MODE=debug); fi
+if [[ -n $database_mode ]]; then dock_os_log_env=(OS_ACTIVITY_MODE=debug); fi
 timeout -k 3 "$dock_timeout" darling shell /usr/bin/env STUB_VERBOSE=1 "SUGARPLUM_LOG=$dock_log" \
     DYLD_PRINT_LIBRARIES=1 "${dock_os_log_env[@]}" "${readback_env[@]}" DYLD_SHARED_REGION=private \
-    "DYLD_SHARED_CACHE_DIR=/Volumes/SystemRoot$work/media/dyld" \
+    "DYLD_SHARED_CACHE_DIR=/Volumes/SystemRoot$SUGARPLUM_RUNTIME_APPLE/dyld" \
     "DARLING_DYLD_CACHE_PROBE_IMAGE=$images" OBJC_DISABLE_PREOPTIMIZATION=YES \
-    "DYLD_INSERT_LIBRARIES=/usr/lib/libdarling_crash_trace.dylib:/usr/lib/libaqua-app-metadata-test.dylib$db_library$icon_library$prefs_library$trace_inserts$readback_inserts" \
+    "DYLD_INSERT_LIBRARIES=/usr/lib/libdarling_crash_trace.dylib:/usr/lib/libaqua-app-metadata-test.dylib$db_inserts$icon_library$prefs_library$trace_inserts$readback_inserts" \
     ${trace_env[@]+"${trace_env[@]}"} \
     "DARLING_DSMOS_KEY=$dsmos_key" \
     "$exe" -NSWindowHostsLayersInWindowServer NO -NSUseRemoteSavePanel NO -ApplePersistenceIgnoreState YES </dev/null > "$logs/app.log" 2>&1 &
 app=$!
-if [[ ${2:-} == lifecycle || ${2:-} == bundles ]]; then
+if [[ -n $steps ]]; then
     app_pids=("$app")
-    if [[ ${dock_mode:-} == dock-launch ]]; then
+    if [[ $mode == dock-launch ]]; then
         # shellcheck source=harness/sugarplum-vm-dock-launch.sh
         source "$stage/sugarplum-vm-dock-launch.sh"
         run_dock_launch
@@ -286,13 +267,13 @@ if [[ ${2:-} == lifecycle || ${2:-} == bundles ]]; then
     fi
     # shellcheck source=harness/sugarplum-vm-lifecycle.sh
     source "$stage/sugarplum-vm-lifecycle.sh"
-    run_lifecycle "$2"
-    if [[ -n ${database_mode:-} ]]; then
+    run_lifecycle "$steps"
+    if [[ -n $database_mode ]]; then
         # Query from a new client with neither app running in the process list.
         timeout -k 2 15 darling shell /usr/bin/env DYLD_SHARED_REGION=private \
-            "DYLD_SHARED_CACHE_DIR=/Volumes/SystemRoot$work/media/dyld" \
+            "DYLD_SHARED_CACHE_DIR=/Volumes/SystemRoot$SUGARPLUM_RUNTIME_APPLE/dyld" \
             "DARLING_DYLD_CACHE_PROBE_IMAGE=$images" OBJC_DISABLE_PREOPTIMIZATION=YES \
-            "DYLD_INSERT_LIBRARIES=/usr/lib/libdarling_crash_trace.dylib$db_library" \
+            "DYLD_INSERT_LIBRARIES=/usr/lib/libdarling_crash_trace.dylib$db_inserts" \
             "/Volumes/SystemRoot$stage/apple-lsd/apple-db-query" </dev/null \
             > "$logs/db-query.log" 2> "$logs/db-query.stderr"
         cat "$logs/db-query.log"

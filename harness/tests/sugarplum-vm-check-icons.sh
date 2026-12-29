@@ -4,7 +4,7 @@
 #  - warm (also a run directory without the file): Dock's lookup must find both apps' icons in the store;
 #  - cold (no index yet, a new prefix): Dock looks each app up only once, so that lookup misses. The agent must then generate
 #    the app's icon and add it to the store, where the next run finds it.
-# The services log their announcements and the steps of the store at debug level (runtime/icons.sh turns it on).
+# The services log their announcements and the steps of the store at debug level, which sugarplum-vm-dock.sh turns on for this mode.
 set -eu
 run=${1:?Supply an apple-icons run directory}
 trace=$run/icons.log

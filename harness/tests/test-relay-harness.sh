@@ -28,7 +28,7 @@ ln -s "$here"/sugarplum-vm-* "$staged/"
 ln -s "$runtime" "$staged/payload/"
 printf '#!/bin/sh\n' > "$staged/payload/bin/sugarplum-mach-relay"
 printf '/A/One\n/B/Two\n' > "$staged/payload/images/calculator-boundary-selection.txt"
-stage=$staged
+stage=$staged payload=$staged/payload
 export SUGARPLUM_RUNTIME_PAYLOAD=$staged/payload SUGARPLUM_RUNTIME_APPLE=/home/tester/apple
 
 # --- 1. the Mach relay runner's checks ------------------------------------------------------------------------------
@@ -120,34 +120,24 @@ relay_install "$tmp/prefix-keep" "$tmp/s.sock" "$tmp/l.log"
 relay_program() { # PREFIX: the job's program and arguments
     python3 -I -c 'import plistlib, sys; print(*plistlib.load(open(sys.argv[1], "rb"))["ProgramArguments"])' "$1/$relay_plist"
 }
-[[ $(relay_program "$tmp/prefix-keep") == /usr/local/libexec/sugarplum-mach-relay ]] || fail 'the job does not run the relay itself'
-# With an image list the job runs a wrapper, which exports the list and execs the relay.
-relay_install "$tmp/prefix-cache" "$tmp/s.sock" "$tmp/l.log" /A/One:/B/Two
-[[ $(relay_program "$tmp/prefix-cache") == '/bin/bash /usr/local/libexec/sugarplum-mach-relay.sh' ]] || fail 'the job does not run the wrapper'
-wrapper=$tmp/prefix-cache/usr/local/libexec/sugarplum-mach-relay.sh
-[[ $(sed -n 's/^export DARLING_DYLD_CACHE_PROBE_IMAGE=//p' "$wrapper") == /A/One:/B/Two ]] || fail 'the wrapper lost the image list'
-[[ $(sed -n 's/^export DYLD_SHARED_CACHE_DIR=//p' "$wrapper") == /Volumes/SystemRoot/home/tester/apple/dyld ]] || fail 'the wrapper has the wrong cache'
-[[ $(tail -1 "$wrapper") == 'exec /usr/local/libexec/sugarplum-mach-relay' ]] || fail 'the wrapper does not exec the relay'
+# launchd drops an image list as long as the relay's, so the job runs the wrapper in the image, which has it (test-image-builder.sh).
+[[ $(relay_program "$tmp/prefix-keep") == '/bin/bash /usr/local/libexec/sugarplum-mach-relay.sh' ]] || fail 'the job does not run the wrapper'
 relay_remove "$tmp/prefix-keep"
 [[ ! -e $tmp/prefix-keep/$relay_plist ]] || fail 'relay_remove left the plist'
 relay_remove "$tmp/never-installed" # nothing to remove is not an error
-relay_uninstall "$tmp/never-installed"
-# Uninstalling leaves no binary of ours for the binaries check of a later run without the relay.
-relay_uninstall "$tmp/prefix-cache"
-[[ -z $(find "$tmp/prefix-cache" -type f) ]] || fail "relay_uninstall left $(find "$tmp/prefix-cache" -type f)"
 # Every runner that installs the relay removes it in its cleanup function, which its EXIT trap runs. For the desktop session the
 # launcher does it (test-sddm-session.sh).
 for runner in $(grep -lE '^ *relay_install ' "$here"/sugarplum-vm-*.sh); do
     runner=${runner##*/}
     body=$(sed -n '/^cleanup() {/,/^}/p' "$here/$runner")
-    [[ $body == *'relay_remove "$DPREFIX"'* || $body == *'relay_uninstall "$DPREFIX"'* ]] || fail "$runner: cleanup() does not remove the relay plist"
+    [[ $body == *'relay_remove "$DPREFIX"'* ]] || fail "$runner: cleanup() does not remove the relay plist"
     grep -q '^trap cleanup EXIT' "$here/$runner" || fail "$runner: cleanup is not the EXIT trap"
 done
 for runner in sugarplum-vm-mach-relay.sh sugarplum-vm-native-events.sh sugarplum-vm-finder.sh sugarplum-vm-dock.sh; do
     [[ $(grep -c '^relay_install ' "$here/$runner") == 1 ]] || fail "$runner does not install the relay in exactly one place"
 done
 # What prepares a prefix removes the relay that a killed run left.
-grep -q '^relay_uninstall "$prefix"' "$here/sugarplum-vm-apple-lsd.sh" || fail 'the wrapper does not remove a leftover relay'
+[[ $(sed -n '/^harness_prefix() {/,/^}/p' "$here/sugarplum-vm-runtime.sh") == *'relay_remove "$DPREFIX"'* ]] || fail 'harness_prefix does not remove a leftover relay'
 # Finder's runner has the compositor up before Darling's first boot, when launchd starts the relay, and gives Finder what an
 # app on Apple's SkyLight needs.
 finder=$here/sugarplum-vm-finder.sh
@@ -164,7 +154,8 @@ alert_frame='INFO x: window flushed pid=94 wid=107 pos=(510,148) size=260x284 ba
 [[ $(alert_in "$alert_frame") == 107 ]] || fail "the iCloud alert's only frame is not recognized"
 [[ -z $(alert_in "${alert_frame/510,148/0,0}" "${alert_frame/260x284/1280x800}") ]] || fail 'another window is taken for the iCloud alert'
 grep -q '^images+=:$apple_skylight$' "$finder" || fail "Finder does not get Apple's SkyLight"
-# launch() gives an app the three libraries, last, and the readback library's socket and log.
+# launch() gives an app the library for the LaunchServices database, then those of the readback, last, and the readback library's socket
+# and log.
 launched() { # the command line it starts
     (
         sock=/run/ws.sock attempt_dir=$tmp/launched app_pids=()
@@ -177,17 +168,11 @@ launched() { # the command line it starts
         cat "$attempt_dir/app.log"
     )
 }
-inserts=DYLD_INSERT_LIBRARIES=/usr/lib/libdarling_crash_trace.dylib:/usr/lib/libaqua-app-metadata-test.dylib
-for each in "$inserts:/usr/lib/libsugarplum-layer-readback.dylib:/usr/lib/libsugarplum-preference-access.dylib:/usr/lib/libsugarplum-mounted-volumes.dylib:/usr/lib/libsugarplum-software-opencl.dylib:/usr/lib/libsugarplum-system-gaps.dylib" \
+inserts=/usr/lib/libdarling_crash_trace.dylib:/usr/lib/libaqua-app-metadata-test.dylib:/usr/local/libexec/libapple-db-shim.dylib
+for each in "DYLD_INSERT_LIBRARIES=$inserts:/usr/lib/libsugarplum-layer-readback.dylib:/usr/lib/libsugarplum-preference-access.dylib:/usr/lib/libsugarplum-mounted-volumes.dylib:/usr/lib/libsugarplum-software-opencl.dylib:/usr/lib/libsugarplum-system-gaps.dylib" \
     SUGARPLUM_LAYER_READBACK_SOCKET=/Volumes/SystemRoot/run/ws.sock "SUGARPLUM_LAYER_READBACK_LOG_FILE=/Volumes/SystemRoot$tmp/launched/layer-readback.log"; do
     grep -qxF "$each" <<< "$(launched)" || fail "launch() lacks $each"
 done
-# With lsd's job in the prefix, and only then, it also gives an app the library for the LaunchServices database.
-if grep -q libapple-db-shim <<< "$(DPREFIX=$tmp/no-database launched)"; then fail 'launch() inserts the database library without a database'; fi
-mkdir -p "$tmp/database/System/Library/LaunchDaemons"
-echo job > "$tmp/database/System/Library/LaunchDaemons/com.apple.lsd.plist"
-grep -qxF "$inserts:/usr/local/libexec/libapple-db-shim.dylib:/usr/lib/libsugarplum-layer-readback.dylib:/usr/lib/libsugarplum-preference-access.dylib:/usr/lib/libsugarplum-mounted-volumes.dylib:/usr/lib/libsugarplum-software-opencl.dylib:/usr/lib/libsugarplum-system-gaps.dylib" \
-    <<< "$(DPREFIX=$tmp/database launched)" || fail 'launch() does not insert the database library with a database'
 # Every app draws its layers itself, and shows its save and open panels itself.
 for each in "$runtime/apps:2" "$here"/sugarplum-vm-{dock,dock-launch,finder}:1; do
     [[ $(grep -c -e ' -NSWindowHostsLayersInWindowServer NO -NSUseRemoteSavePanel NO ' "${each%:*}.sh") == "${each#*:}" ]] || fail "${each%:*}.sh starts an app without AppKit's two settings"
@@ -208,10 +193,10 @@ done
 grep -q '^images+=.*:$apple_skylight$' "$dock" || fail "Dock does not get Apple's SkyLight"
 grep -q '^    launch "$name" "$exe" "$images:$apple_skylight" ' "$here/sugarplum-vm-lifecycle.sh" || fail "the lifecycle apps do not get Apple's SkyLight"
 finder_launch=$(sed -n '/^    timeout -k 3 240 darling shell/,/^    finder_host_pid=/p' "$here/sugarplum-vm-dock-launch.sh")
-grep -q '^    database_setup$' "$here/sugarplum-vm-dock-launch.sh" || fail 'dock-launch does not look for the LaunchServices database'
 for each in '$finder_dir/layer-readback.log' 'SUGARPLUM_LAYER_READBACK_SOCKET=/Volumes/SystemRoot$sock' '$db_inserts$trace_inserts$readback_inserts' 'DYLD_PRINT_LIBRARIES=1'; do
     [[ $finder_launch == *"$each"* ]] || fail "Finder's launch line in dock-launch lacks $each"
 done
+grep -q 'DYLD_INSERT_LIBRARIES="$tracer":/usr/lib/libaqua-app-metadata-test.dylib$db_inserts$trace_inserts$readback_inserts ' "$here/sugarplum-vm-finder.sh" || fail "Finder's launch line lacks what the session's Finder has"
 grep -q '^    finder_images=.*:$apple_skylight"$' "$here/sugarplum-vm-dock-launch.sh" || fail "Finder does not get Apple's SkyLight in dock-launch"
 grep -q '^apple_skylight_forget_windows com.apple.calculator com.apple.finder com.apple.TextEdit$' "$dock" || fail "the Dock runner does not forget the apps' windows"
 # SkyLight opens login by its short name, and only an exact path is taken from the cache. The mach-relay runner uses the same list.
@@ -1051,9 +1036,10 @@ unset -f fetch_windows
 home=$tmp/home
 fake_stage=$home/sugarplum-work/stage
 bin=$tmp/bin
-mkdir -p "$fake_stage/payload/runtime" "$home/sugarplum-work/logs" "$bin"
-cp "$here"/sugarplum-vm-{thermal,binaries,runtime,trace,image}.sh "$fake_stage/"
-printf 'aqua_prefix_ensure() { return 0; }\n' > "$fake_stage/payload/runtime/prefix.sh"
+mkdir -p "$fake_stage" "$home/sugarplum-work/logs" "$bin"
+cp "$here"/sugarplum-vm-{thermal,binaries}.sh "$fake_stage/"
+# What an installed Sugarplum gives a runner is tested in test-vm-install.sh.
+printf 'SUGARPLUM_RUNTIME_DARLING_ROOT=/image\nharness_prefix() { export DPREFIX=$work/prefix-$1; }\n' > "$fake_stage/sugarplum-vm-runtime.sh"
 # A probe that behaves like memory-entry-probe on the host file: patterns A and B (B only if FAKE_PROBE_MISSING_B is unset).
 cat > "$fake_stage/memory-entry-probe" <<'PROBE'
 #!/usr/bin/env bash

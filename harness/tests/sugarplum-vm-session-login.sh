@@ -1,13 +1,12 @@
 #!/usr/bin/env bash
 # Sourced by sugarplum-vm-sddm-session.sh for its mode login, in a shell of its own. It drives the session only from outside, with
 # the keyboard, the mouse, the compositor's screenshots and its log, so the session can be that of a user who cannot read our
-# files. The runner supplies $stage, $installed, $logs, $sock, $ws_logdir, as_user and its functions.
+# files. The runner supplies $stage, $payload, $logs, $sock, $ws_logdir, as_user and its functions.
 #   login_test   waits for the windows of Dock and Finder, clicks Calculator in the Dock, types 2+3= and checks the pixels: the
 #                menu bar has to be Calculator's and its display has to show 5. Leaves desktop.png and calculator.png in $logs
 #   still_there  checks the same pixels again, after another user was logged in too
 # With SUGARPLUM_HARNESS_SESSION_BESIDE_OF, login_test ends with the checks of sugarplum-vm-two-sessions.sh.
 # shellcheck disable=SC2154,SC2034
-payload=$installed/payload
 # shellcheck source=harness/tests/sugarplum-vm-dock-launch.sh
 source "$stage/sugarplum-vm-dock-launch.sh"
 # shellcheck source=harness/tests/sugarplum-vm-menus.sh

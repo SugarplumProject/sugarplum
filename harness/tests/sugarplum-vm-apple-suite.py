@@ -36,7 +36,6 @@ def collect(summary):
         require(path.parent == LOGS and path.name.startswith("native-events-")
                 and path not in directories, f"bad run directory {path}")
         directories.add(path)
-        require(f"APPLE_LSD status=0 logs={path}\n" in run, f"failed {label}")
         layout = "de" if mode == "layout-de" else "us"
         require(f"SUGARPLUM_HARNESS_MODE={mode} "
                 f"SUGARPLUM_HARNESS_KEYBOARD_LAYOUT={layout} SUGARPLUM_HARNESS_BACKEND=drm" in run,
@@ -50,7 +49,7 @@ def collect(summary):
                 f"unexpected attempts in {label}")
         # The exit status of calculator says nothing about its clicks, keys and menus.
         require(re.search(r"(?m)^APPLE_SKYLIGHT_RESULT ok ", run), f"no ok APPLE_SKYLIGHT_RESULT in {label}")
-        trace = (path / "apple-lsd.stderr").read_text(errors="replace")
+        trace = (path / "launchservicesd.log").read_text(errors="replace")
         require("serverversion: <OS_xpc_uint64: 277872640>" in trace and
                 trace.count("command: <OS_xpc_int64: 500>") == len(apps),
                 f"missing Apple check-ins in {label}")

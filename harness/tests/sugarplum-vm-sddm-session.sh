@@ -1,21 +1,18 @@
 #!/usr/bin/env bash
-# VM side: install and check the sugarplum SDDM session. Run from ~/sugarplum-work/stage.
-#   sugarplum-vm-sddm-session.sh install    install what is staged for every user (runtime/install.sh, with sudo). Needs a
-#                                      one-time SDDM restart. No prefix is made or changed: each user's next login does that
-#   sugarplum-vm-sddm-session.sh uninstall  remove that again. The users' prefixes stay
+# VM side: check the sugarplum SDDM session that is installed (sugarplum-vm-install.sh, which `just vm-test` runs before this). The
+# first install needs a one-time SDDM restart. Run from ~/sugarplum-work/stage.
 #   sugarplum-vm-sddm-session.sh desktop|systemuiserver|controlcenter
 #                                      one login with Finder and Dock; systemuiserver adds Apple's SystemUIServer and
 #                                      menu extras. controlcenter tests both extras with ControlCenter
 #                                      and defaults to a 480 s deadline.
 #   sugarplum-vm-sddm-session.sh check      greeter round trip: SwitchToGreeter, log in through uinput, Calculator
-#                                      2+3=, Ctrl+Alt+Backspace logout, back to KDE's VT (tty1, or tty2 with autologin). Needs install first.
+#                                      2+3=, Ctrl+Alt+Backspace logout, back to KDE's VT (tty1, or tty2 with autologin).
 #   sugarplum-vm-sddm-session.sh login      the same round trip for any user, and with nothing of the harness in the session: the
 #                                      desktop comes up, Calculator is started with a click in the Dock and computes 2+3=
 # SUGARPLUM_HARNESS_SESSION_USER is who logs in, by default the user who runs this. Only login is for somebody else: it reads and
 # stops that session through sudo. SUGARPLUM_HARNESS_SESSION_PASSWORD is their password, by default 123456, that of our VMs. It is
 # typed on a US keyboard, so it can have letters, digits and `/.-_ `.
-# The first login of a user makes their prefix, and one after a change of what the prefix is made from makes it anew. The run
-# waits for that up to 300 s more than its deadline.
+# The first login of a user makes their prefix. The run waits for that up to 300 s more than its deadline.
 # To show that a login needs nothing of ours in a home, run it from a copy of stage/, without bootstrap/ and media/, somewhere else:
 #   mkdir ~/login-proof && rsync -a --exclude=/stage/{bootstrap,media,textedit} ~/sugarplum-work/stage ~/login-proof/
 #   mv ~/sugarplum-work ~/sugarplum-work.away
@@ -37,15 +34,17 @@ umask 077
 work=${SUGARPLUM_HARNESS_WORK:-$HOME/sugarplum-work}
 stage=$work/stage
 export SUDO_ASKPASS=$stage/vm-askpass.sh
-installed=/opt/sugarplum
-installer=$installed/payload/runtime/install.sh
-compositor=$installed/payload/bin/sugarplum-windowserver
+runtime_session=1
+# shellcheck source=harness/tests/sugarplum-vm-runtime.sh
+source "$stage/sugarplum-vm-runtime.sh"
+installer=$payload/runtime/install.sh
+compositor=$SUGARPLUM_HARNESS_WINDOWSERVER_BIN
 launcher_dst=/usr/local/bin/sugarplum-session
 desktop_dst=/usr/local/share/wayland-sessions/sugarplum.desktop
 conf_dst=/etc/sddm.conf.d/sugarplum.conf
 session_src=$stage/payload/runtime/session
 state_conf=/var/lib/sddm/state.conf
-stock=/usr/local/libexec/darling/usr/lib/dyld
+stock=$SUGARPLUM_RUNTIME_DARLING_ROOT/usr/lib/dyld
 # With SUGARPLUM_HARNESS_SESSION_BESIDE, a second user, login keeps its session and runs this script again for that user, so that both
 # are logged in at once (sugarplum-vm-two-sessions.sh checks them then). Afterwards the first session has to be as it was.
 beside=${SUGARPLUM_HARNESS_SESSION_BESIDE:-}
@@ -69,17 +68,8 @@ if [[ $session_user != "$(id -un)" ]]; then as_user=(sudo -A -u "$session_user" 
 [[ $work == /* ]] || { echo "SUGARPLUM_HARNESS_WORK has to be an absolute path: $work" >&2; exit 2; }
 cd /
 
+menu_bundles=() # what the two modes with menu extras add to the prefix, under System/Library/CoreServices
 case ${1:-} in
-    install)
-        # shellcheck source=harness/tests/sugarplum-vm-runtime.sh
-        source "$stage/sugarplum-vm-runtime.sh"
-        sudo -A bash "$payload/runtime/install.sh" install --payload "$payload" --apple "$SUGARPLUM_RUNTIME_APPLE" --key "$SUGARPLUM_RUNTIME_KEY"
-        # The session's files from before the project had its name.
-        sudo -A rm -f /usr/local/share/wayland-sessions/aqua4darling.desktop /usr/local/bin/aqua4darling-session /etc/sddm.conf.d/aqua4darling.conf
-        exit 0 ;;
-    uninstall)
-        sudo -A bash "$stage/payload/runtime/install.sh" uninstall
-        exit 0 ;;
     systemuiserver|controlcenter)
         mode=$1
         menu_extra=${SUGARPLUM_HARNESS_MENU_EXTRA:-both}
@@ -91,30 +81,17 @@ case ${1:-} in
             *) echo "Unsupported SUGARPLUM_HARNESS_MENU_EXTRA: $menu_extra" >&2; exit 2 ;;
         esac
         if ((${#as_user[@]})); then echo "$mode runs only for the user who runs it" >&2; exit 2; fi
-        # What the login would do anyway, but the bundles below have to be in the prefix before that.
-        bash "$installed/payload/runtime/prepare.sh"
-        core=$prefix/System/Library/CoreServices
-        [[ ! -e $session/windowserver.pid && $(realpath "$core") == "$(realpath "$prefix")/System/Library/CoreServices" && ! -L "$core/Menu Extras" ]]
-        mkdir -p "$core/Menu Extras"
+        menu_bundles+=(SystemUIServer.app)
         if [[ $mode == controlcenter ]]; then
             menu_bundles+=(ControlCenter.app)
             deadline=${SUGARPLUM_HARNESS_SDDM_DEADLINE:-480}
-        fi
-        for bundle in SystemUIServer.app "${menu_bundles[@]}"; do
-            src=$stage/${bundle##*/}
-            dest=$core/$bundle
-            [[ ! -L $dest ]]
-            if [[ ! -e $dest ]]; then cp -a "$src" "$dest"; fi
-            diff -qr --no-dereference "$src" "$dest"
-            binary=$dest/Contents/MacOS/${src##*/}
-            chmod 755 "${binary%.*}"
-        done ;;
+        fi ;;
     check|desktop)
         mode=$1
         if ((${#as_user[@]})); then echo "$mode runs only for the user who runs it" >&2; exit 2; fi ;;
     login) mode=$1 ;;&
     login) [[ $beside != "$session_user" ]] || { echo 'SUGARPLUM_HARNESS_SESSION_BESIDE has to be another user' >&2; exit 2; } ;;
-    *) echo "Usage: $0 {install|uninstall|check|login|desktop|systemuiserver|controlcenter}" >&2; exit 2 ;;
+    *) echo "Usage: $0 {check|login|desktop|systemuiserver|controlcenter}" >&2; exit 2 ;;
 esac
 
 # The session launcher has no harness environment, so what is meant for it goes into files that it looks for. The folder is made
@@ -132,6 +109,28 @@ mkdir -p "$work/logs"
 logs=$(mktemp -d "$work/logs/sddm-session-$(date +%Y%m%d-%H%M%S).XXXXXX")
 echo "LOGS=$logs"
 exec > >(tee "$logs/harness.log") 2>&1
+harness_image
+if [[ $mode == desktop || ${#menu_bundles[@]} != 0 ]]; then
+    # What the login would do anyway, but what these modes need has to be in the prefix before that.
+    [[ ! -e $session/windowserver.pid ]] || { echo 'a session is running' >&2; exit 1; }
+    bash "$payload/runtime/prepare.sh"
+    harness_finder_test "$prefix"
+fi
+if ((${#menu_bundles[@]})); then
+    core=$prefix/System/Library/CoreServices
+    mkdir -p "$core"
+    [[ $(realpath "$core") == "$(realpath "$prefix")/System/Library/CoreServices" && ! -L "$core/Menu Extras" ]]
+    mkdir -p "$core/Menu Extras"
+    for bundle in "${menu_bundles[@]}"; do
+        src=$stage/${bundle##*/}
+        dest=$core/$bundle
+        [[ ! -L $dest ]]
+        if [[ ! -e $dest ]]; then cp -a "$src" "$dest"; fi
+        diff -qr --no-dereference "$src" "$dest"
+        binary=$dest/Contents/MacOS/${src##*/}
+        chmod 755 "${binary%.*}"
+    done
+fi
 # shellcheck source=harness/sugarplum-vm-vt.sh
 source "$stage/sugarplum-vm-vt.sh"
 # shellcheck source=harness/sugarplum-vm-input.sh
@@ -450,9 +449,9 @@ no_harness_files() { [[ ! -e $HOME/sugarplum-work ]] && "${as_user[@]}" test ! -
 
 step_a() {
     local ok=0
-    if [[ $(sha "$launcher_dst" 2>/dev/null) != "$(sha "$session_src/sugarplum-session.sh")" ]]; then log "installed launcher differs from staged (run install)"; ok=1; fi
-    if [[ $(sha "$desktop_dst" 2>/dev/null) != "$(sha "$session_src/sddm/sugarplum.desktop")" ]]; then log "installed desktop file differs from staged (run install)"; ok=1; fi
-    if [[ $(sha "$conf_dst" 2>/dev/null) != "$(sha "$session_src/sddm/sugarplum-sddm.conf")" ]]; then log "installed $conf_dst differs from staged or is missing (run install)"; ok=1; fi
+    if [[ $(sha "$launcher_dst" 2>/dev/null) != "$(sha "$session_src/sugarplum-session.sh")" ]]; then log "installed launcher differs from staged (run sugarplum-vm-install.sh)"; ok=1; fi
+    if [[ $(sha "$desktop_dst" 2>/dev/null) != "$(sha "$session_src/sddm/sugarplum.desktop")" ]]; then log "installed desktop file differs from staged (run sugarplum-vm-install.sh)"; ok=1; fi
+    if [[ $(sha "$conf_dst" 2>/dev/null) != "$(sha "$session_src/sddm/sugarplum-sddm.conf")" ]]; then log "installed $conf_dst differs from staged or is missing (run sugarplum-vm-install.sh)"; ok=1; fi
     ((ok == 0)) || return 1
     if [[ $work != "$HOME/sugarplum-work" ]] && ! no_harness_files; then
         log "this run is to show that a login needs no ~/sugarplum-work, and there is one: move it away"
@@ -467,7 +466,7 @@ step_a() {
     [[ $(loginctl show-session "$kde_id" -p Active --value) == yes ]] || { log "KDE session $kde_id not Active"; return 1; }
     [[ $(active_tty) == "tty$kde_vt" ]] || { log "tty$kde_vt (KDE) not active ($(active_tty))"; return 1; }
     if ws_alive || launcher_alive || "${as_user[@]}" test -S "$sock"; then log 'a session windowserver or socket already exists'; return 1; fi
-    [[ -x $compositor ]] || { log "missing $compositor (run install)"; return 1; }
+    [[ -x $compositor ]] || { log "missing $compositor (run sugarplum-vm-install.sh)"; return 1; }
     last_logdir=$("${as_user[@]}" readlink "$session/current") || last_logdir=
     log "session user=$session_user prefix=$prefix ($("${as_user[@]}" test -e "$prefix" && echo 'there already' || echo 'not there: this is the first login'))"
     log "KDE session=$kde_id vt=$kde_vt stock dyld mtime=$before_dyld"
@@ -587,7 +586,7 @@ step_e() {
     log "windowserver pid=$(ws_pid) active VT=$(active_tty)"
     # The session installs the relay in the prefix, so what is there can only be checked once it serves.
     wait_for 'the Mach relay' 90 relay_serving || return 1
-    aqua_check_binaries "$(ws_pid)" "$prefix" "$installed" || return 1
+    aqua_check_binaries "$(ws_pid)" "$prefix" || return 1
     "${as_user[@]}" grep -iE 'libseat|logind|seatd' "$ws_logdir/wayland.log" "$ws_logdir/windowserver.log" 2>/dev/null | head -n 5 | tee "$logs/libseat.txt" || true
     loginctl show-session "$new_id" -p State -p Active | tee -a "$logs/session-show.txt"
 }

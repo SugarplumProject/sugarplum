@@ -1,14 +1,15 @@
 #!/usr/bin/env bash
 # Sourced by the runners that use the Mach relay: runtime/relay.sh, which installs it in a prefix, and what reads the logs of
-# such a run. The caller supplies $stage.
+# such a run. The caller supplies $payload.
 # relay_probe_ids PROBE_LOG             prints `CID PID` from the client probe's `PROBE cid=` and `PROBE pid ... expected=` lines
 # relay_server_connected WSLOG CID PID  prints the server's `Mach connection` line that names both this cid and this pid
 # relay_server_disconnected WSLOG CID PID  prints the server's `window released at disconnect` line (logged when any
 #                                       connection goes) for this cid and pid that comes after the connection line
 # relay_sides WSLOG CALCULATOR_PID TEXTEDIT_PID  prints `SIDES calculator=mach|none textedit=mach|none`, and fails unless each
 #                                       pid has a `Mach connection` line with its app's bundle id
+# shellcheck disable=SC2154
 # shellcheck source=runtime/relay.sh
-source "$stage/payload/runtime/relay.sh"
+source "$payload/runtime/relay.sh"
 
 relay_probe_ids() {
     local cid pid

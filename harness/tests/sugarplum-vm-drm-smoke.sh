@@ -1,22 +1,23 @@
 #!/usr/bin/env bash
 # Bare-compositor smoke test of `sugarplum-windowserver --backend drm` on a spare VT (default vt8; KDE stays on its own VT, found at run time).
-# Runs on the VM from ~/sugarplum-work/stage. Needs seatd, the staged binary at
-# $SUGARPLUM_HARNESS_WINDOWSERVER_BIN (default ~/sugarplum-work/bin/sugarplum-windowserver) and sudo (askpass) for chvt, debugfs
+# Runs on the VM from ~/sugarplum-work/stage, with the installed compositor. Needs seatd and sudo (askpass) for chvt, debugfs
 # and the uinput helper. Logs go to ~/sugarplum-work/logs/drm-smoke-<timestamp>.XXXXXX/ (harness.log,
 # windowserver.log, drm-state.log, and desktop.png, output.png, after-resume.png, after-vtkey.png).
 # Steps: enter the VT and start the compositor; save DRM debugfs state; take desktop and output screenshots; click through the
 # uinput helper; chvt to KDE's VT and back round trip; Ctrl+Alt+F<KDE's VT> through the uinput keyboard; stop everything,
 # restore KDE's VT and print "DRM smoke passed". No app runs, so input is checked in the compositor's log: the pointer and
-# button lines, and the shortcut for the keyboard, because a key that no app gets is not logged. The stock dyld mtime is
+# button lines, and the shortcut for the keyboard, because a key that no app gets is not logged. The mtime of the image's dyld is
 # compared before and after. VT safety (watchdog and restore on every exit) comes from sugarplum-vm-vt.sh.
 # shellcheck disable=SC2154  # aqua_vt_home_vt is set by aqua_vt_enter in sugarplum-vm-vt.sh
 set -Eeuo pipefail
 umask 077
 work=$HOME/sugarplum-work
 stage=$work/stage
-windowserver=${SUGARPLUM_HARNESS_WINDOWSERVER_BIN:-$work/bin/sugarplum-windowserver}
+# shellcheck source=harness/tests/sugarplum-vm-runtime.sh
+source "$stage/sugarplum-vm-runtime.sh"
+windowserver=$SUGARPLUM_HARNESS_WINDOWSERVER_BIN
 vt=${SUGARPLUM_HARNESS_VT:-8}
-stock=/usr/local/libexec/darling/usr/lib/dyld
+stock=$SUGARPLUM_RUNTIME_DARLING_ROOT/usr/lib/dyld
 logs=$(mktemp -d "$work/logs/drm-smoke-$(date +%Y%m%d-%H%M%S).XXXXXX")
 sock=/tmp/aqua-windowserver-drm-smoke.sock
 pidfile=$logs/compositor.pid
@@ -24,6 +25,7 @@ ws_log=$logs/windowserver.log
 export SUDO_ASKPASS=$stage/vm-askpass.sh
 echo "LOGS=$logs"
 exec > >(tee "$logs/harness.log") 2>&1
+harness_image
 
 # shellcheck source=sugarplum-vm-vt.sh
 source "$stage/sugarplum-vm-vt.sh"

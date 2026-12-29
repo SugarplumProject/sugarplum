@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Bounded Finder startup diagnostic on Apple's own SkyLight, in a prefix of the finder layer. The Mach relay carries
+# Bounded Finder startup diagnostic on Apple's own SkyLight, in prefix-finder. The Mach relay carries
 # its messages and the readback library presents its pixels, as for the apps of sugarplum-vm-native-events.sh. sugarplum-vm-menus.sh (SUGARPLUM_HARNESS_MODE=menus or menu-perf) adds TextEdit and Calculator.
 #
 # Every run, whatever became of Finder, writes $logs/apple-skylight-report.txt (sugarplum-vm-apple-skylight.sh) and saves a
@@ -14,18 +14,10 @@ work=$HOME/sugarplum-work
 stage=$work/stage
 # shellcheck source=harness/tests/sugarplum-vm-runtime.sh
 source "$stage/sugarplum-vm-runtime.sh"
-if [[ ${1:-} == --apple-lsd ]]; then
-    export DPREFIX=$work/prefix-apple-lsd-finder
-    if [[ -n ${SUGARPLUM_HARNESS_IMAGE:-} ]]; then export DPREFIX=$work/prefix-image; fi
-else
-    export DPREFIX=$work/prefix-finder-diag
-fi
 XDG_RUNTIME_DIR=/run/user/$(id -u)
 export XDG_RUNTIME_DIR WAYLAND_DISPLAY=wayland-0 WINIT_UNIX_BACKEND=wayland QT_QPA_PLATFORM=wayland
 export DBUS_SESSION_BUS_ADDRESS=unix:path=$XDG_RUNTIME_DIR/bus
 unset DISPLAY
-# shellcheck source=runtime/prefix.sh
-source "$payload/runtime/prefix.sh"
 # shellcheck source=runtime/apps.sh
 source "$payload/runtime/apps.sh"
 # shellcheck source=harness/tests/sugarplum-vm-binaries.sh
@@ -34,19 +26,14 @@ source "$stage/sugarplum-vm-binaries.sh"
 source "$stage/sugarplum-vm-relay.sh"
 # shellcheck source=harness/tests/sugarplum-vm-apple-skylight.sh
 source "$stage/sugarplum-vm-apple-skylight.sh"
-aqua_prefix_ensure finder "$DPREFIX"
-system=$(image_system "$DPREFIX")
+# shellcheck source=harness/tests/sugarplum-vm-log-since.sh
+source "$stage/sugarplum-vm-log-since.sh"
 exe=/System/Library/CoreServices/Finder.app/Contents/MacOS/Finder
-echo "5d7d0db44dbe733892220377c67e7417ba4b918abde4d347433a0f24badd1e82  $system$exe" | sha256sum -c -
-keyfile=$work/secrets/dsmos-key
-if [[ ! -f $keyfile || $(wc -c < "$keyfile") -ne 64 ]]; then
-    echo "$keyfile is missing or not 64 bytes; run harness/vm-stage-dsmos-key.sh on the Mac" >&2
-    exit 1
-fi
-dsmos_key=$(< "$keyfile")
+dsmos_key=$(< "$SUGARPLUM_RUNTIME_KEY")
 logs=$(mktemp -d "$work/logs/finder-$(date +%Y%m%d-%H%M%S).XXXXXX")
 echo "LOGS=$logs"
 exec > >(tee "$logs/harness.log") 2>&1
+harness_prefix finder
 sock=$logs/ws.sock
 export SUDO_ASKPASS=$stage/vm-askpass.sh
 # shellcheck source=harness/sugarplum-vm-backend.sh
@@ -59,8 +46,7 @@ windows_up=0 # 1 once the desktop, and with input the iCloud alert, were seen
 browser_due=${SUGARPLUM_HARNESS_FINDER_INPUT:-0}
 app_end='Finder was not started'
 keyboard_layout=${SUGARPLUM_HARNESS_KEYBOARD_LAYOUT:-us}
-stock_root=/usr/local/libexec/darling
-stock=$stock_root/usr/lib/dyld
+stock=$SUGARPLUM_RUNTIME_DARLING_ROOT/usr/lib/dyld
 prior=$(stat -c %y "$stock")
 # shellcheck disable=SC2329 # Invoked by the EXIT trap.
 cleanup() {
@@ -90,7 +76,7 @@ cleanup() {
     fi
     timeout -k 2 10 darling shutdown </dev/null >> "$logs/setup.log" 2>&1
     cp -f "$DPREFIX$relay_errlog" "$logs/relay-launchd.log" 2>/dev/null
-    relay_uninstall "$DPREFIX"
+    relay_remove "$DPREFIX"
     for child in "${app_pids[@]}"; do
         kill "$child" 2>/dev/null
         wait "$child"
@@ -106,8 +92,8 @@ cleanup() {
         fi
         wait "$ws"
     fi
-    if [[ -f $lsd ]]; then tail -n "+$((lines + 1))" "$lsd" > "$logs/launchservicesd.log"; fi
-    if [[ -n ${cas_log:-} ]]; then apple_focus_log > "$logs/cas.log"; fi
+    cp "$DPREFIX$daemons_errlog" "$logs/launchservicesd.log" 2>/dev/null
+    apple_focus_log > "$logs/cas.log"
     rm -f "$sock"
     apple_skylight_report
     after=$(stat -c %y "$stock")
@@ -122,27 +108,15 @@ cleanup() {
     apple_skylight_verdict "$logs/windowserver.log"
     exit "$rc"
 }
-lsd=$DPREFIX/var/log/sugarplum-launchservicesd.log
-if [[ ! -f $lsd && -f $DPREFIX/private/var/log/sugarplum-launchservicesd.log ]]; then
-    lsd=$DPREFIX/private/var/log/sugarplum-launchservicesd.log
-fi
-if [[ ${1:-} == --apple-lsd ]]; then
-    lsd=$DPREFIX/var/log/apple-launchservicesd.stderr
-    cas_log=$DPREFIX/var/log/libtrace_messages.log
-    read -r cas_inode cas_start < <(stat -c "%i %s" "$cas_log" 2>/dev/null || echo "0 0")
-    # Read only this run's check-ins and ownership changes, excluding the
-    # unrelated system log and the previous run's front app.
-    apple_focus_log() {
-        # Darling rotates libtrace at midnight.
-        local offset=$cas_start
-        if [[ $(stat -c %i "$cas_log") != "$cas_inode" ]]; then offset=0; fi
-        tail -c "+$((offset + 1))" "$cas_log" |
-            grep -aE 'launchservices/cas .* (CHECKIN:0x|Making App:.*into menu bar owning process|Calling block with kLSNotify(Became|Lost)Frontmost)' |
-            cut -c1-240
-    }
-fi
-lines=0
-if [[ -f $lsd ]]; then lines=$(wc -l < "$lsd"); fi
+cas_log=$DPREFIX/var/log/libtrace_messages.log
+cas_mark=$(log_mark "$cas_log")
+# Read only this run's check-ins and ownership changes, excluding the
+# unrelated system log and the previous run's front app.
+apple_focus_log() {
+    log_since "$cas_log" "$cas_mark" |
+        grep -aE 'launchservices/cas .* (CHECKIN:0x|Making App:.*into menu bar owning process|Calling block with kLSNotify(Became|Lost)Frontmost)' |
+        cut -c1-240
+}
 trap cleanup EXIT
 trap 'exit 129' HUP
 trap 'exit 130' INT
@@ -197,20 +171,15 @@ if [[ $SUGARPLUM_HARNESS_GOTO_PATH != /* || ! $SUGARPLUM_HARNESS_GOTO_PATH =~ ^[
     exit 2
 fi
 echo "goto_path=$SUGARPLUM_HARNESS_GOTO_PATH"
-mkdir -p "$DPREFIX$folder/Subfolder"
-touch "$DPREFIX$folder"/{Alpha,Bravo}.txt
-if [[ ${SUGARPLUM_HARNESS_FINDER_DATA_MAPPING:-1} == 1 && $system == "$DPREFIX" ]]; then
-    aqua_prefix_data_volume "$DPREFIX"
-fi
+harness_finder_test "$DPREFIX"
 timeout -k 2 10 darling shutdown </dev/null >> "$logs/setup.log" 2>&1 || true
 apple_skylight_forget_windows com.apple.finder
 apple_skylight_keyboard_layout "$keyboard_layout"
-# The images of launchservicesd, from the same list: the relay tells it which app is in front.
-relay_install "$DPREFIX" "$sock" "$logs/mach-relay.log" "$(paste -sd: "$payload/images/calculator-boundary-selection.txt")"
+relay_install "$DPREFIX" "$sock" "$logs/mach-relay.log"
 aqua_backend_enter "$logs/compositor.pid"
 SUGARPLUM_WINDOWSERVER_LOG_FILE="$logs/windowserver.log" \
     SUGARPLUM_LOG=info,sugarplum_windowserver=debug,sugarplum_windowserver_base=debug \
-    aqua_backend_exec "${SUGARPLUM_HARNESS_WINDOWSERVER_BIN:-$work/bin/sugarplum-windowserver}" --socket "$sock" --width 1280 --height 800 > "$logs/wayland.log" 2>&1 &
+    aqua_backend_exec "$SUGARPLUM_HARNESS_WINDOWSERVER_BIN" --socket "$sock" --width 1280 --height 800 > "$logs/wayland.log" 2>&1 &
 ws=$!
 echo "$ws" > "$logs/compositor.pid"
 start_checks=60
@@ -223,27 +192,25 @@ test -S "$sock"
 grep -q "$(aqua_backend_started_pattern)" "$logs/wayland.log"
 # The relay connects to the compositor as launchd loads its job, so Darling boots after the compositor.
 timeout -k 3 25 darling shell uname -a </dev/null >> "$logs/setup.log" 2>&1
-if [[ ${SUGARPLUM_HARNESS_FINDER_DATA_MAPPING:-1} == 1 ]]; then
-    # shellcheck disable=SC2016 # Expanded inside Darling's bash.
-    timeout -k 2 10 darling shell /bin/bash -c '
-        set -eu
-        data=/System/Volumes/Data
-        folder=$1
-        if [[ ! -d $data || -L $data ]]; then
-            echo "Finder Data verification failed: $data is not a real directory" >&2
+# shellcheck disable=SC2016 # Expanded inside Darling's bash.
+timeout -k 2 10 darling shell /bin/bash -c '
+    set -eu
+    data=/System/Volumes/Data
+    folder=$1
+    if [[ ! -d $data || -L $data ]]; then
+        echo "Finder Data verification failed: $data is not a real directory" >&2
+        exit 1
+    fi
+    for name in Alpha.txt Bravo.txt Subfolder; do
+        root_path=$folder/$name
+        data_path=$data$root_path
+        if [[ ! -r $root_path || ! -r $data_path || ! $root_path -ef $data_path ]]; then
+            echo "Finder Data verification failed: $root_path and $data_path do not resolve to the same readable entry" >&2
             exit 1
         fi
-        for name in Alpha.txt Bravo.txt Subfolder; do
-            root_path=$folder/$name
-            data_path=$data$root_path
-            if [[ ! -r $root_path || ! -r $data_path || ! $root_path -ef $data_path ]]; then
-                echo "Finder Data verification failed: $root_path and $data_path do not resolve to the same readable entry" >&2
-                exit 1
-            fi
-        done
-        printf "Finder Data directory verified: %s and %s%s resolve to the same FinderTest entries\n" "$folder" "$data" "$folder"
-    ' finder-data "$folder" </dev/null >> "$logs/setup.log" 2>&1
-fi
+    done
+    printf "Finder Data directory verified: %s and %s%s resolve to the same FinderTest entries\n" "$folder" "$data" "$folder"
+' finder-data "$folder" </dev/null >> "$logs/setup.log" 2>&1
 # Darling resets the system version on boot. Restore the same identity as the controls.
 version=/System/Library/CoreServices/SystemVersion.plist
 timeout -k 2 10 darling shell /bin/cp -f "/Volumes/SystemRoot$payload/overlays$version" "$version" </dev/null >> "$logs/setup.log" 2>&1
@@ -271,9 +238,9 @@ readback_setup "$logs"
 SUGARPLUM_RUNTIME_APP_LOG=${SUGARPLUM_HARNESS_APP_LOG:-sugarplum_layer_readback=debug}
 timeout -k 3 "$finder_timeout" darling shell /usr/bin/env STUB_VERBOSE=1 "SUGARPLUM_LOG=info,$SUGARPLUM_RUNTIME_APP_LOG" \
     DYLD_PRINT_LIBRARIES=1 "${os_log_env[@]}" "${readback_env[@]}" DYLD_SHARED_REGION=private \
-    "DYLD_SHARED_CACHE_DIR=/Volumes/SystemRoot$work/media/dyld" \
+    "DYLD_SHARED_CACHE_DIR=/Volumes/SystemRoot$SUGARPLUM_RUNTIME_APPLE/dyld" \
     "DARLING_DYLD_CACHE_PROBE_IMAGE=$images" OBJC_DISABLE_PREOPTIMIZATION=YES \
-    DYLD_INSERT_LIBRARIES="$tracer":/usr/lib/libaqua-app-metadata-test.dylib$trace_inserts$readback_inserts \
+    DYLD_INSERT_LIBRARIES="$tracer":/usr/lib/libaqua-app-metadata-test.dylib$db_inserts$trace_inserts$readback_inserts \
     ${trace_env[@]+"${trace_env[@]}"} \
     "DARLING_DSMOS_KEY=$dsmos_key" \
     "$exe" -NSWindowHostsLayersInWindowServer NO -NSUseRemoteSavePanel NO "${finder_args[@]}" "$folder" </dev/null > "$logs/app.log" 2>&1 &
