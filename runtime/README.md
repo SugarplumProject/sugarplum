@@ -20,7 +20,7 @@ The scripts of the desktop session: what installs it, what a login runs, and wha
 
 Only root can change the first seven, and every user can read them. The last two follow `XDG_DATA_HOME` and `XDG_STATE_HOME`.
 
-**For now, only one user should be logged in to a session at a time.** All sessions keep the contents of their windows in the same folder, `/tmp/sugarplum/surfaces`, under names that another session can use too. Other users of the machine can read the window contents in there.
+Several users can be logged in to a session at once. The contents of a window are in memory that only the app and the compositor of its session have, so other users can neither read nor change them.
 
 ## Install and uninstall
 

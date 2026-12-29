@@ -46,7 +46,10 @@ conf_dst=/etc/sddm.conf.d/sugarplum.conf
 session_src=$stage/payload/runtime/session
 state_conf=/var/lib/sddm/state.conf
 stock=/usr/local/libexec/darling/usr/lib/dyld
-deadline=${SUGARPLUM_HARNESS_SDDM_DEADLINE:-300}
+# With SUGARPLUM_HARNESS_SESSION_BESIDE, a second user, login keeps its session and runs this script again for that user, so that both
+# are logged in at once (sugarplum-vm-two-sessions.sh checks them then). Afterwards the first session has to be as it was.
+beside=${SUGARPLUM_HARNESS_SESSION_BESIDE:-}
+deadline=${SUGARPLUM_HARNESS_SDDM_DEADLINE:-$([[ -n $beside ]] && echo 900 || echo 300)}
 # How long a login may take to make the user's prefix.
 prepare_limit=300
 
@@ -109,7 +112,8 @@ case ${1:-} in
     check|desktop)
         mode=$1
         if ((${#as_user[@]})); then echo "$mode runs only for the user who runs it" >&2; exit 2; fi ;;
-    login) mode=$1 ;;
+    login) mode=$1 ;;&
+    login) [[ $beside != "$session_user" ]] || { echo 'SUGARPLUM_HARNESS_SESSION_BESIDE has to be another user' >&2; exit 2; } ;;
     *) echo "Usage: $0 {install|uninstall|check|login|desktop|systemuiserver|controlcenter}" >&2; exit 2 ;;
 esac
 
@@ -178,7 +182,7 @@ watchdog_file=$logs/watchdog.pid
 
 ws_pid() { "${as_user[@]}" cat "$session/windowserver.pid" 2>/dev/null || true; }
 ws_alive() { local p; p=$(ws_pid); [[ -n $p ]] && alive "$p"; }
-launcher_alive() { pgrep -f 'bin/sugarplum-session' >/dev/null 2>&1; }
+launcher_alive() { pgrep -u "$session_user" -f 'bin/sugarplum-session' >/dev/null 2>&1; }
 active_tty() { cat /sys/class/tty/tty0/active; }
 greeter_pids() { pgrep -f 'sddm-greeter' 2>/dev/null || true; }
 session_exists() { loginctl show-session "$1" -p Id >/dev/null 2>&1; }
@@ -610,9 +614,25 @@ step_f() {
     "${as_user[@]}" tee "$ws_logdir/failed-processes.txt" < "$logs/failed-processes.txt" > /dev/null
     return "$rc"
 }
+# The second user logs in, is checked and logs out while this session waits on its VT.
+log_in_beside() {
+    ensure_kde || return 1
+    log "TWO_SESSIONS $beside logs in beside $session_user"
+    env -u SUGARPLUM_HARNESS_SESSION_BESIDE SUGARPLUM_HARNESS_SDDM_DEADLINE=450 SUGARPLUM_HARNESS_SESSION_USER="$beside" \
+        SUGARPLUM_HARNESS_SESSION_BESIDE_OF="$session_user" bash "$stage/sugarplum-vm-sddm-session.sh" login || { log "the login of $beside failed"; return 1; }
+    ws_alive || { log "the compositor of $session_user is gone"; return 1; }
+    sudo -A loginctl activate "$new_id" || return 1
+    sleep 3
+    # The pixels are compared again: nothing of the other session may show, and Calculator is as it was left.
+    (source "$stage/sugarplum-vm-session-login.sh" && still_there)
+}
 use_apps() {
     # A shell of its own, since the helpers have functions with the names of some here.
-    if [[ $mode == login ]]; then (source "$stage/sugarplum-vm-session-login.sh" && login_test); return $?; fi
+    if [[ $mode == login ]]; then
+        (source "$stage/sugarplum-vm-session-login.sh" && login_test) || return 1
+        [[ -z $beside ]] || log_in_beside
+        return
+    fi
     if [[ $mode == desktop || $mode == systemuiserver || $mode == controlcenter ]]; then
         local step_timeout=190
         if [[ $mode == controlcenter ]]; then step_timeout=380; fi
@@ -644,7 +664,15 @@ use_apps() {
 
 # After logout SDDM removes a display that SwitchToGreeter created and jumps back to KDE's VT when another session (KDE)
 # is logged in there; otherwise it shows a greeter. Accept either and record which.
-greeter_after_logout() { greeter_on_active_vt || { [[ $(active_tty) == "tty$kde_vt" ]] && kde_active; }; }
+# If another user has a Sugarplum session beside this one, SDDM goes to that one instead, since it is the last one it started.
+greeter_after_logout() { greeter_on_active_vt || { [[ $(active_tty) == "tty$kde_vt" ]] && kde_active; } || first_session_active; }
+# The session of the user in SUGARPLUM_HARNESS_SESSION_BESIDE_OF is the one in front. That user's KDE session does not count.
+first_session_active() {
+    local first=${SUGARPLUM_HARNESS_SESSION_BESIDE_OF:-} id
+    [[ -n $first ]] || return 1
+    id=$(loginctl show-seat seat0 -p ActiveSession --value) || return 1
+    [[ -n $id && $id != "$kde_id" && $(loginctl show-session "$id" -p Name --value) == "$first" ]]
+}
 # logind keeps a logged-out session in State=closing while leftover processes run (KillUserProcesses=no).
 session_closed() {
     session_exists "$new_id" || return 0
@@ -671,6 +699,8 @@ step_g() {
     if greeter_on_active_vt; then
         log 'after logout: SDDM shows a greeter'
         capture_x greeter-after-logout
+    elif first_session_active; then
+        log "after logout: SDDM went to the session of $SUGARPLUM_HARNESS_SESSION_BESIDE_OF on $(active_tty)"
     else
         log "after logout: SDDM returned to the KDE session $kde_id on tty$kde_vt"
     fi

@@ -134,10 +134,6 @@ cleanup() {
     if [[ -n ${ws:-} ]]; then
         kill -KILL "$ws" 2>/dev/null
         wait "$ws"
-        while read -r owner wid; do
-            file=/tmp/sugarplum/surfaces/$owner-$wid.shm
-            if [[ -f $file && -O $file ]]; then rm -- "$file"; fi
-        done < <(sed -nE 's/.*window (created|flushed) pid=([0-9]+) wid=([0-9]+).*/\2 \3/p' "$logs/wayland.log" | sort -u)
     fi
     if [[ -f $lsd ]]; then tail -n "+$((lines + 1))" "$lsd" > "$logs/launchservicesd.log"; fi
     if [[ -n ${database_mode:-} ]]; then

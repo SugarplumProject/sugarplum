@@ -1,0 +1,158 @@
+#!/usr/bin/env bash
+# Sourced by sugarplum-vm-session-login.sh in a login with SUGARPLUM_HARNESS_SESSION_BESIDE, once the second user's desktop is up too,
+# in a shell of its own. The first user (SUGARPLUM_HARNESS_SESSION_BESIDE_OF) is still logged in, on another VT. It checks that each
+# session has only its own windows and buffers. The runner supplies $logs, $compositor, $session_user, $sock, as_user, log and
+# wait_for, and sudo works without a question.
+#   two_sessions_test   the window list of each compositor names only processes of its user; the two have no window buffer in
+#                       common, and there is none in a file; neither user can look at the other's buffers; a buffer of a running app
+#                       cannot be resized; an app that is killed leaves no buffer in its compositor, and the other session keeps all
+#                       of its own. Prints TWO_SESSIONS lines
+# shellcheck disable=SC2154
+buffer_name=memfd:sugarplum-window
+
+# The places of another user's session, as the runner has them for its own.
+session_dir_of() { printf '%s/.local/state/sugarplum/session' "$(getent passwd "$1" | cut -d: -f6)"; }
+server_of() { sudo -A cat "$(session_dir_of "$1")/windowserver.pid"; }
+# Reads the processes of both users once, into $logs/buffers.txt: a line `USER PID INODE` for each window buffer that one has mapped.
+# One process does it all, because a process of Darling has thousands of mappings.
+scan_buffers() {
+    sudo -A python3 -I - "$buffer_name" "$SUGARPLUM_HARNESS_SESSION_BESIDE_OF" "$session_user" <<'PY' | sort -u > "$logs/buffers.txt"
+import os, pwd, sys
+name = sys.argv[1]
+users = {pwd.getpwnam(user).pw_uid: user for user in sys.argv[2:]}
+for pid in filter(str.isdigit, os.listdir("/proc")):
+    try:
+        user = users.get(os.stat(f"/proc/{pid}").st_uid)
+        if user:
+            with open(f"/proc/{pid}/maps") as maps:
+                for line in maps:
+                    if name in line:
+                        print(user, pid, line.split()[4])
+    except (FileNotFoundError, ProcessLookupError):
+        pass
+PY
+}
+# From the last scan: the buffers of a process, and the processes of a user, other than the compositor, that have any.
+buffers_of() { awk -v pid="$1" '$2 == pid { print $3 }' "$logs/buffers.txt" | sort -u; }
+apps_of() { awk -v user="$1" -v server="$(server_of "$1")" '$1 == user && $2 != server { print $2 }' "$logs/buffers.txt" | sort -u; }
+fail() { log "TWO_SESSIONS FAIL $*"; return 1; }
+
+# The windows of a session: its list, whose pids are those of Darling's guest, has to be of apps that its own log names.
+check_windows() { # USER
+    local user=$1 dir list current known pid count=0
+    dir=$(session_dir_of "$user")
+    current=$(sudo -A readlink "$dir/current") || return 1
+    sudo -A -u "$user" timeout -k 2 12 "$compositor" window-list "$dir/windowserver.sock" aw-two-sessions.json --timeout 8 \
+        || { fail "no window list of $user"; return 1; }
+    list=$logs/aw-two-sessions-$user.json
+    # shellcheck disable=SC2024 # the copy is for this user
+    sudo -A cat "$current/aw-two-sessions.json" > "$list" || return 1
+    known=$(sudo -A cat "$current/wayland.log" | sed -nE 's/.*presenter attached.* pid=([0-9]+).*/\1/p' | sort -u)
+    for pid in $(python3 -I - "$list" <<'PY'
+import json, sys
+def pids(value):
+    if isinstance(value, dict):
+        for key, one in value.items():
+            if key == "owner_pid" and isinstance(one, int):
+                yield one
+            else:
+                yield from pids(one)
+    elif isinstance(value, list):
+        for one in value:
+            yield from pids(one)
+print(*sorted(set(pids(json.load(open(sys.argv[1]))))))
+PY
+    ); do
+        count=$((count + 1))
+        grep -qx "$pid" <<< "$known" || log "note: process $pid in the window list of $user presents nothing"
+    done
+    ((count > 0)) || { fail "the window list of $user is empty"; return 1; }
+    log "TWO_SESSIONS windows user=$user processes=$count"
+}
+
+# Every buffer that a compositor has is that of an app of the same user, and the other way round.
+same_buffers() { # USER
+    scan_buffers
+    awk -v user="$1" -v server="$(server_of "$1")" '$1 == user && $2 == server { print $3 }' "$logs/buffers.txt" | sort -u > "$logs/buffers-$1.txt"
+    [[ -s $logs/buffers-$1.txt ]] && diff -q <(awk -v user="$1" -v server="$(server_of "$1")" '$1 == user && $2 != server { print $3 }' "$logs/buffers.txt" | sort -u) "$logs/buffers-$1.txt" > /dev/null
+}
+check_buffers() { # USER
+    # An app can make a window during a scan, so ask again before it counts.
+    wait_for "the buffers of $1's apps and compositor to be the same" 10 same_buffers "$1" || { fail "$1's compositor and apps have different buffers, or none"; return 1; }
+    log "TWO_SESSIONS buffers user=$1 compositor=$(server_of "$1") count=$(wc -l < "$logs/buffers-$1.txt") apps=$(apps_of "$1" | wc -l)"
+}
+
+# A user who is not the owner can neither list nor open what a process has mapped.
+check_closed() { # USER OTHER
+    local pid
+    for pid in $(server_of "$2") $(apps_of "$2"); do
+        if sudo -A -u "$1" cat "/proc/$pid/maps" > /dev/null 2>&1 || sudo -A -u "$1" ls "/proc/$pid/map_files" "/proc/$pid/fd" > /dev/null 2>&1; then
+            fail "$1 can look into process $pid of $2"
+            return 1
+        fi
+    done
+    log "TWO_SESSIONS closed user=$1 cannot see the buffers of $2"
+}
+
+# What the app could do with its own descriptor: another size. Root opens the very file that the app has mapped.
+check_resize() { # USER
+    local app server
+    app=$(apps_of "$1" | head -1)
+    server=$(server_of "$1")
+    sudo -A python3 -I - "$app" "$buffer_name" <<'PY' || { fail "a buffer of a running app can be resized"; return 1; }
+import errno, os, sys
+pid, name = sys.argv[1:]
+place = next(line.split()[0] for line in open(f"/proc/{pid}/maps") if name in line)
+low, high = (int(part, 16) for part in place.split("-"))
+fd = os.open(f"/proc/{pid}/map_files/{low:x}-{high:x}", os.O_RDWR)
+size = os.fstat(fd).st_size
+for new in (0, size // 2, size + 4096):
+    try:
+        os.ftruncate(fd, new)
+    except OSError as error:
+        print(f"resize {size} -> {new}: {errno.errorcode[error.errno]}")
+        if error.errno != errno.EPERM:
+            sys.exit(1)
+    else:
+        sys.exit(f"resize {size} -> {new} worked")
+sys.exit(os.fstat(fd).st_size != size)
+PY
+    sleep 1
+    [[ $(server_of "$1") == "$server" && -e /proc/$server ]] || { fail "the compositor of $1 is gone after that"; return 1; }
+    log "TWO_SESSIONS resize user=$1 app=$app refused, and the compositor runs on"
+}
+
+# Calculator is killed, and not Dock or Finder, which the rest of the run needs.
+check_killed() { # USER OTHER
+    local server app victim='' count gone other_before
+    server=$(server_of "$1")
+    for app in $(apps_of "$1"); do
+        if sudo -A cat "/proc/$app/maps" | grep -q '/Calculator.app/'; then victim=$app; fi
+    done
+    [[ -n $victim ]] || { fail "no Calculator to kill"; return 1; }
+    scan_buffers
+    gone=$(buffers_of "$victim")
+    count=$(wc -l <<< "$gone")
+    other_before=$(buffers_of "$(server_of "$2")")
+    sudo -A kill -KILL "$victim"
+    # shellcheck disable=SC2329 # wait_for calls it
+    buffers_left() { scan_buffers; ! grep -qxF "$gone" < <(buffers_of "$server"); }
+    wait_for "the killed app's buffers to go" 15 buffers_left || { fail "the compositor keeps buffers of a killed app"; return 1; }
+    [[ $(buffers_of "$(server_of "$2")") == "$other_before" ]] || { fail "$2's buffers changed with it"; return 1; }
+    log "TWO_SESSIONS killed user=$1 app=$victim: its $count buffers are gone from the compositor, and $2 has all of its own"
+}
+
+two_sessions_test() {
+    local first=$SUGARPLUM_HARNESS_SESSION_BESIDE_OF second=$session_user user both files
+    for user in "$first" "$second"; do
+        [[ -e /proc/$(server_of "$user") ]] || { fail "$user has no compositor"; return 1; }
+        check_windows "$user" && check_buffers "$user" || return 1
+    done
+    both=$(comm -12 "$logs/buffers-$first.txt" "$logs/buffers-$second.txt")
+    [[ -z $both ]] || { fail "both sessions have the buffers $both"; return 1; }
+    files=$(sudo -A find /tmp/sugarplum /dev/shm "$(session_dir_of "$first")" "$(session_dir_of "$second")" -name '*.shm' -newer "$logs/state.conf.saved" 2>/dev/null)
+    [[ -z $files ]] || { fail "window contents in files: $files"; return 1; }
+    check_closed "$first" "$second" && check_closed "$second" "$first" || return 1
+    check_resize "$second" && check_killed "$second" "$first" || return 1
+    log "TWO_SESSIONS PASS $first and $second"
+}

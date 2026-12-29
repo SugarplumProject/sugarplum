@@ -150,10 +150,10 @@ for file in "$work"/stage/*.tar.zst "$work"/stage/*.tgz "$work"/stage/*.pre[0-9]
 done
 drop 'Stale staged files' ${staged[@]+"${staged[@]}"} "$work"/stage/._*
 
-# Window backing files, pixel dumps, logs of apps and run directories in /tmp have no owner once nothing is running.
+# Logs of apps and run directories in /tmp have no owner once nothing is running.
 if [[ -z $busy ]]; then
     leftovers=()
-    for file in "$tmp"/sugarplum/{surfaces,dumps,logs}/* "$tmp"/aqua-paired-vm.* "$tmp"/aqua-vt-watchdog.* "$tmp"/sugarplum-cursor-*; do
+    for file in "$tmp"/sugarplum/logs/* "$tmp"/aqua-paired-vm.* "$tmp"/aqua-vt-watchdog.* "$tmp"/sugarplum-cursor-*; do
         if [[ -O $file ]]; then leftovers+=("$file"); fi
     done
     drop 'Leftovers in /tmp' ${leftovers[@]+"${leftovers[@]}"}

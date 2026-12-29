@@ -88,7 +88,7 @@ case ${1:-paired} in
         command="$session install && $session desktop && $session desktop" ;;
     sddm-session)
         session="bash $stage/sugarplum-vm-sddm-session.sh"
-        command="$session install && $session $([[ -n $session_user ]] && echo login || echo check)" ;;
+        command="$session install && $session $([[ -n $session_user || -n ${SUGARPLUM_HARNESS_SESSION_BESIDE:-} ]] && echo login || echo check)" ;;
     memory-entry) command="bash $stage/sugarplum-vm-memory-entry.sh" ;;
     window-buffer) command="bash $stage/sugarplum-vm-window-buffer.sh" ;;
     mach-relay) command="bash $stage/sugarplum-vm-mach-relay.sh" ;;
