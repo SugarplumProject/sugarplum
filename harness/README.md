@@ -115,7 +115,7 @@ There are two QEMU development VMs on the Mac, both reached over SSH on `127.0.0
 
 To test another compositor on purpose, name its file on the Mac: `SUGARPLUM_HARNESS_WINDOWSERVER_BIN=PATH just vm-test calculator`. The run says `NOT THE CURRENT TREE`. That compositor stays installed until the next `just vm-test` or `just deploy` without the variable.
 
-The run also says so if `SUGARPLUM_HARNESS_MIG_DEFINITIONS` names message definitions other than those that `rust/flake.lock` pins.
+The run also says so if `SUGARPLUM_HARNESS_MIG_DEFINITIONS` names a folder with message definitions other than those that `rust/flake.lock` pins.
 
 Darling itself is not rebuilt. It comes from the archive in `dist/` that `just build-darling` makes. A run stops if there is none for the pinned commit, and says `NOT THE CURRENT TREE` if that archive was not built from the commit pinned in `darling`.
 

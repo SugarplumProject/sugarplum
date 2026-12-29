@@ -218,37 +218,48 @@ echo untracked > "$r/rust/crates/ws/src/new.rs"
 vm_test
 ran && [[ $(builds) == 'mach-o windowserver' && $(cat "$ws") == *untracked* ]] || fail "an untracked source: built '$(builds)'"
 grep -qx "# submodule rust $(git -C "$r/rust" rev-parse HEAD)-dirty" "$vm/logs/manifest.sha256" || fail 'the manifest does not say that rust has changes'
-# rust/flake.lock pins rustc and the message definitions, which the builds generate code from with a script.
-for f in flake.lock scripts/generate.py; do
+# rust/flake.lock pins rustc and the message definitions, which the builds generate code from with a crate of rust.
+for f in flake.lock crates/generator.rs; do
     echo changed >> "$r/rust/$f"
     vm_test
     ran && [[ $(builds) == 'mach-o windowserver' ]] || fail "another $f of rust: built '$(builds)'"
 done
-# So does a file that the caller names instead, by its content. One of a development shell is what the lock pins.
-echo definitions > "$T/definitions.json"
-export SUGARPLUM_HARNESS_MIG_DEFINITIONS=$T/definitions.json
+# So does a folder that the caller names instead, by the content of its files and of the table beside it. One of a development
+# shell is what the lock pins.
+mkdir -p "$T/protocol/definitions/routines"
+definition=$T/protocol/definitions/routines/One.sky
+echo definition > "$definition"
+echo table > "$T/protocol/one.tsv"
+export SUGARPLUM_HARNESS_MIG_DEFINITIONS=$T/protocol/definitions
 vm_test
 ran && [[ $(builds) == 'mach-o windowserver' ]] || fail "other message definitions: built '$(builds)'"
 vm_test
 ran && [[ -z $(builds) ]] || fail "the same message definitions: built '$(builds)'"
-touch -r "$T/definitions.json" "$T/time"
-echo changed > "$T/definitions.json"
-touch -r "$T/time" "$T/definitions.json"
+for f in "$definition" "$T/protocol/one.tsv"; do
+    touch -r "$f" "$T/time"
+    echo changed > "$f"
+    touch -r "$T/time" "$f"
+    vm_test
+    ran && [[ $(builds) == 'mach-o windowserver' ]] || fail "changed message definitions, ${f##*/}: built '$(builds)'"
+    said "NOT THE CURRENT TREE: the message definitions are" || fail 'other message definitions are not reported'
+done
+echo new > "${definition%/*}/Two.sky"
 vm_test
-ran && [[ $(builds) == 'mach-o windowserver' ]] || fail "changed message definitions: built '$(builds)'"
-said "NOT THE CURRENT TREE: the message definitions are" || fail 'other message definitions are not reported'
-ln -s definitions.json "$T/link.json"
-export SUGARPLUM_HARNESS_MIG_DEFINITIONS=$T/link.json
+ran && [[ $(builds) == 'mach-o windowserver' ]] || fail "a new message definition: built '$(builds)'"
+ln -s protocol/definitions "$T/link"
+export SUGARPLUM_HARNESS_MIG_DEFINITIONS=$T/link
 vm_test
 ran && [[ -z $(builds) ]] || fail "a link to the same message definitions: built '$(builds)'"
-echo 'changed behind the link' > "$T/definitions.json"
+echo 'changed behind the link' > "$definition"
 vm_test
 ran && [[ $(builds) == 'mach-o windowserver' ]] || fail "changed message definitions behind a link: built '$(builds)'"
-for f in "$T/none.json" definitions.json; do
+mkdir -p "$T/no-table/definitions" "$T/a space/definitions" "$T/spaced-table/definitions"
+echo table | tee "$T/a space/one.tsv" > "$T/spaced-table/a table.tsv"
+for f in "$T/none" protocol/definitions "$definition" "$T/no-table/definitions" "$T/a space/definitions" "$T/spaced-table/definitions"; do
     SUGARPLUM_HARNESS_MIG_DEFINITIONS=$f vm_test
     stopped && [[ -z $(builds) ]] && said SUGARPLUM_HARNESS_MIG_DEFINITIONS || fail "message definitions in $f"
 done
-export SUGARPLUM_HARNESS_MIG_DEFINITIONS=/nix/store/0-mig-definitions.json
+export SUGARPLUM_HARNESS_MIG_DEFINITIONS=/nix/store/0-source/definitions
 vm_test
 ran && [[ $(builds) == 'mach-o windowserver' ]] || fail "back to the pinned message definitions: built '$(builds)'"
 unset SUGARPLUM_HARNESS_MIG_DEFINITIONS
