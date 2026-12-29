@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Copies DARLING_DSMOS_KEY from the repo-root .env to ~/sugarplum-work/secrets/dsmos-key on the VM (dir 0700, file 0600,
-# no trailing newline, written to a temporary name and renamed). The key goes over stdin, never argv, and is never printed. sugarplum-vm-finder.sh reads it from there.
+# no trailing newline, written to a temporary name and renamed). The key goes over stdin, never argv, and is never printed. sugarplum-vm-install.sh installs it from there.
 set -euo pipefail
 root=$(cd "$(dirname "$0")/../.." && pwd)
 here=$root/harness/vm

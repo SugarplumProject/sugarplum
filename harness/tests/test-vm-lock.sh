@@ -83,10 +83,10 @@ printf '#!/bin/sh\necho 0\n' > "$a/harness/vm/host-thermal.sh"
 printf '#!/bin/sh\necho Darwin\n' > "$T/bin/uname" # the branch of vm-test.sh with the thermal sampler
 # Shorter pauses of the sampler.
 printf '#!/bin/sh\ncase $1 in 3) set -- .3 ;; esac\nexec /bin/sleep "$@"\n' > "$T/bin/sleep"
-# The runner, also as the session's `install`. Like the real ones it writes through a `tee`, prints in its cleanup, waits for a
+# The runner, which deploy runs as its installation. Like the real ones it writes through a `tee`, prints in its cleanup, waits for a
 # program under `timeout`, and leaves a watchdog in a session of its own that acts if the cleanup did not run.
 # $T/mode: `silent` prints nothing before its cleanup, `stubborn` ignores TERM.
-cat > "$a/harness/tests/sugarplum-vm-apple-lsd.sh" <<'SH'
+cat > "$a/harness/tests/sugarplum-vm-native-events.sh" <<'SH'
 #!/usr/bin/env bash
 mode=$(cat "$T/mode")
 export mode
@@ -121,7 +121,12 @@ done
 echo "end $$" >> "$T/events"
 echo RAN
 SH
-cp "$a/harness/tests/sugarplum-vm-apple-lsd.sh" "$a/harness/tests/sugarplum-vm-sddm-session.sh"
+# The installation before a test, under the same lock, is over at once.
+cat > "$a/harness/tests/sugarplum-vm-install.sh" <<'SH'
+#!/usr/bin/env bash
+if [[ -z ${SUGARPLUM_HARNESS_MANIFEST:-} ]]; then exec bash "${0%/*}/sugarplum-vm-native-events.sh"; fi
+if flock -n 7 7>>"$HOME/.sugarplum-vm.lock"; then echo 'installed without the lock' >> "$T/events"; exit 1; fi
+SH
 cat > "$a/harness/vm/vm-ssh.sh" <<'SH'
 #!/usr/bin/env python3
 import os, subprocess, sys, threading
@@ -365,11 +370,11 @@ connection_cut() {
 hand_and_down() {
     reset talking
     run "$a/harness/vm/vm-stage.sh"
-    start first "$a/harness/vm/vm-ssh.sh" 'bash ~/sugarplum-work/stage/sugarplum-vm-apple-lsd.sh by-hand'
+    start first "$a/harness/vm/vm-ssh.sh" 'bash ~/sugarplum-work/stage/sugarplum-vm-native-events.sh by-hand'
     until_true 60 'the runner started by hand' happened '^start'
     before=$(tree)
     run vm_test "$b"
-    ((status == 1)) && said out 'started without the lock' && said out 'sugarplum-vm-apple-lsd.sh by-hand' && [[ $(events '^start') == 1 ]] ||
+    ((status == 1)) && said out 'started without the lock' && said out 'sugarplum-vm-native-events.sh by-hand' && [[ $(events '^start') == 1 ]] ||
         fail 'a runner started by hand does not block'
     [[ $(tree) == "$before" ]] || fail 'the run that a runner started by hand blocks changed something'
     SUGARPLUM_HARNESS_VM_LOCK_WAIT=60 start second vm_test "$b"

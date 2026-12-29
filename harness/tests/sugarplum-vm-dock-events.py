@@ -20,8 +20,6 @@ def check(run):
                 expected.add((bundle, int(pid), int(asn)))
     seen = Counter()
     log = run / "db-trace.log"
-    if not log.exists():
-        log = run.parents[1] / "prefix-apple-lsd-finder/var/log/libtrace_messages.log"
     marker = f"[Dock ({dock})]: com.apple.launchservices/cas Debug: Calling block with kLSNotifyApplication"
     with log.open(errors="replace") as stream:
         for line in stream:

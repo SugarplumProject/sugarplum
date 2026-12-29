@@ -8,9 +8,10 @@ import hashlib
 pid = gdb.selected_inferior().pid
 maps = open('/proc/%d/maps' % pid).readlines()
 kernel = next(line for line in maps if 'r-xp' in line and
-              'prefix-apple-db/usr/lib/system/libsystem_kernel.dylib' in line)
+              '/usr/lib/system/libsystem_kernel.dylib' in line)
 base = int(kernel.split('-')[0], 16)
-with open(kernel.split()[-1], 'rb') as f:
+# Not by its path: that is in the Darling's own view of the files, where the image is under the prefix.
+with open('/proc/%d/map_files/%s' % (pid, kernel.split()[0]), 'rb') as f:
     digest = hashlib.sha256(f.read()).hexdigest()
 if digest != '6c815cd0e19f65127c384c8ab89664eaa0f6081200765cca9fde37474426cf24':
     raise gdb.GdbError('Unexpected libsystem_kernel, recheck _cerror_nocancel offset')

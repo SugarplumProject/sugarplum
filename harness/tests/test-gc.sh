@@ -41,9 +41,14 @@ file prefix-mine/.keep
 file prefix-mixed-skylight/System/x
 file prefix-apple-skylight/System/x
 file check.AbC123/prefix/x
+# Of the runners on the system image. What an update moved out of a prefix, and an old prefix, can be the user's.
+file prefix-finder/var/log/system.log
+file prefix-finder.set-aside/0123456789abcdef/usr/lib/libmine.dylib
+file prefix-finder.set-aside-2/0123456789abcdef/usr/lib/libmine.dylib
+file prefix-finder.before-images/var/log/system.log
 file stage/darling.tar.zst
 file stage/SkyLight.pre69
-file stage/iokitd-patched
+file stage/mine
 file stage/finder-images.txt
 file media/dyld/cache
 # The user's own session: only old logs go, and never the latest session's.
@@ -55,6 +60,8 @@ mkdir -p "$work/$state/session"
 ln -s ../logs/session-20200101-000000.aaaaaa "$work/$state/session/current"
 file $prefix/var/log/system.log
 file $prefix/Users/me/Documents/system.log
+file $prefix.set-aside/0123456789abcdef/usr/lib/libmine.dylib
+file $prefix.before-images/var/log/system.log
 age
 find "$tmp/.local" -exec touch -t 202001010000 {} +
 touch -t 202001030000 "$work/$state/logs/session-20200103-000000.cccccc"
@@ -92,8 +99,11 @@ gone logs/dock-20200101-000000.aaaaaa logs/native-events-20200101-000000.dddddd/
     prefix-apple-lsd prefix-apple-lsd.workdir prefix-mixed-skylight check.AbC123 stage/darling.tar.zst stage/SkyLight.pre69
 kept elsewhere/log/system.log prefix-calculator-vm prefix-memory-entry logs/dock-20200102-000000.bbbbbb logs/finder-20200101-000000.cccccc logs/native-events-20200101-000000.dddddd \
     logs/session-20200101-000000.eeeeee logs/session-20990101-000000.ffffff prefix-apple-db/System/x \
-    prefix-apple-desktop/var/log/libtrace_messages.log prefix-apple-db/var/log/apple-db.stderr prefix-mine prefix-apple-skylight/System/x stage/iokitd-patched stage/finder-images.txt media/dyld/cache
+    prefix-apple-desktop/var/log/libtrace_messages.log prefix-apple-db/var/log/apple-db.stderr prefix-mine prefix-apple-skylight/System/x stage/mine stage/finder-images.txt media/dyld/cache
 gone $state/logs/session-20200102-000000.bbbbbb $prefix/var/log/system.log
+gone prefix-finder/var/log/system.log
+kept prefix-finder prefix-finder.set-aside/0123456789abcdef/usr/lib/libmine.dylib prefix-finder.set-aside-2/0123456789abcdef/usr/lib/libmine.dylib \
+    prefix-finder.before-images/var/log/system.log $prefix.set-aside/0123456789abcdef/usr/lib/libmine.dylib $prefix.before-images/var/log/system.log
 kept $state/logs/session-20200101-000000.aaaaaa $state/logs/session-20200103-000000.cccccc $prefix/Users/me/Documents/system.log
 [[ ! -e $tmp/tmp/sugarplum/surfaces/1-1.shm ]] || fail 'kept /tmp window file'
 echo 'sugarplum-vm-gc: OK'

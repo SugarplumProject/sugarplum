@@ -1,12 +1,12 @@
 #!/usr/bin/env bash
-# Runs stage/memory-entry-probe (harness/probes/memory_entry_probe.c) under Darling in its own isolated prefix and checks
+# Runs stage/memory-entry-probe (harness/probes/memory_entry_probe.c) under Darling in a prefix of its own, prefix-memory, and checks
 # from Linux that a file-backed Mach memory entry really shares pages with the host file:
 #  - the probe runs with --file /Volumes/SystemRoot/tmp/sugarplum/<unique>.bin --hold-ms 5000;
 #  - while the child holds, this script writes pattern C into the host file /tmp/sugarplum/<unique>.bin
 #    (the child must see it through its Mach mapping);
 #  - after the probe exits, cmp checks that the host file holds patterns A and B at the offsets the probe printed.
 # Prints the probe's CASE lines, HOST file-has-A/B PASS|FAIL lines and a SUMMARY; exit 0 only if everything passed and
-# the stock /usr/local/libexec/darling/usr/lib/dyld mtime did not change. Runs on the VM from ~/sugarplum-work/stage
+# the mtime of the image's dyld did not change. Runs on the VM from ~/sugarplum-work/stage
 # (`just vm-test memory-entry`). Logs: ~/sugarplum-work/logs/memory-entry-<timestamp>/.
 # Environment kept minimal: no AppKit, shared cache or dyld overrides (no DYLD_*, DARLING_DYLD_CACHE_PROBE_IMAGE, crash
 # tracer insertion); the probe is plain C against Darling's libSystem. Optional: PROBE_TRANSPORT=special|registered|bootstrap.
@@ -18,9 +18,6 @@ set -Eeuo pipefail
 work=$HOME/sugarplum-work; stage=$work/stage; probe=$stage/memory-entry-probe
 # shellcheck source=harness/tests/sugarplum-vm-runtime.sh
 source "$stage/sugarplum-vm-runtime.sh"
-export DPREFIX=$work/prefix-memory-entry
-# shellcheck source=runtime/prefix.sh
-source "$payload/runtime/prefix.sh"
 # shellcheck source=harness/tests/sugarplum-vm-thermal.sh
 source "$stage/sugarplum-vm-thermal.sh"
 # shellcheck source=harness/tests/sugarplum-vm-binaries.sh
@@ -29,12 +26,12 @@ run=$work/logs/memory-entry-$(date +%Y%m%d-%H%M%S); mkdir -p "$run"
 exec > >(tee "$run/harness.log") 2>&1
 thermal_note start
 fail() { echo "SUMMARY FAIL $* logs=$run"; exit 1; }
-aqua_prefix_ensure base "$DPREFIX" || fail "the prefix could not be assembled"
+harness_prefix memory || fail "the prefix is not ready"
 log=$run/probe.log
 unique=memory-entry-$$-$(date +%s)
 host_file=/tmp/sugarplum/$unique.bin
 guest_file=/Volumes/SystemRoot$host_file
-stock=/usr/local/libexec/darling/usr/lib/dyld; prior=$(stat -c '%y' "$stock")
+stock=$SUGARPLUM_RUNTIME_DARLING_ROOT/usr/lib/dyld; prior=$(stat -c '%y' "$stock")
 hold_ms=5000
 probe_pid=
 cleanup() {
@@ -47,7 +44,6 @@ logs=$run aqua_check_binaries '' "$DPREFIX" || fail "stale binaries (binaries.tx
 [[ -x $probe ]] || fail "missing $probe (run it through just vm-test)"
 mkdir -p /tmp/sugarplum
 chmod 1777 /tmp/sugarplum 2>/dev/null || true  # another user's directory cannot be changed, and need not be
-timeout -k 2 10 darling shutdown </dev/null >/dev/null 2>&1 || true
 # A Darling that does not boot is a failure of the run, not a probe result.
 if ! timeout -k 3 30 darling shell uname -a </dev/null >> "$run/darling-boot.log" 2>&1; then
   tail -n 10 "$run/darling-boot.log" || true

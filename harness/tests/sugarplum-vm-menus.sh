@@ -180,9 +180,9 @@ run_menus() {
     wait_for_event 'window titled .*title="FinderTest"$' "${first_folder_line:?}"
     read -r finder_pid finder_wid < <(sed -nE 's/.*window titled pid=([0-9]+) wid=([0-9]+) title="FinderTest"$/\1 \2/p' "$log" | tail -1)
     # TextEdit first draws its document window at 586x476 and then makes it 601x491.
-    menu_launch textedit "$stage/textedit/TextEdit.app/Contents/MacOS/TextEdit" "$selection:$apple_skylight" 'window flushed.*pos=\(118,54\).*601x491'
+    menu_launch textedit "$SUGARPLUM_RUNTIME_APPLE/apps/TextEdit.app/Contents/MacOS/TextEdit" "$selection:$apple_skylight" 'window flushed.*pos=\(118,54\).*601x491'
     read -r text_pid text_wid <<< "$owner"
-    menu_launch calculator "$stage/media/20G1443/root/System/Applications/Calculator.app/Contents/MacOS/Calculator" "$calc:$apple_skylight" 'window flushed.*size=232x321'
+    menu_launch calculator "$SUGARPLUM_RUNTIME_APPLE/apps/Calculator.app/Contents/MacOS/Calculator" "$calc:$apple_skylight" 'window flushed.*size=232x321'
     read -r calc_pid calc_wid <<< "$owner"
     sleep 1
     read -r x y < <(sed -nE "s/.*window flushed pid=$calc_pid wid=$calc_wid pos=\\(([0-9]+),([0-9]+)\\) size=232x321 .*/\\1 \\2/p" "$log" | tail -1)

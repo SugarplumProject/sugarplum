@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Checkpoint 86 Part 2A Dock click-to-launch probe and reactivation/focus integration helper.
-# Sourced by sugarplum-vm-dock.sh for --apple-lsd dock-launch.
+# Sourced by sugarplum-vm-dock.sh for its mode dock-launch.
 # Caller sets work, stage, logs, sock, probe, dsmos_key, DPREFIX, app, app_pids, ws, images.
 # In run_dock_launch Dock, Finder and Calculator, which RunningBoard starts with the environment runtime/dock-setup.sh
 # wrote, are on Apple's own SkyLight. For them the caller also has the Mach relay running and sugarplum-vm-apple-skylight.sh
@@ -153,7 +153,7 @@ wl_file=
 fetch_windows() {
     wl_count=$((wl_count + 1))
     wl_file=$logs/windows-$wl_count.json
-    "${SUGARPLUM_HARNESS_WINDOWSERVER_BIN:-$work/bin/sugarplum-windowserver}" \
+    "$SUGARPLUM_HARNESS_WINDOWSERVER_BIN" \
         window-list "$sock" "windows-$wl_count.json" --timeout 8 > /dev/null && [[ -s $wl_file ]]
 }
 wstate() {
@@ -334,21 +334,16 @@ run_dock_launch() {
     echo "CALC_RUNNING pid=$calc_pid asn=$calc_asn"
 
     # Phase B: Launch and focus Finder, then reactivate Calculator from its Dock tile and type 2 + 3 =.
-    finder_test=$DPREFIX/Users/$(id -un)/FinderTest
-    mkdir -p "$finder_test/Subfolder"
-    [[ -e $finder_test/Alpha.txt ]] || : > "$finder_test/Alpha.txt"
-    [[ -e $finder_test/Bravo.txt ]] || : > "$finder_test/Bravo.txt"
-
+    harness_finder_test "$DPREFIX"
     finder_dir=$logs/finder
     mkdir -p "$finder_dir"
     finder_images="$selection:$(paste -sd: "$payload/images/finder-images.txt"):$apple_skylight"
     trace_setup "$finder_dir/trace"
-    database_setup
     finder_first_line=$(($(wc -l < "$logs/wayland.log") + 1))
     timeout -k 3 240 darling shell /usr/bin/env STUB_VERBOSE=1 "SUGARPLUM_LOG=info,${SUGARPLUM_HARNESS_APP_LOG:-sugarplum_layer_readback=debug}" \
         DYLD_PRINT_LIBRARIES=1 "${os_log_env[@]}" "SUGARPLUM_LAYER_READBACK_SOCKET=/Volumes/SystemRoot$sock" \
         "SUGARPLUM_LAYER_READBACK_LOG_FILE=/Volumes/SystemRoot$finder_dir/layer-readback.log" DYLD_SHARED_REGION=private \
-        "DYLD_SHARED_CACHE_DIR=/Volumes/SystemRoot$work/media/dyld" \
+        "DYLD_SHARED_CACHE_DIR=/Volumes/SystemRoot$SUGARPLUM_RUNTIME_APPLE/dyld" \
         "DARLING_DYLD_CACHE_PROBE_IMAGE=$finder_images" OBJC_DISABLE_PREOPTIMIZATION=YES \
         "DYLD_INSERT_LIBRARIES=/usr/lib/libdarling_crash_trace.dylib:/usr/lib/libaqua-app-metadata-test.dylib$db_inserts$trace_inserts$readback_inserts" \
         ${trace_env[@]+"${trace_env[@]}"} \

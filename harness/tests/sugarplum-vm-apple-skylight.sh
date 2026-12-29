@@ -2,15 +2,15 @@
 # Sourced by the runners of apps on Apple's own SkyLight (sugarplum-vm-native-events.sh, sugarplum-vm-finder.sh,
 # sugarplum-vm-dock.sh and the scripts of the SDDM session): runtime/skylight.sh, which selects it, which one an app got, the
 # compositor's window lists, the report on a run and the verdict lines of sugarplum-vm-apple-skylight.py.
-# The caller supplies $stage, $logs (with the compositor's windowserver.log and the relay's mach-relay.log), $DPREFIX and
-# $relay_errlog (sugarplum-vm-relay.sh), and for the verdicts $apps (the app names, see sugarplum-vm-apple-skylight.py),
+# The caller supplies $stage, $payload and $SUGARPLUM_HARNESS_WINDOWSERVER_BIN (sugarplum-vm-runtime.sh), $logs (with the
+# compositor's windowserver.log and the relay's mach-relay.log), $DPREFIX and $relay_errlog (sugarplum-vm-relay.sh), and for the verdicts $apps (the app names, see sugarplum-vm-apple-skylight.py),
 # $mode, $windows_up (1 once the windows the runner waits for are up), $apple_skylight_expected_unhandled,
 # $apple_skylight_expected_letters if the apps' keyboard layout is to be checked and, if Finder was to open a folder,
 # browser_due=1. $app_end says how the apps ended. The app.log, layer-readback.log, stack.log, threads.log and
 # failed-processes.txt of an app are in $logs or in a directory of its own in there.
 # shellcheck disable=SC2154,SC2034
 # shellcheck source=runtime/skylight.sh
-source "$stage/payload/runtime/skylight.sh"
+source "$payload/runtime/skylight.sh"
 # SkyLight in the shared cache of Big Sur 20G1443. Darling's stock one has another UUID.
 apple_skylight_uuid=370EFABF-8439-32C8-9136-0CB058CEE1A1
 # Which SkyLight an app loaded, from the `dyld: loaded:` lines of its output (DYLD_PRINT_LIBRARIES=1): a cache image has the same
@@ -25,10 +25,10 @@ apple_skylight_image_line() { # APP APP_LOG
     echo "APPLE_SKYLIGHT_IMAGE app=$1 skylight=$skylight images=${images:-none}"
     [[ $skylight == apple ]]
 }
-# Save the compositor's window list as $logs/aw-LABEL.json, with the staged compositor in $work. Some labels have a comma,
+# Save the compositor's window list as $logs/aw-LABEL.json, with that compositor. Some labels have a comma,
 # which the compositor takes in no name, so the file gets its name afterwards.
 apple_skylight_window_list() { # SOCKET LABEL
-    if ! timeout -k 2 12 "${SUGARPLUM_HARNESS_WINDOWSERVER_BIN:-$work/bin/sugarplum-windowserver}" \
+    if ! timeout -k 2 12 "$SUGARPLUM_HARNESS_WINDOWSERVER_BIN" \
         window-list "$1" aw-new.json --timeout 8 ||
         ! mv -f "$logs/aw-new.json" "$logs/aw-$2.json"; then
         echo "window list unavailable ($2)"
@@ -200,8 +200,8 @@ for w in d["windows"]:
             if [[ -f $log ]]; then tail -n 25 "$log" | sed 's/^/   | /'; else echo "   (no log at $log)"; fi
         }
         helper_section launchservicesd '/CoreServices/launchservicesd|apple-launchservicesd' "$DPREFIX/var/log/apple-launchservicesd.stderr"
-        helper_section 'RunningBoard (sugarplum-runningboardd; a job in dock-launch and the SDDM session only)' 'sugarplum-runningboardd' "$DPREFIX/var/log/apple-runningboardd.stderr"
-        helper_section 'lsd (a job in textedit-windows, db, icons, dock-launch and the SDDM session only)' '/usr/libexec/lsd' "$DPREFIX/var/log/apple-db.stderr"
+        helper_section 'RunningBoard (sugarplum-runningboardd)' 'sugarplum-runningboardd' "$DPREFIX/var/log/apple-runningboardd.stderr"
+        helper_section lsd '/usr/libexec/lsd' "$DPREFIX/var/log/apple-db.stderr"
         helper_section 'filecoordinationd (starts when an app first needs it)' '/usr/sbin/filecoordinationd|apple-filecoordination' "$DPREFIX/var/log/apple-filecoordination.stderr"
         echo "-- launchservicesd lines the run copied: $(wc -l < "$logs/launchservicesd.log" 2>/dev/null || echo 0)"
         tail -n 20 "$logs/launchservicesd.log" 2>/dev/null || true

@@ -31,6 +31,7 @@ check-here: check-commit (_checked-out "rust" "skylight-protocol")
         'bash harness/tests/test-prefix.sh' \
         'bash harness/tests/test-prepare.sh' \
         'bash harness/tests/test-install.sh' \
+        'bash harness/tests/test-vm-install.sh' \
         'bash harness/tests/test-image.sh' \
         'bash harness/tests/test-image-builder.sh' \
         'bash harness/tests/test-relay-harness.sh' \
@@ -38,6 +39,7 @@ check-here: check-commit (_checked-out "rust" "skylight-protocol")
         'bash scripts/test-darling-sources.sh' \
         'bash harness/tests/test-readiness.sh' \
         'bash harness/tests/test-icons.sh' \
+        'bash harness/tests/test-log-since.sh' \
         'bash harness/tests/test-os-log.sh' \
         'bash harness/tests/test-vm-forward.sh' \
         'bash scripts/test-check-pins.sh' \
@@ -84,9 +86,9 @@ build-windowserver *args: (_checked-out "rust")
 # The Linux tests of the compositor and its crates, run in a linux/amd64 container
 test-linux: (build-windowserver "--test")
 
-# Cross-build Darling using OrbStack
+# Cross-build Darling using OrbStack, for the place that a system image has
 build-darling *args:
-    bash scripts/cross-build-darling.sh "$@"
+    bash scripts/cross-build-darling.sh --prefix /opt/sugarplum/current "$@"
 
 # Build and check the overlay libraries, the readback library, the Mach relay and the test programs on macOS (the builds that need no Apple files)
 build-overlays: (_checked-out "rust" "compat")
@@ -123,7 +125,7 @@ vm-screenshot vm="debian" *args:
 vm-snapshot vm="debian" *args:
     harness/vm/vm-snapshot.sh --vm "$1" "${@:2}"
 
-# Run a VM test (default: paired) on the current tree, building and staging what is out of date first
+# Run a VM test (default: paired) on the current tree, building, staging and installing what is out of date first
 vm-test mode="paired":
     harness/vm/vm-test.sh "$1"
 

@@ -11,20 +11,21 @@
 # 2. Files. vm_file_table is the only list of files copied to the VM. Their sha256 hashes form the manifest
 #    (stage/manifest.sha256 on the VM). The VM checks its own files against it, and only those that differ are copied, under a
 #    temporary name and then renamed.
-# 3. Proof. vm-test.sh passes the manifest's hash to the runner, and aqua_check_binaries
-#    (harness/tests/sugarplum-vm-binaries.sh) fails the run unless the staged files, the prefix and the running compositor
-#    match it.
+# 3. Install. Before the runner, sugarplum-vm-install.sh installs what is staged in /opt/sugarplum on the VM, with the system image
+#    that it makes from it. The runner uses only that.
+# 4. Proof. vm-test.sh passes the manifest's hash to the runner, and aqua_check_binaries
+#    (harness/tests/sugarplum-vm-binaries.sh) fails the run unless the staged and the installed files, the image and the running
+#    compositor match it.
 #
 # To test another compositor on purpose: SUGARPLUM_HARNESS_WINDOWSERVER_BIN=PATH-ON-THE-MAC just vm-test MODE. The compositor
-# is then not built, PATH is copied to stage/override/ (bin/ stays as it is), and vm-test, the runner and the manifest say
-# `NOT THE CURRENT TREE`. They also say it when the archive in dist/ is not of the Darling commit that the submodule pins.
+# is then not built, PATH takes its place in the payload until the next run without this, and vm-test, the runner and the manifest
+# say `NOT THE CURRENT TREE`. They also say it when the archive in dist/ is not of the Darling commit that the submodule pins.
 #
 # Needs $here (harness/vm), and vm-env.sh sourced with the VM selected. Changes to the repository root.
 # shellcheck disable=SC2154,SC2034
 
 vm_override=${SUGARPLUM_HARNESS_WINDOWSERVER_BIN:-}
 if [[ -n $vm_override && $vm_override != /* ]]; then vm_override=$PWD/$vm_override; fi
-vm_override_dest=sugarplum-work/stage/override/sugarplum-windowserver
 root=$(cd "$here/../.." && pwd)
 cd "$root" || exit 1
 log() { printf '[%s] %s\n' "$(date +%H:%M:%S)" "$*"; }
@@ -59,14 +60,12 @@ vm_check_submodules
 # Darling and its dyld are built from the commits that these submodules pin, which need not be checked out.
 vm_darling_pin=$(scripts/submodule-pin.sh darling) || exit 1
 vm_dyld_pin=$(scripts/submodule-pin.sh darling-dyld) || exit 1
-vm_darling=darling-${vm_darling_pin:0:12}-x86_64-debian13
+# The one that just build-darling makes, for a system image.
+vm_darling=darling-${vm_darling_pin:0:12}-x86_64-debian13-opt-sugarplum-current
 vm_check_darling() {
     [[ -s dist/$vm_darling.tar.zst && -s dist/$vm_darling.tar.zst.sha256 && -s dist/$vm_darling.manifest.txt ]] ||
         die "Darling has not been built from the pinned fork yet (dist/$vm_darling.tar.zst, its .sha256 or its manifest is missing); run just build-darling"
 }
-# The files of the Darling archive that are compared with the Darling installed on the VM.
-vm_darling_files=(usr/local/bin/darling usr/local/bin/darlingserver usr/local/libexec/darling/usr/libexec/darling/mldr
-    usr/local/libexec/darling/usr/lib/dyld usr/local/libexec/darling/usr/sbin/iokitd)
 
 # "name|toolchain|outputs|sources|command", from the repository root. The toolchain is `mac` (Apple's clang and
 # SDK), `none`, or container images. rust/flake.lock is a source of the builds of rust, because it pins the message definitions
@@ -92,7 +91,6 @@ apple-filecoordination|mac|dist/apple-lsd/filecoordination|compat/shims compat/b
 apple-icons|mac|dist/apple-lsd/icons|compat/shims compat/build-lib.sh|compat/shims/build-apple-icons.sh dist/apple-lsd
 probes|mac|dist/probes/memory-entry-probe dist/probes/skylight-client-probe dist/probes/freadlink-probe dist/probes/finder-services-probe|harness/probes|harness/probes/build.sh dist/probes
 dyld-cache-probe|$cross|dist/dyld-cache-probe dist/libdyld-cache-probe.dylib|scripts/build-dyld-probe.sh scripts/container/build-dyld-probe-inner.sh|scripts/build-dyld-probe.sh --force # $vm_dyld_pin in $vm_darling_pin
-darling|none|dist/darling|dist/$vm_darling.tar.zst|rm -rf dist/darling && mkdir dist/darling && tar --zstd --no-same-permissions -xf dist/$vm_darling.tar.zst -C dist/darling ${vm_darling_files[*]}
 EOF
     if [[ ${SUGARPLUM_HARNESS_SKYLIGHT_TRACE:-} == 1 ]]; then
         echo 'trace|mac|dist/macos-probe/libsugarplum-trace.dylib|harness/macos-probe|harness/macos-probe/build.sh'
@@ -188,8 +186,7 @@ vm_build_all() {
 }
 
 # ---------------------------------------------------------------- files
-# "source|destination|mode" for every file, from the repository root to the VM's home directory. The mode `check` marks what
-# the VM must already have, because vm-bootstrap.sh installs it (Darling).
+# "source|destination|mode" for every file, from the repository root to the VM's home directory.
 vm_file_table() {
     local stage=sugarplum-work/stage payload=sugarplum-work/stage/payload o=dist/overlays f dest
     for f in harness/tests/sugarplum-vm-*.sh harness/tests/sugarplum-vm-*.py; do echo "$f|$stage/${f##*/}|700"; done
@@ -198,11 +195,11 @@ vm_file_table() {
     done
     # The payload, laid out as runtime/paths.sh describes it. It has no file of Apple's.
     for f in runtime/*.sh runtime/*.py runtime/session/*.sh; do echo "$f|$payload/$f|755"; done
-    for f in runtime/session/sddm/{sugarplum.desktop,sugarplum-sddm.conf}; do echo "$f|$payload/$f|644"; done
+    for f in runtime/image/*.sh runtime/image.manifest runtime/session/sddm/{sugarplum.desktop,sugarplum-sddm.conf}; do echo "$f|$payload/$f|644"; done
     for f in calculator-boundary-selection finder-images dock-images; do
         echo "config/cache-allowlists/$f.txt|$payload/images/$f.txt|644"
     done
-    # What runtime/prefix.sh refreshes every prefix from.
+    # What runtime/image.manifest puts in an image, and Darling, which is the most of it.
     for f in $(find $o/System $o/usr -type f ! -name .DS_Store | LC_ALL=C sort); do
         echo "$f|$payload/overlays/${f#"$o"/}|$(vm_file_mode "$f")"
     done
@@ -210,9 +207,9 @@ vm_file_table() {
     echo "$o/finder/libsystem_eligibility.dylib|$payload/finder-overlay/libsystem_eligibility.dylib|755"
     echo "dist/mach-o/sugarplum-mach-relay|$payload/bin/sugarplum-mach-relay|755"
     for f in dist/dyld-cache-probe dist/libdyld-cache-probe.dylib; do echo "$f|$payload/darling/${f##*/}|755"; done
-    echo "dist/darling/usr/local/libexec/darling/usr/sbin/iokitd|$payload/darling/iokitd-patched|755"
+    echo "dist/$vm_darling.tar.zst|$payload/darling/darling.tar.zst|644"
     echo "dist/$vm_darling.tar.zst.sha256|$payload/darling-archive.sha256|644"
-    for f in $o/finder/libfinder-page-trace.dylib $o/usr/lib/libaqua-app-metadata-test.dylib \
+    for f in $o/finder/libfinder-page-trace.dylib \
         dist/probes/{memory-entry-probe,skylight-client-probe,freadlink-probe,finder-services-probe}; do
         echo "$f|$stage/${f##*/}|755"
     done
@@ -224,14 +221,7 @@ vm_file_table() {
     if [[ ${SUGARPLUM_HARNESS_SKYLIGHT_TRACE:-} == 1 ]]; then
         echo "dist/macos-probe/libsugarplum-trace.dylib|$stage/libsugarplum-trace.dylib|755"
     fi
-    if [[ -n $vm_override ]]; then
-        echo "$vm_override|$vm_override_dest|755"
-    else
-        # The runners start the first, and the login session the one in the payload, once that is installed.
-        echo 'dist/windowserver/sugarplum-windowserver|sugarplum-work/bin/sugarplum-windowserver|755'
-        echo "dist/windowserver/sugarplum-windowserver|$payload/bin/sugarplum-windowserver|755"
-    fi
-    for f in "${vm_darling_files[@]}"; do echo "dist/darling/$f|/$f|check"; done
+    echo "${vm_override:-dist/windowserver/sugarplum-windowserver}|$payload/bin/sugarplum-windowserver|755"
 }
 # Where a file of dist/apple-lsd goes. Everything that the builds in compat/shims write is ours. An earlier version of them put
 # Apple's daemons there too, which must never get into the payload. So each file is named here, and one that is not is an error.
@@ -262,7 +252,7 @@ vm_not_current() {
     fi
     built=$(sed -n 's/^commit: *//p' "dist/$vm_darling.manifest.txt" | head -1)
     if [[ $built != "$vm_darling_pin" ]]; then
-        echo "NOT THE CURRENT TREE: Darling was built from ${built:-an unknown commit}, not from the pinned $vm_darling_pin (just build-darling, then just vm-bootstrap)"
+        echo "NOT THE CURRENT TREE: Darling was built from ${built:-an unknown commit}, not from the pinned $vm_darling_pin (just build-darling)"
     fi
 }
 # The same on stderr, where it stands out.
@@ -307,7 +297,7 @@ vm_files_differ() {
     out=$("$here/vm-ssh.sh" 'cd && m=$(mktemp) && cat > "$m" || exit 1
         cmp -s "$m" sugarplum-work/stage/manifest.sha256 || echo "sugarplum-work/stage/manifest.sha256: FAILED"
         LC_ALL=C sha256sum --quiet -c "$m" 2>/dev/null
-        # A file of the payload that is no longer built must go: the prefixes get what is there.
+        # A file of the payload that is no longer built must go: install.sh takes all that is there.
         find sugarplum-work/stage/payload -type f 2>/dev/null |
             while read -r f; do grep -q "  $f\$" "$m" || echo "$f: FAILED"; done
         if [ -x sugarplum-work/stage/vm-askpass.sh ]; then echo "askpass $(sha256sum < sugarplum-work/stage/vm-askpass.sh)"; else echo askpass; fi
@@ -367,9 +357,6 @@ vm_stage_files() {
         if [[ -z $differ ]]; then
             log "the VM has the current files (manifest ${VM_MANIFEST:0:12})"
             return 0
-        fi
-        if grep -q '^/' <<< "$differ"; then
-            die "the VM's Darling is not the one in dist/$vm_darling.tar.zst (just vm-bootstrap installs it): $(grep '^/' <<< "$differ" | paste -sd' ' -)"
         fi
         vm_lock_held || exit 1
         vm_copy_files "$manifest" "$differ"

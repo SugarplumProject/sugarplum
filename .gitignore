@@ -17,8 +17,6 @@ dist/darling/
 dist/dyld-cache-probe
 dist/libdyld-cache-probe.dylib
 dist/*.tar.zst
-# Darling built for another install path (cross-build-darling.sh --prefix)
-dist/darling-*-opt-sugarplum-current.*
 /logs/
 
 # Which AI agents are changing this working tree (see AGENTS.md)

@@ -3,9 +3,9 @@ upstream: a4b12bd622038b1c1209b069302c0fe2137aa996
 ours: 90945eeccf6bb379d8478f63dcb72aa55f062fae mldr: keep the private shared region free
 ours: 56decd6ba24f0daa0b9932c17a7f0b999b42f85a mldr: decrypt DSMOS-protected segments
 ours: 9898db4b29af63e4d6180cb47bf67943e089c008 Give every submodule an absolute address (not for upstream)
-built: 2026-12-27T12:30:38Z -> 2026-12-27T12:59:35Z (1737s)
+built: 2026-12-28T09:30:00Z -> 2026-12-28T09:36:59Z (419s)
 base image: debian@sha256:a6a49c76a9f57125e5351d1fabd20e68b6ee5a0d4a2346dc95e793f240f081c9
-jobs: 8
+jobs: 6
 
 ## clang --version
 Debian clang version 19.1.7 (3+b1)
@@ -17,7 +17,7 @@ InstalledDir: /usr/lib/llvm-19/bin
 CMAKE_BUILD_TYPE:STRING=RelWithDebInfo
 CMAKE_CXX_COMPILER_TARGET:UNINITIALIZED=x86_64-linux-gnu
 CMAKE_C_COMPILER_TARGET:UNINITIALIZED=x86_64-linux-gnu
-CMAKE_INSTALL_PREFIX:PATH=/usr/local
+CMAKE_INSTALL_PREFIX:PATH=/opt/sugarplum/current
 CMAKE_SYSTEM_PROCESSOR:UNINITIALIZED=x86_64
 DARLING_ARCHS:STRING=x86_64
 DARLING_BUILD_MACHO:BOOL=ON
@@ -250,9 +250,9 @@ DARLING_CROSS_BUILD:BOOL=ON
  6ed70718492ff5a49f319d1d57a2896447c87086 src/external/zsh (remotes/origin/HEAD)
 
 ## ELF binaries (path relative to stage)
-usr/local/bin/darling: setuid ELF 64-bit LSB pie executable, x86-64, version 1 (SYSV), dynamically linked, interpreter /lib64/ld-linux-x86-64.so.2, BuildID[sha1]=7a65eec666e0c4aab8fd4c7691f120872f2d47a5, for GNU/Linux 3.2.0, with debug_info, not stripped
-usr/local/bin/darlingserver: ELF 64-bit LSB pie executable, x86-64, version 1 (SYSV), dynamically linked, interpreter /lib64/ld-linux-x86-64.so.2, BuildID[sha1]=9aae46fdac29f46734819462b8dddc2ace49ad4d, for GNU/Linux 3.2.0, with debug_info, not stripped
-usr/local/libexec/darling/usr/libexec/darling/mldr: ELF 64-bit LSB pie executable, x86-64, version 1 (SYSV), dynamically linked, interpreter /lib64/ld-linux-x86-64.so.2, BuildID[sha1]=068f70993909d925527b449054a5da07e24772fa, for GNU/Linux 3.2.0, with debug_info, not stripped
+opt/sugarplum/current/bin/darling: setuid ELF 64-bit LSB pie executable, x86-64, version 1 (SYSV), dynamically linked, interpreter /lib64/ld-linux-x86-64.so.2, BuildID[sha1]=4d8b4119a79dc3330e8afd589ac6bec99bfe08c5, for GNU/Linux 3.2.0, with debug_info, not stripped
+opt/sugarplum/current/bin/darlingserver: ELF 64-bit LSB pie executable, x86-64, version 1 (SYSV), dynamically linked, interpreter /lib64/ld-linux-x86-64.so.2, BuildID[sha1]=a3824a41dcb0cfcba9b42e0132c1a9134dc5faf8, for GNU/Linux 3.2.0, with debug_info, not stripped
+opt/sugarplum/current/libexec/darling/usr/libexec/darling/mldr: ELF 64-bit LSB pie executable, x86-64, version 1 (SYSV), dynamically linked, interpreter /lib64/ld-linux-x86-64.so.2, BuildID[sha1]=068f70993909d925527b449054a5da07e24772fa, for GNU/Linux 3.2.0, with debug_info, not stripped
 
-## capabilities to re-apply on the target (paths relative to /usr/local)
+## capabilities to re-apply on the target (paths relative to /opt/sugarplum/current)
 setcap: libexec/darling/usr/sbin/fseventsd cap_sys_admin+ep

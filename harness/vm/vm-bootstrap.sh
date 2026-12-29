@@ -3,8 +3,8 @@
 # `just deploy` work, from the user's own Big Sur 11.7.11 (20G1443) installer and the Darling archive in dist/.
 #   harness/vm/vm-bootstrap.sh [--check] [--prefixes] [--installer PATH] [--rebuild]
 #     --check        change nothing: print "ok" or "would: ..." per step and exit 1 if any step is pending
-#     --prefixes     also install the login session, as just deploy does, and get the VM user's prefix ready now instead of at
-#                    the first login
+#     --prefixes     also install everything, as just deploy does, and get the VM user's prefix ready now instead of at the first
+#                    login
 #     --installer P  Big Sur installer (see harness/tools/ota-source.sh; default SUGARPLUM_HARNESS_INSTALLER, then InstallAssistant.pkg)
 #     --rebuild      rebuild the Mac-side builds even when they are current
 # After the first step it has the VM for itself (vm-lock.sh) until it ends, also during the steps that only work on the Mac (media,
@@ -12,8 +12,9 @@
 # Rerunning is safe at any point. Every step decides "done" from the real result (file hashes, tree signatures,
 # cache size and UUID, package and service state), never from a marker alone, and writes through a temporary name and a
 # rename. A second run on a finished VM only checks. An interrupted run resumes at the first unfinished step.
-# Steps: vm, darling, packages, seatd, autologin, media, builds, files, inputs, prefixes. builds and files are what every
-# `just vm-test` does too (vm-current.sh). Mac side needs ipsw, xar, hdiutil, clang,
+# Steps: vm, packages, seatd, autologin, media, builds, files, inputs, prefixes. builds and files are what every
+# `just vm-test` does too (vm-current.sh). Darling is in the system image, which the first `just vm-test` or `just deploy` makes on the
+# VM: only the packages that it needs are installed here. Mac side needs ipsw, xar, hdiutil, clang,
 # python3, Docker (OrbStack) for the compositor and dyld probe, and `DARLING_DSMOS_KEY` in .env. The VM login must have sudo
 # (the password is written to a generated askpass script on the VM). The flow is documented in harness/README.md ("Clean VM setup").
 # shellcheck disable=SC2016 # remote commands are single-quoted on purpose: the VM shell expands them
@@ -48,11 +49,11 @@ while (($#)); do
 done
 
 build=20G1443
-archive_name=$vm_darling
-archive=$root/dist/$archive_name.tar.zst
 cache_size=2449473536
 cache_uuid=189a6052c4843fd580ef60e6747735c8
-vm_packages=(seatd gdb python3 imagemagick x11-apps rsync)
+# What our Darling needs is listed in the script that sets up a machine to build and run it.
+eval "$(sed -n '/^DEPS=(/,/^)/p' "$root/scripts/bootstrap-debian13.sh")"
+vm_packages=("${DEPS[@]:?scripts/bootstrap-debian13.sh has no list of packages}" seatd gdb python3 imagemagick x11-apps rsync)
 scratch=
 
 ok() { printf '  ok: %s\n' "$*"; }
@@ -68,58 +69,31 @@ scratch=$(mktemp -d "$root/dist/.vm-bootstrap.XXXXXX")
 
 # ---------------------------------------------------------------- vm
 check_vm() {
+    vm_check_darling
     vmx true || die "cannot reach the $VM_NAME VM with harness/vm/vm-ssh.sh (127.0.0.1:$VM_PORT); is it running (harness/vm/vm-up.sh)?"
     ok "VM reachable: $(vmx 'echo "$(id -un)@$(hostname) $(. /etc/os-release; echo "$PRETTY_NAME") $(uname -m)"')"
 }
 do_vm() { :; }
 
-# ---------------------------------------------------------------- darling
-check_darling() {
-    missing=0
-    vm_check_darling
-    if [[ -n $(vm_build_state darling) ]]; then vm_build darling; fi
-    local want f
-    want=$(for f in "${vm_darling_files[@]}"; do echo "$(vm_sha < "dist/darling/$f")  /$f"; done)
-    if [[ $(vmx "command -v darling >/dev/null && sha256sum ${vm_darling_files[*]/#//}" || true) == "$want" ]]; then
-        ok "Darling from $archive_name is installed (its loader, server and dyld match)"
-    else
-        need "install Darling from $archive_name (VM files differ or are missing)"
-    fi
-    return "$missing"
-}
+# ---------------------------------------------------------------- packages, seatd
 ensure_askpass() {
     vmx 'mkdir -p ~/sugarplum-work/bootstrap/bin'
     vm_write_guest_askpass sugarplum-work/bootstrap/vm-askpass.sh
 }
-do_darling() {
-    ensure_askpass
-    local b=sugarplum-work/bootstrap
-    vmx_loud "mkdir -p $b/scripts"
-    # No TTY over ssh: a sudo wrapper on PATH answers the password prompt through SUDO_ASKPASS.
-    printf '#!/bin/sh\nexec /usr/bin/sudo -A "$@"\n' > "$scratch/sudo"
-    vmcp "$scratch/sudo" vm:$b/bin/sudo
-    vmcp "$root/scripts/bootstrap-debian13.sh" vm:$b/scripts/
-    vmcp "$root/dist/$archive_name.manifest.txt" "$root/dist/$archive_name.tar.zst.sha256" vm:$b/
-    log 'copying the Darling archive (about 135 MB)'
-    vmcp "$archive" vm:$b/$archive_name.tar.zst.part
-    vmx_loud "cd $b && chmod 755 bin/sudo && mv -f $archive_name.tar.zst.part $archive_name.tar.zst"
-    vm_run_locked "cd ~/$b && PATH=\$HOME/$b/bin:\$PATH SUDO_ASKPASS=\$HOME/$b/vm-askpass.sh bash scripts/bootstrap-debian13.sh --from-tarball $archive_name.tar.zst"
-}
-
-# ---------------------------------------------------------------- packages, seatd
+# Some names are of packages that another one provides, so only apt can say what is missing.
 missing_packages() {
-    vmx "for p in ${vm_packages[*]}; do dpkg-query -W -f='\${db:Status-Abbrev}' \$p 2>/dev/null | grep -q '^ii' || echo \$p; done" | tr '\n' ' '
+    vmx "if plan=\$(apt-get -s install --no-upgrade ${vm_packages[*]} 2>/dev/null); then printf '%s\n' \"\$plan\" | sed -n 's/^Inst \([^ ]*\).*/\1/p'; else echo '(apt cannot say)'; fi" | tr '\n' ' '
 }
 check_packages() {
     missing=0
     local m
     m=$(missing_packages)
-    if [[ -z ${m// /} ]]; then ok "VM packages installed: ${vm_packages[*]}"; else need "apt-get install $m"; fi
+    if [[ -z ${m// /} ]]; then ok "the ${#vm_packages[@]} packages that the VM needs are installed"; else need "install packages: $m"; fi
     return "$missing"
 }
 do_packages() {
     ensure_askpass
-    vm_run_locked "export SUDO_ASKPASS=\$HOME/sugarplum-work/bootstrap/vm-askpass.sh; sudo -A apt-get update && sudo -A apt-get install -y $(missing_packages)"
+    vm_run_locked "export SUDO_ASKPASS=\$HOME/sugarplum-work/bootstrap/vm-askpass.sh; sudo -A apt-get update && sudo -A apt-get install -y --no-upgrade ${vm_packages[*]}"
 }
 check_seatd() {
     missing=0
@@ -197,7 +171,7 @@ check_files() {
 do_files() { vm_stage_files; }
 
 # ---------------------------------------------------------------- inputs: Big Sur trees, cache, key
-# Trees: "name|source directory|VM destination". The bootstrap trees are the inputs of runtime/prefix.sh.
+# Trees: "name|source directory|VM destination". The system image is made from them (runtime/image.manifest).
 prepare_trees() {
     if [[ -d $scratch/trees ]]; then return 0; fi
     local core=media/$build/root/System/Library/CoreServices
@@ -280,18 +254,23 @@ check_prefixes() {
     missing=0
     if ((!prefixes)); then ok "skipped (just deploy installs the login session, and a user's first login makes the prefix; or pass --prefixes)"; return 0; fi
     local state
-    # As the staged files want it, which are not those that are installed if this is still to be done.
-    state=$(vmx 'bash ~/sugarplum-work/stage/sugarplum-vm-runtime.sh prefix.sh check finder' || true)
-    if [[ $state == ok ]]; then ok "the prefix of the VM user's session is assembled and current"
-    else need "install the login session and assemble the prefix of the VM user's (now: ${state:-unknown})"; fi
+    # image-id is what install.sh adds.
+    if vmx 'diff -rq --exclude=image-id ~/sugarplum-work/stage/payload /opt/sugarplum/payload > /dev/null'; then
+        ok 'what is staged is installed'
+        state=$(vmx 'bash /opt/sugarplum/payload/runtime/prefix.sh check' || true)
+        if [[ $state == ok ]]; then ok "the prefix of the VM user's session is ready"
+        else need "get the prefix of the VM user's session ready (now: ${state:-unknown})"; fi
+    else
+        need "install what is staged, and get the prefix of the VM user's session ready"
+    fi
     return "$missing"
 }
 do_prefixes() {
-    vm_run_locked 'bash ~/sugarplum-work/stage/sugarplum-vm-sddm-session.sh install && bash /opt/sugarplum/payload/runtime/prepare.sh'
+    vm_run_locked 'bash ~/sugarplum-work/stage/sugarplum-vm-install.sh && bash /opt/sugarplum/payload/runtime/prepare.sh'
 }
 
 # ---------------------------------------------------------------- main
-steps=(vm darling packages seatd autologin media builds files inputs prefixes)
+steps=(vm packages seatd autologin media builds files inputs prefixes)
 pending=()
 missing=0
 for step in "${steps[@]}"; do
@@ -310,7 +289,8 @@ if ((${#pending[@]})); then
 fi
 if ((check_only)); then echo 'check: everything is done; a normal run would change nothing'; exit 0; fi
 cat <<'EOF'
-VM setup is complete. Next, the controls (each assembles its own prefix on first use):
+VM setup is complete. Next, the controls. The first one makes the system image, which takes about
+a minute, and each makes its own prefix on first use:
   just vm-test calculator
   just vm-test paired
   just deploy

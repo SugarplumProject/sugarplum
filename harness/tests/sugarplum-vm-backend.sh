@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Sourced by the VM runners to pick the compositor backend with SUGARPLUM_HARNESS_BACKEND (winit, the default, or drm).
-# Requires $work, $stage, $logs and SUDO_ASKPASS from the runner. On drm it sources sugarplum-vm-vt.sh (VT safety) and the
+# Requires $work, $stage, $logs, SUDO_ASKPASS and SUGARPLUM_HARNESS_WINDOWSERVER_BIN from the runner. On drm it sources sugarplum-vm-vt.sh (VT safety) and the
 # compositor runs on a spare VT (SUGARPLUM_HARNESS_VT, default 8) with seatd; screenshots then come from the compositor
 # instead of Spectacle, and KDE window maximizing is skipped.
 #   aqua_backend                      the validated backend name
@@ -104,7 +104,7 @@ aqua_desktop_snap() {
     local sock=$1 rel=$2 limit=${3:-10} name
     aqua_snap_count=$((aqua_snap_count + 1))
     name=snap-$$-$aqua_snap_count.png
-    timeout -k 2 "$limit" "${SUGARPLUM_HARNESS_WINDOWSERVER_BIN:-$work/bin/sugarplum-windowserver}" \
+    timeout -k 2 "$limit" "$SUGARPLUM_HARNESS_WINDOWSERVER_BIN" \
         screenshot "$sock" "$name" --timeout "$((limit - 1))" || { rm -f "$logs/$name"; return 1; }
     [[ -s $logs/$name ]] || return 1
     mv -f "$logs/$name" "$logs/$rel.png"

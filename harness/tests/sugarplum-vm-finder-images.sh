@@ -9,6 +9,13 @@ case ${SUGARPLUM_HARNESS_IMAGES_APP:-finder} in
 esac
 cd "$HOME/sugarplum-work/stage"
 test -s sugarplum-cache-paths
+# The runners use what is installed, and compare that with the manifest of what is staged.
+bash sugarplum-vm-install.sh
+use_list() {
+    sed -i -E "s#^[0-9a-f]{64}(  sugarplum-work/stage/$list)\$#$(sha256sum < "$list" | cut -d' ' -f1)\1#" manifest.sha256
+    grep -q "^# NOT THE CURRENT TREE: $list" manifest.sha256 || sed -i "1i # NOT THE CURRENT TREE: $list was made longer by sugarplum-vm-finder-images.sh" manifest.sha256
+    bash sugarplum-vm-install.sh
+}
 for ((n=0; n<16; n++)); do
     rc=0
     output=$(bash "$runner") || rc=$?
@@ -42,4 +49,5 @@ for ((n=0; n<16; n++)); do
     if grep -Fxq "$path" payload/images/dock-images.txt 2>/dev/null; then exit "$rc"; fi
     ((n < 15)) || exit "$rc"
     echo "$path" >> "$list"
+    use_list
 done

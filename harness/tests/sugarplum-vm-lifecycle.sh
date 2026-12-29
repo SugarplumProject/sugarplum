@@ -10,8 +10,8 @@ source "$stage/sugarplum-vm-input.sh"
 source "$stage/sugarplum-vm-readiness.sh"
 
 life_log=$logs/wayland.log
-calculator=/Volumes/SystemRoot$stage/media/20G1443/root/System/Applications/Calculator.app/Contents/MacOS/Calculator
-textedit=/Volumes/SystemRoot$stage/textedit/TextEdit.app/Contents/MacOS/TextEdit
+calculator=/Volumes/SystemRoot$SUGARPLUM_RUNTIME_APPLE/apps/Calculator.app/Contents/MacOS/Calculator
+textedit=/Volumes/SystemRoot$SUGARPLUM_RUNTIME_APPLE/apps/TextEdit.app/Contents/MacOS/TextEdit
 declare -A seen_asns=()
 
 # Verify that the real server process survived, even if launchd can restart it.
