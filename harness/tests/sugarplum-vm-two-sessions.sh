@@ -1,18 +1,26 @@
 #!/usr/bin/env bash
 # Sourced by sugarplum-vm-session-login.sh in a login with SUGARPLUM_HARNESS_SESSION_BESIDE, once the second user's desktop is up too,
 # in a shell of its own. The first user (SUGARPLUM_HARNESS_SESSION_BESIDE_OF) is still logged in, on another VT. It checks that each
-# session has only its own windows and buffers. The runner supplies $logs, $compositor, $session_user, $sock, as_user, log and
-# wait_for, and sudo works without a question.
+# session has only its own windows, buffers and render server, which draws the windows of Calculator there: the runner had both sessions
+# start with the file session/render-server. The runner supplies $logs, $compositor, $session_user, $sock, as_user, log, wait_for and
+# what sugarplum-vm-apple-skylight.sh has, and sudo works without a question.
 #   two_sessions_test   the window list of each compositor names only processes of its user; the two have no window buffer in
 #                       common, and there is none in a file; neither user can look at the other's buffers; a buffer of a running app
-#                       cannot be resized; an app that is killed leaves no buffer in its compositor, and the other session keeps all
-#                       of its own. Prints TWO_SESSIONS lines
-# shellcheck disable=SC2154
+#                       cannot be resized; each user has one render server, which is attached to that user's compositor and drew
+#                       Calculator's window there, without the readback library; a Calculator that is killed leaves no buffer in its
+#                       compositor, though its render server had them, and the other session keeps all of its own. Prints
+#                       TWO_SESSIONS lines
+# shellcheck disable=SC2154,SC2034 # processes_as is read by processes_running
 buffer_name=memfd:sugarplum-window
+calculator_program='*/Calculator.app/Contents/MacOS/Calculator'
+processes_as=(sudo -A)
 
 # The places of another user's session, as the runner has them for its own.
 session_dir_of() { printf '%s/.local/state/sugarplum/session' "$(getent passwd "$1" | cut -d: -f6)"; }
 server_of() { sudo -A cat "$(session_dir_of "$1")/windowserver.pid"; }
+prefix_of() { printf '%s/.local/share/sugarplum/prefix' "$(getent passwd "$1" | cut -d: -f6)"; }
+# Every render server of a user, also one of another prefix.
+render_servers_of() { processes_running '*/usr/local/libexec/sugarplum-render-server' "$1"; }
 # Reads the processes of both users once, into $logs/buffers.txt: a line `USER PID INODE` for each window buffer that one has mapped.
 # One process does it all, because a process of Darling has thousands of mappings.
 scan_buffers() {
@@ -32,7 +40,8 @@ for pid in filter(str.isdigit, os.listdir("/proc")):
         pass
 PY
 }
-# From the last scan: the buffers of a process, and the processes of a user, other than the compositor, that have any.
+# From the last scan: the buffers of a process, and the processes of a user, other than the compositor, that have any: apps, and the
+# render server for those that it draws.
 buffers_of() { awk -v pid="$1" '$2 == pid { print $3 }' "$logs/buffers.txt" | sort -u; }
 apps_of() { awk -v user="$1" -v server="$(server_of "$1")" '$1 == user && $2 != server { print $2 }' "$logs/buffers.txt" | sort -u; }
 fail() { log "TWO_SESSIONS FAIL $*"; return 1; }
@@ -64,13 +73,13 @@ print(*sorted(set(pids(json.load(open(sys.argv[1]))))))
 PY
     ); do
         count=$((count + 1))
-        grep -qx "$pid" <<< "$known" || log "note: process $pid in the window list of $user presents nothing"
+        grep -qx "$pid" <<< "$known" || log "note: process $pid in the window list of $user presents nothing itself"
     done
     ((count > 0)) || { fail "the window list of $user is empty"; return 1; }
     log "TWO_SESSIONS windows user=$user processes=$count"
 }
 
-# Every buffer that a compositor has is that of an app of the same user, and the other way round.
+# Every buffer that a compositor has is that of an app or the render server of the same user, and the other way round.
 same_buffers() { # USER
     scan_buffers
     awk -v user="$1" -v server="$(server_of "$1")" '$1 == user && $2 == server { print $3 }' "$logs/buffers.txt" | sort -u > "$logs/buffers-$1.txt"
@@ -122,16 +131,41 @@ PY
     log "TWO_SESSIONS resize user=$1 app=$app refused, and the compositor runs on"
 }
 
-# Calculator is killed, and not Dock or Finder, which the rest of the run needs.
-check_killed() { # USER OTHER
-    local server app victim='' count gone other_before
-    server=$(server_of "$1")
-    for app in $(apps_of "$1"); do
-        if sudo -A cat "/proc/$app/maps" | grep -q '/Calculator.app/'; then victim=$app; fi
+# The session has one render server, that of its own prefix, and it is the one that its compositor took. It drew Calculator's window.
+check_render_server() { # USER
+    local user=$1 dir=$logs/render-server-$1 current pid program guest line frames file
+    current=$(sudo -A readlink "$(session_dir_of "$user")/current") || return 1
+    pid=$(render_servers_of "$user")
+    [[ $pid =~ ^[0-9]+$ ]] || { fail "the render servers of $user: ${pid:-none}"; return 1; }
+    program=$(sudo -A realpath "$(prefix_of "$user")")/usr/local/libexec/sugarplum-render-server
+    [[ $(processes_running "$program" "$user") == "$pid" ]] || { fail "the render server $pid of $user is not $program"; return 1; }
+    mkdir -p "$dir"
+    for file in windowserver.log render-server.log calculator/app.log; do
+        # shellcheck disable=SC2024 # the copy is for this user
+        sudo -A cat "$current/$file" > "$dir/${file##*/}" || { fail "no $file of $user"; return 1; }
     done
-    [[ -n $victim ]] || { fail "no Calculator to kill"; return 1; }
+    # The compositor has the pid that the process has in Darling, the last one here, and only that user's processes in its log.
+    guest=$(sudo -A cat "/proc/$pid/status" | awk '/^NSpid:/ { print $NF }')
+    line=$(grep 'render server attached ' "$dir/windowserver.log") || true
+    [[ $(wc -l <<< "$line") == 1 && $line == *" peer=Some($guest)"* ]] || { fail "the compositor of $user took another render server than $pid ($guest): ${line:-none}"; return 1; }
+    # The window list of check_windows says which window is Calculator's.
+    cp "$logs/aw-two-sessions-$user.json" "$dir/aw-two-sessions.json"
+    line=$(logs=$dir render_server_line "$dir/windowserver.log" calculator "$dir/app.log") || { fail "Calculator of $user: $line"; return 1; }
+    frames=${line##*frames=}
+    log "TWO_SESSIONS render_server user=$user pid=$pid frames=$frames"
+}
+
+# Calculator is killed, and not Dock or Finder, which the rest of the run needs. Its render server has its buffers, and those of no
+# other app, because it draws only what RunningBoard started.
+check_killed() { # USER OTHER
+    local server renderer victim count gone other_before
+    server=$(server_of "$1")
+    renderer=$(render_servers_of "$1")
+    victim=$(processes_running "$calculator_program" "$1")
+    [[ $victim =~ ^[0-9]+$ ]] || { fail "the Calculator to kill: ${victim:-none}"; return 1; }
     scan_buffers
-    gone=$(buffers_of "$victim")
+    gone=$(comm -12 <(buffers_of "$renderer") <(buffers_of "$server"))
+    [[ -n $gone ]] || { fail "the render server of $1 has no buffer that its compositor has"; return 1; }
     count=$(wc -l <<< "$gone")
     other_before=$(buffers_of "$(server_of "$2")")
     sudo -A kill -KILL "$victim"
@@ -153,6 +187,7 @@ two_sessions_test() {
     files=$(sudo -A find /tmp/sugarplum /dev/shm "$(session_dir_of "$first")" "$(session_dir_of "$second")" -name '*.shm' -newer "$logs/state.conf.saved" 2>/dev/null)
     [[ -z $files ]] || { fail "window contents in files: $files"; return 1; }
     check_closed "$first" "$second" && check_closed "$second" "$first" || return 1
+    check_render_server "$first" && check_render_server "$second" || return 1
     check_resize "$second" && check_killed "$second" "$first" || return 1
     log "TWO_SESSIONS PASS $first and $second"
 }

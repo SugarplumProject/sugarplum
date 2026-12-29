@@ -1,10 +1,14 @@
 #!/usr/bin/env bash
 # Sourced: installs the job of the render server in a prefix and waits until it serves. It hosts Apple's CoreAnimation render server,
-# which draws the windows that have a layer context. The program and its wrapper are in the system image. WindowServer takes it only
-# if it was started with --render-server.
+# which draws the windows that have a layer context. The program and its wrapper are in the system image. launchd starts it again
+# if it ends, but the apps that run then keep their last pictures: QuartzCore in them does not connect a second time.
+# WindowServer takes no other program for it than the one that --render-server names, so it gets what render_server_program prints.
 # render_server_install PREFIX SOCKET LOGFILE   writes the job. SOCKET and LOGFILE are host paths (the job sees them under
 #                                               /Volumes/SystemRoot)
 # render_server_wait LOGFILE [TRIES]            waits for the line `render server ready` (0.3 s per try)
+# render_server_program PREFIX                  the program as the host's kernel names it, for --render-server. The prefix has to be
+#                                               there already. The program itself is not there for the host: it is in the
+#                                               overlay that only Darling mounts
 # render_server_remove PREFIX                   removes the job again. Whoever installed it calls it on every exit path, as with
 #                                               relay_remove
 # render_server_errlog                          the job's stderr path inside the prefix, with QuartzCore's own messages
@@ -24,7 +28,7 @@ job = {
     "Label": "org.sugarplum.render-server",
     "ProgramArguments": ["/bin/bash", "/usr/local/libexec/sugarplum-render-server.sh"],
     "RunAtLoad": True,
-    "KeepAlive": False,
+    "KeepAlive": True,
     "StandardOutPath": errlog,
     "StandardErrorPath": errlog,
     "EnvironmentVariables": {
@@ -39,6 +43,13 @@ with open(target, "wb") as f:
     plistlib.dump(job, f)
 PY
     chmod 644 "$prefix/$render_server_plist"
+}
+
+render_server_program() {
+    local prefix
+    # The kernel's name has no links in it. The path in the prefix has none.
+    prefix=$(realpath "$1") || return 1
+    printf '%s/usr/local/libexec/sugarplum-render-server\n' "$prefix"
 }
 
 render_server_wait() {

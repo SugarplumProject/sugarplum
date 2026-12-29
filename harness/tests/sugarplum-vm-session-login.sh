@@ -11,6 +11,8 @@
 source "$stage/sugarplum-vm-dock-launch.sh"
 # shellcheck source=harness/tests/sugarplum-vm-menus.sh
 source "$stage/sugarplum-vm-menus.sh"
+# In both of two sessions at once.
+calculator_by_render_server=${SUGARPLUM_HARNESS_SESSION_BESIDE:+1}${SUGARPLUM_HARNESS_SESSION_BESIDE_OF:+1}
 
 session_log() { "${as_user[@]}" cat "$ws_logdir/wayland.log"; }
 # The place of the last window of this size that was drawn after a line of the log, as `X Y`. Fails if there is none.

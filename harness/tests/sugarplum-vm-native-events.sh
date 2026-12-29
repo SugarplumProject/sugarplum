@@ -47,7 +47,11 @@
 #     sequence, but the run then exits nonzero. Only an app that dies stops it, with one line `FAIL scroll LABEL: APP died`.
 # SUGARPLUM_HARNESS_RENDER_SERVER=1, in calculator only: Apple's render server draws Calculator's windows (runtime/render-server.sh),
 # and Calculator does not get the readback library. The run prints `RENDER_SERVER app=calculator readback=absent|loaded|unknown
-# frames=N`, and fails if the library was loaded after all or if no frame of its window came from the render server.
+# frames=N`, and fails if the library was loaded after all or if no frame of its window came from the render server. At the end it
+# kills the render server, has another program ask for its place, and starts a second Calculator once launchd has started the render
+# server again (sugarplum-vm-render-restart.sh). It prints `RENDER_SERVER_RESTART impostor=refused|accepted|unknown restarted=yes|no
+# new_app=drawn|no` and fails unless that is refused, yes and drawn. All other lines are about the first Calculator, before the
+# kill. SUGARPLUM_HARNESS_COMPOSITOR_EXIT=1 leaves this step out.
 # The other modes use the keyboard layout of SUGARPLUM_HARNESS_KEYBOARD_LAYOUT (default us). The runner writes it to the
 # prefix's HIToolbox preferences before Darling starts, where the apps get theirs from.
 #
@@ -190,7 +194,10 @@ cleanup() {
     relay_remove "$DPREFIX"
     render_server_remove "$DPREFIX"
     apple_skylight_report || true
-    if [[ $render_server == 1 ]]; then render_server_line "$logs/windowserver.log" calculator "$logs"/calculator-*/app.log || rc=1; fi
+    # Once the render server was killed, the first app gets no more pictures, and a second one is in the logs too.
+    local judged=$logs
+    if [[ -s $logs/before-restart/windowserver.log ]]; then judged=$logs/before-restart; fi
+    if [[ $render_server == 1 ]]; then render_server_line "$judged/windowserver.log" calculator "$logs"/calculator-*/app.log || rc=1; fi
     after=$(stat -c '%y' "$stock")
     printf 'Stock dyld mtime before=%s after=%s\n' "$prior" "$after" | tee -a "$logs/setup.log"
     [[ $prior == "$after" ]] || rc=1
@@ -205,7 +212,7 @@ cleanup() {
     if ((rc)); then
         tail -n 6 "$logs/setup.log" || true
     fi
-    apple_skylight_verdict "$logs/windowserver.log"
+    apple_skylight_verdict "$judged/windowserver.log"
     # The other modes are only degraded by a wrong layout, but it is what this one is for.
     if [[ $mode == layout-de ]] && ! apple_skylight_layout_line "$logs/windowserver.log" > /dev/null; then
         [[ $rc != 0 ]] || rc=1
@@ -230,7 +237,8 @@ relay_install "$DPREFIX" "$sock" "$logs/mach-relay.log"
 compositor_args=(--socket "$sock" --width 1280 --height 800)
 if [[ $render_server == 1 ]]; then
     render_server_install "$DPREFIX" "$sock" "$logs/render-server.log"
-    compositor_args+=(--render-server)
+    render_program=$(render_server_program "$DPREFIX")
+    compositor_args+=(--render-server "$render_program")
     export SUGARPLUM_RUNTIME_RENDER_SERVER=1
 fi
 aqua_backend_enter "$logs/compositor.pid"
@@ -485,7 +493,13 @@ if [[ $mode == calculator ]]; then
     snapshot_windows_and_screen deadline
     [[ -f $logs/calculator-1/failed-processes.txt ]] || snapshot_processes "$logs/calculator-1/failed-processes.txt"
     check_apps
-    if [[ ${SUGARPLUM_HARNESS_COMPOSITOR_EXIT:-0} == 1 ]]; then apple_skylight_compositor_exit; fi
+    if [[ ${SUGARPLUM_HARNESS_COMPOSITOR_EXIT:-0} == 1 ]]; then
+        apple_skylight_compositor_exit
+    elif [[ $render_server == 1 ]]; then
+        # shellcheck source=harness/tests/sugarplum-vm-render-restart.sh
+        source "$stage/sugarplum-vm-render-restart.sh"
+        render_server_restart_check
+    fi
     exit 0
 fi
 if [[ $mode == layout-de ]]; then

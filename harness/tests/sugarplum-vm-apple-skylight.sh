@@ -41,8 +41,8 @@ apple_skylight_window_line() { # WSLOG APP
     python3 -I "$stage/sugarplum-vm-apple-skylight.py" window "$1" "$logs" --app "$2"
 }
 # Whether the render server drew an app's window, and the readback library was not in the app. Prints one line,
-# `RENDER_SERVER app=APP readback=absent|loaded|unknown frames=N`, with the frames of that window in $logs/render-server.log, and
-# fails unless the library is absent and there is a frame. It is unknown if an app log has no `dyld: loaded:` line at all.
+# `RENDER_SERVER app=APP readback=absent|loaded|unknown frames=N`, with the frames of that window in the render-server.log beside
+# WSLOG, and fails unless the library is absent and there is a frame. It is unknown if an app log has no `dyld: loaded:` line at all.
 render_server_line() { # WSLOG APP APP_LOG...
     local wslog=$1 app=$2 log readback=absent wid frames
     shift 2
@@ -52,9 +52,35 @@ render_server_line() { # WSLOG APP APP_LOG...
         grep -q 'dyld: loaded:' "$log" 2>/dev/null || readback=unknown
     done
     wid=$(apple_skylight_window_line "$wslog" "$app" | sed -nE 's/.* wid=([0-9]+) .*/\1/p' | head -1) || true
-    frames=$(grep -cE "frame presented wid=${wid:-0} " "$logs/render-server.log" 2>/dev/null) || true
+    frames=$(grep -cE "frame presented wid=${wid:-0} " "${wslog%/*}/render-server.log" 2>/dev/null) || true
     echo "RENDER_SERVER app=$app readback=$readback frames=${frames:-0}"
     [[ $readback == absent && ${frames:-0} != 0 ]]
+}
+# The host's pids of the processes in Darling that run a program, one on a line: PROGRAM is the path of its file as the kernel names
+# it, or `*` and how that ends, and USER whose processes count (default: any). /proc/PID/exe is Darling's loader for all of them, and
+# the command line is only what the process says, so this looks for the file among what they can run (/proc/PID/maps). The caller
+# sets the array processes_as to a command in front, such as `sudo -A`, for the processes of other users.
+processes_proc=${processes_proc:-/proc} # the tests have another one
+processes_as=()
+processes_running() { # PROGRAM [USER]
+    "${processes_as[@]}" python3 -I - "$processes_proc" "$@" <<'PY'
+import os, pwd, sys
+proc, program, *user = sys.argv[1:]
+uid = pwd.getpwnam(user[0]).pw_uid if user else None
+for pid in sorted(filter(str.isdigit, os.listdir(proc)), key=int):
+    try:
+        if uid is not None and os.stat(f"{proc}/{pid}").st_uid != uid:
+            continue
+        with open(f"{proc}/{pid}/maps", errors="surrogateescape") as maps:
+            for line in maps:
+                fields = line.rstrip("\n").split(None, 5)
+                if len(fields) == 6 and "x" in fields[1] and (
+                        fields[5].endswith(program[1:]) if program.startswith("*") else fields[5] == program):
+                    print(pid)
+                    break
+    except OSError:
+        pass
+PY
 }
 # Informational: how many wakeups, event fetches and records the server had for an app (no verdict reads it).
 apple_skylight_events_line() { # WSLOG APP

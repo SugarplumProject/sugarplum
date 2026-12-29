@@ -42,9 +42,15 @@ menu_launch() {
 }
 
 # The caller sets folder_y, the top of Finder's folder window, if that is not where it is without a Dock.
+# With calculator_by_render_server=1 the render server draws Calculator's window, whose digits have slightly different edges then.
+# Only the 5 of `calculator` at 2x has a reference for that. The menu bar is the same.
 check_menu_frame() { # LABEL [IMAGE]: what $logs/IMAGE.png, or $logs/LABEL.png, must show
     local label=$1 image=${2:-$1} folder_y=${folder_y:-110}
-    local -a bar
+    local -a bar five=(39de72cb907931806afabd46e3c2063c41f030ce6ec9f1889cd3b256a57a8acb
+        1daa6906045eedd961cfc59687f4189661127c3e05049647a3f2859ff4a6794f)
+    if [[ ${calculator_by_render_server:-} == 1 ]]; then
+        five=(no-reference-at-1x 97e4bb799a8224b52986a270f875e44279744b3adc19f504b95b7b430db1622f)
+    fi
     case $label in
         calculator*|scientific|basic|closed|restored) bar=(a24cca8cc0f24dd8f310eeb22ea098424188994c3d3d2f664f273f21efa032b3
             cdb61856d3e6ce19e54d9ac91847681fc12adc9abea86446db6884acbc3a6f4b) ;;
@@ -55,9 +61,7 @@ check_menu_frame() { # LABEL [IMAGE]: what $logs/IMAGE.png, or $logs/LABEL.png, 
     esac
     check_region "$image" 360x24+0+0 "${bar[@]}" || return 1
     case $label in
-        calculator|calculator-relaunch|basic) check_region "$image" "$display_region" \
-            39de72cb907931806afabd46e3c2063c41f030ce6ec9f1889cd3b256a57a8acb \
-            1daa6906045eedd961cfc59687f4189661127c3e05049647a3f2859ff4a6794f ;;
+        calculator|calculator-relaunch|basic) check_region "$image" "$display_region" "${five[@]}" ;;
         calculator-return|closed) check_region "$image" "$display_region" \
             909ee78833cc5d9ecc831af893e2e5526d587a7b44797257aa0355cbe5864544 \
             224325581a621d4a349b6941a58c96b3d683ff832c154dc7ce62b2e9e6a9e268 ;;

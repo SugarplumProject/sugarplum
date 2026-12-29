@@ -4,6 +4,9 @@
 # The caller supplies DPREFIX, logs and sock. dock_magnify=1 gives a Dock that magnifies its tiles.
 # Calculator's logs are in $logs/calculator. RunningBoard appends to app.log, so a second Calculator of the same session is in
 # there too.
+# SUGARPLUM_RUNTIME_RENDER_SERVER=1 leaves the readback library out of that environment. RunningBoard has only the one, so this is
+# for every app that it starts, from the Dock or from Finder, and not for Calculator alone. Dock and Finder themselves are not
+# started by it (desktop.sh).
 # shellcheck disable=SC2154
 # shellcheck source=runtime/apps.sh
 source "${BASH_SOURCE[0]%/*}/apps.sh"

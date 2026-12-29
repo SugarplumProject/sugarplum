@@ -57,8 +57,8 @@ An image has everything that is the same for all users: Darling, Big Sur's files
 
 1. The launcher makes a log folder and takes two locks: the one of `install.sh`, which all sessions share, and `session/lock` in the user's state folder. A user can have one session at a time.
 2. [`prepare.sh`](prepare.sh) gets the prefix ready. At the first login it makes the prefix, and the session draws nothing until that is done. At later logins it only moves away what hides a file of the image, and writes some small files for the daemons.
-3. The compositor starts, then the Mach relay, Finder and Dock ([`desktop.sh`](desktop.sh)).
-4. When the compositor exits, the launcher shuts Darling down and removes the relay from the prefix.
+3. The compositor starts, then the Mach relay, the render server, Finder and Dock ([`desktop.sh`](desktop.sh)). The compositor takes only the render server of this prefix.
+4. When the compositor exits, the launcher shuts Darling down and removes the relay and the render server from the prefix.
 
 If the prefix cannot be made ready, the session ends before anything is shown, and `session.log` says why.
 
@@ -91,6 +91,7 @@ Each login has a folder of its own, `~/.local/state/sugarplum/logs/session-<stam
 | `session.log` | The launcher and `prepare.sh`. Look here first if a login ends at once. |
 | `wayland.log`, `windowserver.log` | The compositor. |
 | `mach-relay.log`, `relay-launchd.log` | The Mach relay. |
+| `render-server.log`, `render-server-launchd.log` | The render server. The second has QuartzCore's own messages. |
 | `Finder/`, `Dock/`, `calculator/` | One folder for each app. |
 
 Nothing in `runtime/` deletes old log folders.
@@ -102,7 +103,7 @@ Nothing in `runtime/` deletes old log folders.
 | [`prefix.sh`](prefix.sh), [`prefix-files.py`](prefix-files.py) | Make a prefix, and move away what hides a file of the system image. |
 | [`daemons.sh`](daemons.sh) | Writes what Big Sur's daemons need in a prefix: the jobs that run as the user, the folders of their databases and their settings. The daemons are in the image. |
 | [`relay.sh`](relay.sh) | Installs the job of the Mach relay in a prefix and removes it. |
-| [`render-server.sh`](render-server.sh) | Installs the job of the render server in a prefix and removes it. The session does not use it yet, only the harness does. |
+| [`render-server.sh`](render-server.sh) | Installs the job of the render server in a prefix and removes it, and says which program the compositor has to trust. The apps of a session still draw their windows themselves, unless a test run asks for the render server. |
 | [`apps.sh`](apps.sh), [`skylight.sh`](skylight.sh) | Start apps on Apple's SkyLight. |
 | [`dock-setup.sh`](dock-setup.sh) | Writes the Dock's tile, and the environment of the apps that the Dock starts. |
 | [`keyboard-layout.py`](keyboard-layout.py) | Writes the keyboard layout of the apps. |

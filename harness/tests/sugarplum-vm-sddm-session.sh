@@ -27,7 +27,7 @@
 # check evidence goes to ~/sugarplum-work/logs/sddm-session-<stamp>.XXXXXX/ (harness.log, PNGs, loginctl dumps,
 # a copy of the session logs). Steps a..h print PASS/FAIL/SKIP at the end; exit status is non-zero on any FAIL.
 # The EXIT trap (and a detached watchdog that survives SSH loss) stops the session windowserver, restores
-# /var/lib/sddm/state.conf, removes session/keyboard-layout and returns to KDE's VT. Bounded by SUGARPLUM_HARNESS_SDDM_DEADLINE seconds (default 300).
+# /var/lib/sddm/state.conf, removes session/keyboard-layout and session/render-server and returns to KDE's VT. Bounded by SUGARPLUM_HARNESS_SDDM_DEADLINE seconds (default 300).
 # shellcheck disable=SC2034  # aqua_input_dir is read by aqua_input
 set -Eeuo pipefail
 umask 077
@@ -46,7 +46,8 @@ session_src=$stage/payload/runtime/session
 state_conf=/var/lib/sddm/state.conf
 stock=$SUGARPLUM_RUNTIME_DARLING_ROOT/usr/lib/dyld
 # With SUGARPLUM_HARNESS_SESSION_BESIDE, a second user, login keeps its session and runs this script again for that user, so that both
-# are logged in at once (sugarplum-vm-two-sessions.sh checks them then). Afterwards the first session has to be as it was.
+# are logged in at once (sugarplum-vm-two-sessions.sh checks them then). Afterwards the first session has to be as it was. In both
+# the render server draws Calculator's windows, for which the launcher finds the file session/render-server.
 beside=${SUGARPLUM_HARNESS_SESSION_BESIDE:-}
 deadline=${SUGARPLUM_HARNESS_SDDM_DEADLINE:-$([[ -n $beside ]] && echo 900 || echo 300)}
 # How long a login may take to make the user's prefix.
@@ -355,8 +356,9 @@ finish() {
     fi
     restore_state_conf || rc=1
     ensure_kde || { echo "VT_RESTORE_FAILED active=$(active_tty)"; rc=1; }
-    # An ordinary login must not get the layout of this run.
+    # An ordinary login must not get the layout of this run, or its way to draw.
     session_file keyboard-layout '' || log "could not remove $session/keyboard-layout"
+    session_file render-server '' || log "could not remove $session/render-server"
     log "greeter pids now: $(greeter_pids | tr '\n' ' ')"
     dump_sessions > "$logs/sessions-final.txt"
     if [[ -n $ws_logdir ]]; then
@@ -434,15 +436,16 @@ setsid bash -c '
     if [[ -f $saved ]]; then
         sudo -A install -o "$(cut -d: -f1 "$saved.owner")" -g "$(cut -d: -f2 "$saved.owner")" -m "$(cat "$saved.mode")" "$saved" "$conf"
     fi
-    "${as_user[@]}" rm -f "$session/keyboard-layout"
+    "${as_user[@]}" rm -f "$session/keyboard-layout" "$session/render-server"
     [[ -z $home || $(cat /sys/class/tty/tty0/active) == "tty$home" ]] || timeout 5 sudo -A chvt "$home"
 ' watchdog "$watchdog_file" "$$" "$((deadline + prepare_limit))" "$logs/state.conf.saved" "$state_conf" "$session" "$SUDO_ASKPASS" "$kde_vt" "${as_user[@]}" \
     </dev/null >/dev/null 2>&1 &
 log "watchdog started deadline=$((deadline + prepare_limit))s+30"
 
-# The launcher gets the keyboard layout as a file too. finish() and the watchdog remove it, so it is only written now that both
-# are there.
+# The launcher gets the keyboard layout as a file too, and in both of two sessions at once, that the render server draws the windows of
+# the apps from the Dock. finish() and the watchdog remove them, so they are only written now that both are there.
 session_file keyboard-layout "${SUGARPLUM_HARNESS_KEYBOARD_LAYOUT:-}"
+session_file render-server "${beside:+on}${SUGARPLUM_HARNESS_SESSION_BESIDE_OF:+on}"
 
 # True if neither the runner's user nor the session's has a ~/sugarplum-work.
 no_harness_files() { [[ ! -e $HOME/sugarplum-work ]] && "${as_user[@]}" test ! -e "$session_home/sugarplum-work"; }

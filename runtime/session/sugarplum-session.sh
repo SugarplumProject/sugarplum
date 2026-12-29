@@ -6,9 +6,11 @@
 # the compositor exits, which returns SDDM to the greeter. Ctrl+Alt+Backspace in the compositor exits it.
 # paths.sh says where everything is ($state below is its SUGARPLUM_RUNTIME_STATE).
 # If the file $state/session/os-log-debug exists, the Mac apps have debug-level os_log (SUGARPLUM_RUNTIME_OS_LOG_DEBUG=1).
+# If the file $state/session/render-server exists, the render server draws the windows of the apps that are started from the Dock, and
+# not the readback library in them (SUGARPLUM_RUNTIME_RENDER_SERVER=1). Only a test run writes it, and removes it at its end.
 # The apps' keyboard layout is that of the file $state/session/keyboard-layout, which a test run writes and
 # removes at its end, else SUGARPLUM_RUNTIME_KEYBOARD_LAYOUT, else XKB_DEFAULT_LAYOUT with XKB_DEFAULT_VARIANT, else us.
-# The desktop clients install the Mach relay in the prefix. It is removed again after Darling has shut down.
+# The desktop clients install the Mach relay and the render server in the prefix. Both are removed again after Darling has shut down.
 # Layout: $state/logs/session-<stamp>.XXXXXX/{session.log,wayland.log,windowserver.log}, symlink $state/session/current
 # pointing at it, socket $state/session/windowserver.sock, pid $state/session/windowserver.pid, and $state/session/lock.
 # Two files are locked for as long as this runs. What it starts gets neither descriptor, but for the exceptions below, or a daemon
@@ -50,6 +52,7 @@ sock=$session/windowserver.sock
 pidfile=$session/windowserver.pid
 mkdir -p "$state/logs" "$session" || exit 1
 if [[ -e $session/os-log-debug ]]; then export SUGARPLUM_RUNTIME_OS_LOG_DEBUG=1; else unset SUGARPLUM_RUNTIME_OS_LOG_DEBUG; fi
+if [[ -e $session/render-server ]]; then export SUGARPLUM_RUNTIME_RENDER_SERVER=1; else unset SUGARPLUM_RUNTIME_RENDER_SERVER; fi
 logdir=$(mktemp -d "$state/logs/session-$(date +%Y%m%d-%H%M%S).XXXXXX") || exit 1
 log=$logdir/session.log
 slog() { printf '%s %s\n' "$(date '+%Y-%m-%d %H:%M:%S')" "$*" >> "$log"; }
@@ -91,9 +94,7 @@ fi
 
 slog "session start pid=$$ user=$(id -un)"
 slog "XDG_SESSION_ID=${XDG_SESSION_ID:-} XDG_VTNR=${XDG_VTNR:-} XDG_SESSION_TYPE=${XDG_SESSION_TYPE:-} XDG_SEAT=${XDG_SEAT:-}"
-cmd=("$bin" --backend drm --socket "$sock" --width 1280 --height 800 --screenshot-dir "$logdir")
 slog "keyboard layout=$keyboard_layout"
-slog "command: env -u DISPLAY -u WAYLAND_DISPLAY LIBSEAT_BACKEND=logind SUGARPLUM_WINDOWSERVER_LOG_FILE=$logdir/windowserver.log SUGARPLUM_LOG=info,sugarplum_windowserver=debug,sugarplum_windowserver_base=debug ${cmd[*]}"
 
 ws_pid=
 prepare=
@@ -146,6 +147,16 @@ if [[ -n $stopped || $rc != 0 ]]; then
 fi
 slog 'the prefix is ready'
 
+# The compositor takes this program for the render server and no other. Its path is only known now that there is a prefix.
+# shellcheck source=/dev/null
+if ! render_server=$(source "$runtime/render-server.sh" && render_server_program "$DPREFIX" 2>> "$log"); then
+    slog 'refusing to start: no path of the render server'
+    echo "sugarplum-session: could not find the render server, see $log" >&2
+    slog 'session end status=1'
+    exit 1
+fi
+cmd=("$bin" --backend drm --socket "$sock" --width 1280 --height 800 --screenshot-dir "$logdir" --render-server "$render_server")
+slog "command: env -u DISPLAY -u WAYLAND_DISPLAY LIBSEAT_BACKEND=logind SUGARPLUM_WINDOWSERVER_LOG_FILE=$logdir/windowserver.log SUGARPLUM_LOG=info,sugarplum_windowserver=debug,sugarplum_windowserver_base=debug ${cmd[*]}"
 env -u DISPLAY -u WAYLAND_DISPLAY LIBSEAT_BACKEND=logind \
     SUGARPLUM_WINDOWSERVER_LOG_FILE="$logdir/windowserver.log" SUGARPLUM_LOG=info,sugarplum_windowserver=debug,sugarplum_windowserver_base=debug \
     "${cmd[@]}" > "$logdir/wayland.log" 2>&1 8<&- &
@@ -170,7 +181,7 @@ timeout -k 2 10 darling shutdown </dev/null >> "$log" 2>&1 8<&- 9>&-
 shutdown_rc=$?
 slog "cleanup: darling shutdown status=$shutdown_rc"
 if [[ $rc == 0 ]]; then rc=$shutdown_rc; fi
-# A later boot of the prefix must not load a relay job that points at this session's socket. It does not change the status.
+# A later boot of the prefix must not load jobs that point at this session's socket. This does not change the status.
 # shellcheck disable=SC2154 # relay_errlog comes from relay.sh
 (
     # shellcheck source=/dev/null
@@ -179,6 +190,14 @@ if [[ $rc == 0 ]]; then rc=$shutdown_rc; fi
     relay_remove "$DPREFIX"
 ) >> "$log" 2>&1
 slog "cleanup: Mach relay removal status=$?"
+# shellcheck disable=SC2154 # render_server_errlog comes from render-server.sh
+(
+    # shellcheck source=/dev/null
+    source "$runtime/render-server.sh" || exit 1
+    if [[ -f $DPREFIX$render_server_errlog ]]; then cp -f "$DPREFIX$render_server_errlog" "$logdir/render-server-launchd.log"; fi
+    render_server_remove "$DPREFIX"
+) >> "$log" 2>&1
+slog "cleanup: render server removal status=$?"
 rm -f "$sock" "$pidfile"
 slog "cleanup: removed $sock"
 slog "session end status=$rc"

@@ -9,7 +9,9 @@
 #     `APPLE_SKYLIGHT_RESULT` with its startup and menu reasons, removing the saved window state inside the prefix only, and
 #     the compositor-exit step; layout-de's check of the typed text; the scroll mode's checks; paired's result line, its front-window and menu
 #     checks and its list labels; and textedit-windows' checks of the windows and the file when it saves and opens one, and
-#     that cleanup() removes that file and no other;
+#     that cleanup() removes that file and no other; what happens when the render server is killed
+#     (sugarplum-vm-render-restart.sh), with the real impostor and a made-up server; and what sugarplum-vm-two-sessions.sh says of
+#     the render servers of two users;
 #  4. sugarplum-vm-memory-entry.sh with a fake `darling` and probe: a Darling that does not boot, or a host file without
 #     pattern B, fails the run.
 # Needs Bash 5.
@@ -134,6 +136,7 @@ import plistlib, sys
 job, tmp = plistlib.load(open(sys.argv[1], "rb")), sys.argv[2]
 assert job["ProgramArguments"] == ["/bin/bash", "/usr/local/libexec/sugarplum-render-server.sh"]
 assert job["MachServices"] == {"com.apple.CARenderServer": True}
+assert job["KeepAlive"] is True
 env = job["EnvironmentVariables"]
 assert env["SUGARPLUM_RENDER_SERVER_SOCKET"] == f"/Volumes/SystemRoot{tmp}/s.sock"
 assert env["SUGARPLUM_RENDER_SERVER_LOG_FILE"] == f"/Volumes/SystemRoot{tmp}/r.log"
@@ -146,6 +149,12 @@ render_server_wait "$tmp/r.log" 1 || fail 'the render server is not ready'
 render_server_remove "$tmp/prefix-render"
 [[ ! -e $tmp/prefix-render/$render_server_plist ]] || fail 'render_server_remove left the plist'
 render_server_remove "$tmp/never-installed"
+# The program's name has no links in it, as the kernel's has none. The host does not have the file itself.
+ln -s prefix-render "$tmp/prefix-link"
+[[ $(render_server_program "$tmp/prefix-link") == "$(cd -P "$tmp" && pwd -P)/prefix-render/usr/local/libexec/sugarplum-render-server" ]] || fail "the program of the render server: $(render_server_program "$tmp/prefix-link")"
+if render_server_program "$tmp/no/such/prefix" 2> /dev/null; then fail 'a prefix that is not there has a render server'; fi
+grep -qF '    render_program=$(render_server_program "$DPREFIX")' "$here/sugarplum-vm-native-events.sh" && grep -qF -- 'compositor_args+=(--render-server "$render_program")' "$here/sugarplum-vm-native-events.sh" ||
+    fail 'the native runner does not tell the compositor which render server is right'
 # Every runner that installs the relay removes it in its cleanup function, which its EXIT trap runs. For the desktop session the
 # launcher does it (test-sddm-session.sh).
 for runner in $(grep -lE '^ *relay_install ' "$here"/sugarplum-vm-*.sh); do
@@ -1085,6 +1094,201 @@ for text in '' '{}'; do
     [[ $(save_state 2> /dev/null) == 'windows (wid x y w h): no window list; '* ]] || fail "the state without a list: $(save_state)"
 done
 unset -f fetch_windows
+
+# Which processes run a program: by the files that they can run, and not by a name or by what is only read.
+processes_proc=$tmp/proc
+libexec=usr/local/libexec/sugarplum-render-server
+process() { # PID PERMISSIONS FILE
+    mkdir -p "$processes_proc/$1"
+    printf '7f00-7f01 rw-p 00000000 00:00 0 \n100000000-100128000 %s 00000000 00:39 2666344                          %s\n' "$2" "$3" > "$processes_proc/$1/maps"
+}
+process 9 r-xp "/p one/$libexec"
+process 10 r--p "/p one/$libexec"
+process 11 r-xp "/p one-2/$libexec"
+process 12 r-xp "/p one/$libexec (deleted)"
+process 100 r-xp "/p one/$libexec"
+mkdir "$processes_proc/13" "$processes_proc/self"
+[[ $(processes_running "/p one/$libexec" | xargs) == '9 100' ]] || fail "who runs the render server: $(processes_running "/p one/$libexec" | xargs)"
+[[ $(processes_running "*/$libexec" | xargs) == '9 11 100' && $(processes_running "*/$libexec" "$(id -un)" | xargs) == '9 11 100' ]] || fail "who runs any render server: $(processes_running "*/$libexec" | xargs)"
+[[ -z $(processes_running "*/$libexec" root) ]] || fail "another user's processes count"
+[[ -z $(processes_running "/p/$libexec") ]] || fail 'a program that nobody runs'
+
+# The end of calculator with the render server. The impostor is the real one, which asks a made-up server.
+# shellcheck source=harness/tests/sugarplum-vm-render-restart.sh
+source "$here/sugarplum-vm-render-restart.sh"
+# A server that gives each connection the next of these answers, in hexadecimal, and the last one again and again. It prints what
+# it is sent.
+serve() { # SOCKET ANSWER...
+    python3 -I - "$@" <<'PY'
+import os, socket, sys
+path, *answers = sys.argv[1:]
+os.chdir(os.path.dirname(path))
+server = socket.socket(socket.AF_UNIX)
+server.bind(os.path.basename(path))
+server.listen(8)
+while True:
+    client = server.accept()[0]
+    print(client.recv(64).hex(), flush=True)
+    client.sendall(bytes.fromhex(answers[0]))
+    if len(answers) > 1:
+        del answers[0]
+    client.close()
+PY
+}
+# A socket's path is limited to about 100 bytes, and TMPDIR can be long.
+short=$(mktemp -d /tmp/sugarplum-render-test.XXXXXX)
+trap 'rm -rf "$tmp" "$short"' EXIT
+ask_as() { # perl|python ANSWER...: what the impostor prints in a second
+    local kind=$1 server i run
+    shift
+    rm -f "$short/s"
+    serve "$short/s" "$@" > "$short/sent" &
+    server=$!
+    for ((i = 0; i < 100; i++)); do [[ -S $short/s ]] && break; sleep .05; done
+    case $kind in perl) run=(perl "$short/impostor.pl") ;; *) run=(python3 -I "$short/impostor.py") ;; esac
+    "${run[@]}" "$short/s" "$render_hello" 1 "$render_refused" | sort | uniq -c | awk '{ print ($1 > 1 ? "many" : "one"), $2 }' | xargs
+    kill "$server"
+    wait "$server" 2>/dev/null || true
+    [[ $(sort -u "$short/sent") == "$render_hello" ]] || echo "sent $(sort -u "$short/sent")"
+}
+render_impostor_write "$short"
+for kind in perl python; do
+    [[ $(ask_as "$kind" "$render_refused") == "many $render_refused" ]] || fail "the $kind impostor that is refused: $(ask_as "$kind" "$render_refused")"
+    # It stops when it is taken.
+    [[ $(ask_as "$kind" "$render_refused" 0400000000800a) == "one $render_refused one 0400000000800a" ]] || fail "the $kind impostor that is taken: $(ask_as "$kind" "$render_refused" 0400000000800a)"
+done
+# Its bytes are those of our messages, which a test there encodes.
+for each in "hello, $render_hello" "refused, $render_refused"; do
+    grep -qF "assert_eq!(${each%, *}, $(python3 -I -c 'import sys; print(list(bytes.fromhex(sys.argv[1])))' "${each#*, }"));" "$here/../../rust/crates/ipc/tests/wire.rs" || fail "the test of the messages has other bytes than the impostor: $each"
+done
+# The verdict on it: the server has to have refused it for who it is, while it had no render server.
+refusal="WARN x::presenter: render server refused cid=65550 peer=Some(40) reason=it is not this session's render server"
+attached='INFO x::presenter: render server attached cid=65560 peer=Some(44)'
+left='INFO x::presenter: render server left cid=65538'
+verdict_on() { # ANSWERS LOG_LINE...
+    printf '%s\r\n' $1 > "$tmp/impostor.log"
+    shift
+    printf '%s\n' "$@" > "$tmp/since.log"
+    render_impostor_verdict "$tmp/impostor.log" "$tmp/since.log"
+}
+[[ $(verdict_on "$render_refused $render_refused" "$left" "$refusal" "$attached") == refused ]] || fail 'an impostor that was refused'
+[[ $(verdict_on "$render_refused" "$refusal" "$left" "$attached") == unknown ]] || fail 'an impostor that was only refused before the render server left'
+[[ $(verdict_on "$render_refused" "$left" "$attached" "$refusal") == unknown ]] || fail 'an impostor that only came after the render server'
+[[ $(verdict_on "$render_refused" "$left" "${refusal/it is not*/a render server is attached already}" "$attached") == unknown ]] || fail 'an impostor that was refused for another reason'
+[[ $(verdict_on "$render_refused none" "$left" "$refusal") == unknown && $(verdict_on '' "$left" "$refusal") == unknown ]] || fail 'an impostor without an answer'
+[[ $(verdict_on "$render_refused 0400000000800a" "$refusal") == accepted ]] || fail 'an impostor that was taken'
+# All of it, with a render server that is a `sleep`, and a launchd that starts another one or none.
+restart_run() { # NAME=VALUE...: its last line, and the status. RESTART, APP and IMPOSTOR say what goes wrong
+    (
+        RESTART=yes APP=yes IMPOSTOR=yes
+        for each; do declare "$each"; done
+        logs=$tmp/restart-run DPREFIX=/p sock=/s calc=/C apple_skylight=/A render_program=/p/$libexec text_wid=
+        render_restart_limit=1
+        rm -rf "$logs"
+        mkdir -p "$logs"
+        echo "$attached" > "$logs/windowserver.log"
+        printf '%s\n' 'render server ready' 'frame presented wid=100 width=1' > "$logs/render-server.log"
+        command sleep 60 &
+        victim=$!
+        processes_running() {
+            if kill -0 "$victim" 2>/dev/null; then echo "$victim"; return 0; fi
+            [[ $RESTART == yes ]] || return 0
+            if ! grep -q cid=65561 "$logs/windowserver.log"; then
+                printf '%s\n' "$left" "$refusal" "${attached/65560/65561}" >> "$logs/windowserver.log"
+                echo 'render server ready' >> "$logs/render-server.log"
+            fi
+            echo 1
+        }
+        sleep() { :; }
+        render_impostor_start() {
+            [[ $IMPOSTOR != none ]] || return 1
+            if [[ $IMPOSTOR == yes ]]; then echo "$render_refused"; else echo 0400000000800a; fi > "$1/impostor.log"
+            command sleep 60 &
+            impostor_pid=$! impostor_from=test
+        }
+        start_ready() {
+            [[ $APP != late ]] || return 1
+            text_wid=107
+            [[ $APP == blank ]] || echo 'frame presented wid=107 width=1' >> "$logs/render-server.log"
+        }
+        aqua_snap() { :; }
+        status=0
+        render_server_restart_check || status=$?
+        # Nothing of what came after the kill is in the copies.
+        [[ $(wc -l < "$logs/before-restart/windowserver.log" | xargs) == 1 && $(wc -l < "$logs/before-restart/render-server.log" | xargs) == 2 ]] || echo 'the copies are of after the kill'
+        echo "status=$status"
+        kill "$victim" 2>/dev/null || true
+    ) 2>&1 | tail -n 2 | xargs
+}
+[[ $(restart_run) == 'RENDER_SERVER_RESTART impostor=refused restarted=yes new_app=drawn status=0' ]] || fail "a render server that comes back: $(restart_run)"
+[[ $(restart_run RESTART=no) == 'RENDER_SERVER_RESTART impostor=unknown restarted=no new_app=no status=1' ]] || fail "one that does not: $(restart_run RESTART=no)"
+[[ $(restart_run IMPOSTOR=taken) == *'impostor=accepted restarted=yes new_app=drawn status=1' ]] || fail "an impostor that is taken: $(restart_run IMPOSTOR=taken)"
+[[ $(restart_run IMPOSTOR=none) == *'impostor=unknown restarted=no new_app=no status=1' ]] || fail "no impostor: $(restart_run IMPOSTOR=none)"
+for each in late blank; do [[ $(restart_run APP=$each) == *'restarted=yes new_app=no status=1' ]] || fail "a second app that is $each: $(restart_run APP=$each)"; done
+# The runner judges the first Calculator by the logs of before the kill.
+[[ $(sed -n '/^cleanup() {/,/^}/p' "$native" | grep -cE '^    (if .* then judged=\$logs/before-restart; fi|if .* render_server_line "\$judged/windowserver.log" .*|apple_skylight_verdict "\$judged/windowserver.log")$') == 3 ]] || fail 'cleanup() does not judge by the logs of before the kill'
+
+# Two sessions at once: whose render server is whose, and what a killed Calculator leaves.
+two_sessions() { # CHECK ARGUMENT...: run it for the users ann and bob, with NAME=VALUE in $two_with
+    (
+        logs=$tmp/two-logs session_user=bob SUGARPLUM_HARNESS_SESSION_BESIDE_OF=ann
+        rm -rf "$logs" "$tmp/two"
+        mkdir -p "$logs"
+        log() { echo "$*"; }
+        wait_for() { shift 2; "$@"; }
+        source "$here/sugarplum-vm-two-sessions.sh"
+        declare -A servers=([ann]=20 [bob]=30) renderers=([ann]=21 [bob]=31) attached=([ann]=6 [bob]=7)
+        killed=no left='' library=''
+        for each in "${two_with[@]}"; do eval "$each"; done
+        session_dir_of() { echo "$tmp/two/$1/session"; }
+        prefix_of() { echo "$tmp/two/$1/prefix"; }
+        server_of() { echo "${servers[$1]}"; }
+        for user in ann bob; do
+            mkdir -p "$tmp/two/$user"/{session/logs/calculator,prefix}
+            ln -s "$tmp/two/$user/session/logs" "$tmp/two/$user/session/current"
+            {
+                base_log
+                echo "INFO x: render server attached cid=65539 peer=Some(${attached[$user]})"
+            } > "$tmp/two/$user/session/logs/windowserver.log"
+            echo 'DEBUG x: frame presented wid=100 width=464' > "$tmp/two/$user/session/logs/render-server.log"
+            echo "dyld: loaded: <0-0> /usr/lib/libsugarplum-${library:-system-gaps}.dylib" > "$tmp/two/$user/session/logs/calculator/app.log"
+            list "$logs/aw-two-sessions-$user.json" 200 100 true 232 321
+        done
+        sudo() {
+            shift
+            case "$*" in
+                'cat /proc/21/status') printf 'NSpid:\t21\t6\n' ;;
+                'cat /proc/31/status') printf 'NSpid:\t31\t7\n' ;;
+                'kill -KILL 32') killed=yes ;;
+                *) "$@" ;;
+            esac
+        }
+        processes_running() {
+            case $1 in
+                */Calculator) echo 32 ;;
+                "$(realpath "$tmp/two/$2/prefix")/$libexec" | "*/$libexec") printf '%s\n' ${renderers[$2]} ;;
+            esac
+        }
+        # Bob's Dock has a buffer of its own.
+        scan_buffers() {
+            printf '%s\n' 'ann 20 1' 'ann 21 1' 'bob 30 4' 'bob 33 4' > "$logs/buffers.txt"
+            if [[ $killed == no ]]; then printf '%s\n' 'bob 30 2' 'bob 30 3' 'bob 31 2' 'bob 31 3' >> "$logs/buffers.txt"; fi
+            if [[ $killed == yes && -n $left ]]; then echo "bob 30 $left" >> "$logs/buffers.txt"; fi
+        }
+        "$@" 2>&1 || echo refused
+    )
+}
+two_with=()
+[[ $(two_sessions check_render_server bob) == 'TWO_SESSIONS render_server user=bob pid=31 frames=1' ]] || fail "bob's render server: $(two_sessions check_render_server bob)"
+[[ $(two_sessions check_killed bob ann) == 'TWO_SESSIONS killed user=bob app=32: its 2 buffers are gone from the compositor, and ann has all of its own' ]] || fail "bob's killed Calculator: $(two_sessions check_killed bob ann)"
+for each in "attached[bob]=6:took another render server" "renderers[bob]='31 34':the render servers of bob" "renderers[bob]=:the render servers of bob: none" library=layer-readback:readback=loaded; do
+    two_with=("${each%%:*}")
+    [[ $(two_sessions check_render_server bob) == *"${each#*:}"*refused ]] || fail "a session with ${each%%:*} passed: $(two_sessions check_render_server bob)"
+done
+two_with=(left=3)
+[[ $(two_sessions check_killed bob ann) == *'keeps buffers of a killed app'*refused ]] || fail "a buffer that stays passed: $(two_sessions check_killed bob ann)"
+two_with=("renderers[bob]=39")
+[[ $(two_sessions check_killed bob ann) == *'has no buffer that its compositor has'*refused ]] || fail 'a Calculator that nobody drew passed'
 
 # --- 4. the memory entry runner with a fake darling -----------------------------------------------------------------
 home=$tmp/home
