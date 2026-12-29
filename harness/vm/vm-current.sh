@@ -98,7 +98,7 @@ apple-lsd-list|mac|dist/apple-lsd/list|compat/shims compat/build-lib.sh|compat/s
 apple-db|mac|dist/apple-lsd/db|compat/shims compat/build-lib.sh|compat/shims/build-apple-db.sh dist/apple-lsd
 apple-filecoordination|mac|dist/apple-lsd/filecoordination|compat/shims compat/build-lib.sh|compat/shims/build-apple-filecoordination.sh dist/apple-lsd
 apple-icons|mac|dist/apple-lsd/icons|compat/shims compat/build-lib.sh|compat/shims/build-apple-icons.sh dist/apple-lsd
-probes|mac|dist/probes/memory-entry-probe dist/probes/skylight-client-probe dist/probes/freadlink-probe dist/probes/finder-services-probe dist/probes/window-buffer-probe|harness/probes|harness/probes/build.sh dist/probes
+probes|mac|dist/probes/memory-entry-probe dist/probes/skylight-client-probe dist/probes/freadlink-probe dist/probes/finder-services-probe dist/probes/window-buffer-probe dist/probes/render-server-probe|harness/probes|harness/probes/build.sh dist/probes
 dyld-cache-probe|$cross|dist/dyld-cache-probe dist/libdyld-cache-probe.dylib|scripts/build-dyld-probe.sh scripts/container/build-dyld-probe-inner.sh|scripts/build-dyld-probe.sh --force # $vm_dyld_pin in $vm_darling_pin
 EOF
     if [[ ${SUGARPLUM_HARNESS_SKYLIGHT_TRACE:-} == 1 ]]; then
@@ -219,7 +219,7 @@ vm_file_table() {
     echo "dist/$vm_darling.tar.zst|$payload/darling/darling.tar.zst|644"
     echo "dist/$vm_darling.tar.zst.sha256|$payload/darling-archive.sha256|644"
     for f in $o/finder/libfinder-page-trace.dylib \
-        dist/probes/{memory-entry-probe,skylight-client-probe,freadlink-probe,finder-services-probe,window-buffer-probe}; do
+        dist/probes/{memory-entry-probe,skylight-client-probe,freadlink-probe,finder-services-probe,window-buffer-probe,render-server-probe}; do
         echo "$f|$stage/${f##*/}|755"
     done
     for f in dist/apple-lsd/{lsd,list,db,filecoordination,icons}/*; do
