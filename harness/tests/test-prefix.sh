@@ -128,7 +128,7 @@ broken() { # PROGRAM CONDITION: it fails then
 whole() { command -p rm "${tmp:?}/bin/$1"; hash -r; }
 mine "$prefix"
 jobs=System/Library/LaunchDaemons
-declared=("$jobs"/{com.apple.runningboard,com.apple.iconservices.iconservicesagent,org.sugarplum.mach-relay}.plist private/var/db/file System/Library/Caches/x)
+declared=("$jobs"/{com.apple.runningboard,com.apple.iconservices.iconservicesagent,org.sugarplum.{mach-relay,render-server}}.plist private/var/db/file System/Library/Caches/x)
 for f in "${declared[@]}"; do put declared "$prefix/$f"; done
 before=$(without_marker)
 update 1

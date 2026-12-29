@@ -240,8 +240,8 @@ if [[ $mode == dock-launch ]]; then
 fi
 readback_setup "$logs"
 # Not debug for the bitmap module: it would write every frame of Dock's screen-sized window to a file.
-dock_log=info,${SUGARPLUM_HARNESS_APP_LOG:-sugarplum_layer_readback=debug,sugarplum_layer_readback::bitmap=info}
-SUGARPLUM_RUNTIME_APP_LOG=${SUGARPLUM_HARNESS_APP_LOG:-sugarplum_layer_readback=debug} # for launch()
+dock_log=info,${SUGARPLUM_HARNESS_APP_LOG:-sugarplum_layer_readback=debug,sugarplum_presenter=debug,sugarplum_layer_readback::bitmap=info}
+SUGARPLUM_RUNTIME_APP_LOG=${SUGARPLUM_HARNESS_APP_LOG:-sugarplum_layer_readback=debug,sugarplum_presenter=debug} # for launch()
 trace_setup "$logs/trace"
 # The database check counts Dock's debug-level "Loaded LS database" message, so a database run turns debug os_log on
 # for the Dock process alone, whatever SUGARPLUM_HARNESS_OS_LOG_DEBUG says (launchservicesd, lsd and

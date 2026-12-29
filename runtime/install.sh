@@ -276,7 +276,7 @@ install_payload() { # SOURCE
     local new='' file want have from=$root$payload id
     set_reader "$1" || die "cannot read $1"
     for file in runtime/{paths,prepare,desktop}.sh runtime/image.{py,manifest} runtime/session/sugarplum-session.sh runtime/session/sddm/sugarplum{.desktop,-sddm.conf} \
-        bin/sugarplum-windowserver bin/sugarplum-mach-relay darling/darling.tar.zst; do
+        bin/sugarplum-windowserver bin/sugarplum-mach-relay bin/sugarplum-render-server darling/darling.tar.zst; do
         as_owner test -s "$1/$file" || die "$1/$file is missing: that is not our payload"
     done
     want=$(tree_of_owner list --no-links "$1" .)

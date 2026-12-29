@@ -102,6 +102,7 @@ Nothing in `runtime/` deletes old log folders.
 | [`prefix.sh`](prefix.sh), [`prefix-files.py`](prefix-files.py) | Make a prefix, and move away what hides a file of the system image. |
 | [`daemons.sh`](daemons.sh) | Writes what Big Sur's daemons need in a prefix: the jobs that run as the user, the folders of their databases and their settings. The daemons are in the image. |
 | [`relay.sh`](relay.sh) | Installs the job of the Mach relay in a prefix and removes it. |
+| [`render-server.sh`](render-server.sh) | Installs the job of the render server in a prefix and removes it. The session does not use it yet, only the harness does. |
 | [`apps.sh`](apps.sh), [`skylight.sh`](skylight.sh) | Start apps on Apple's SkyLight. |
 | [`dock-setup.sh`](dock-setup.sh) | Writes the Dock's tile, and the environment of the apps that the Dock starts. |
 | [`keyboard-layout.py`](keyboard-layout.py) | Writes the keyboard layout of the apps. |

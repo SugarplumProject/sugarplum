@@ -40,6 +40,22 @@ apple_skylight_window_list() { # SOCKET LABEL
 apple_skylight_window_line() { # WSLOG APP
     python3 -I "$stage/sugarplum-vm-apple-skylight.py" window "$1" "$logs" --app "$2"
 }
+# Whether the render server drew an app's window, and the readback library was not in the app. Prints one line,
+# `RENDER_SERVER app=APP readback=absent|loaded|unknown frames=N`, with the frames of that window in $logs/render-server.log, and
+# fails unless the library is absent and there is a frame. It is unknown if an app log has no `dyld: loaded:` line at all.
+render_server_line() { # WSLOG APP APP_LOG...
+    local wslog=$1 app=$2 log readback=absent wid frames
+    shift 2
+    if (($# == 0)); then readback=unknown; fi
+    for log; do
+        if grep -q 'dyld: loaded:.*/libsugarplum-layer-readback\.dylib' "$log" 2>/dev/null; then readback=loaded; break; fi
+        grep -q 'dyld: loaded:' "$log" 2>/dev/null || readback=unknown
+    done
+    wid=$(apple_skylight_window_line "$wslog" "$app" | sed -nE 's/.* wid=([0-9]+) .*/\1/p' | head -1) || true
+    frames=$(grep -cE "frame presented wid=${wid:-0} " "$logs/render-server.log" 2>/dev/null) || true
+    echo "RENDER_SERVER app=$app readback=$readback frames=${frames:-0}"
+    [[ $readback == absent && ${frames:-0} != 0 ]]
+}
 # Informational: how many wakeups, event fetches and records the server had for an app (no verdict reads it).
 apple_skylight_events_line() { # WSLOG APP
     python3 -I "$stage/sugarplum-vm-apple-skylight.py" events "$1" "$logs" --app "$2"
@@ -119,10 +135,13 @@ apple_skylight_forget_windows() { # BUNDLE_ID...
 }
 # The report on the apps, from the compositor's and the relay's logs and the apps' output.
 apple_skylight_report() {
-    local report=$logs/apple-skylight-report.txt wslog=$logs/windowserver.log name dir app dirs=()
+    local report=$logs/apple-skylight-report.txt wslog=$logs/windowserver.log name dir app dirs=() frame_logs
     for dir in "$logs" "$logs"/*/; do
         if [[ -f ${dir%/}/app.log ]]; then dirs+=("${dir%/}"); fi
     done
+    # Who presented the frames: the readback library in each app, or the render server for all.
+    frame_logs=("${dirs[@]/%//layer-readback.log}")
+    if [[ -f $logs/render-server.log ]]; then frame_logs+=("$logs/render-server.log"); fi
     {
         echo "== connection"
         grep -E 'Mach (connection|application)' "$wslog" | head -5 || echo "(no Mach connection logged)"
@@ -162,11 +181,11 @@ print("   %d windows, %d not ordered in, %d not on screen" % (d["count"], sum(no
 for w in d["windows"]:
     b=w["bounds"]; print("   #%d pid=%d conn=%#x level=%d %dx%d@%d,%d ordered_in=%s onscreen=%s tags=%s title=%r" % (w["number"],w["owner_pid"],w["connection"],w["level"],b["w"],b["h"],b["x"],b["y"],w["ordered_in"],w["onscreen"],w["tags"],w["title"]))' "$f" || true
         done
-        echo "== presenter and frames (the readback library's connection and what it committed, per window)"
+        echo "== presenter and frames (the connection of the readback library or the render server, and what it presented, per window)"
         grep -E 'presenter (attached|refused)|presenter message refused' "$wslog" | head -5 || echo "(no presenter attached)"
-        grep -E 'SLSCreateLayerContext|SLSSetWindowLayerContext|presenter|frame presented' "${dirs[@]/%//layer-readback.log}" < /dev/null 2>/dev/null | head -8 || true
-        grep -ohE 'frame presented wid=[0-9]+' "${dirs[@]/%//layer-readback.log}" < /dev/null 2>/dev/null | sort | uniq -c | sed 's/^/   frames: /' || true
-        grep -c 'frame presented' "${dirs[@]/%//layer-readback.log}" < /dev/null 2>/dev/null | sed 's/^/   total frame lines (per log): /' || true
+        grep -E 'SLSCreateLayerContext|SLSSetWindowLayerContext|presenter|frame presented' "${frame_logs[@]}" < /dev/null 2>/dev/null | head -8 || true
+        grep -ohE 'frame presented wid=[0-9]+' "${frame_logs[@]}" < /dev/null 2>/dev/null | sort | uniq -c | sed 's/^/   frames: /' || true
+        grep -c 'frame presented' "${frame_logs[@]}" < /dev/null 2>/dev/null | sed 's/^/   total frame lines (per log): /' || true
         echo "   screenshots: $(ls "$logs"/*.png 2>/dev/null | tr '\n' ' ')"
         for name in "${apps[@]}"; do apple_skylight_window_line "$wslog" "$name"; done
         echo "== window life in the server log (created / released / disconnected, in order)"
@@ -212,5 +231,5 @@ for w in d["windows"]:
 }
 # The host's Darling processes (pid, parent, state, command) at this moment: which helpers run and under which pid.
 snapshot_processes() {
-    ps -eo pid=,ppid=,stat=,args= | grep -E 'mldr|launchservicesd|runningboard|/lsd|filecoordination|sugarplum-mach-relay|darlingserver|launchd' | grep -v grep > "$1" || true
+    ps -eo pid=,ppid=,stat=,args= | grep -E 'mldr|launchservicesd|runningboard|/lsd|filecoordination|sugarplum-mach-relay|sugarplum-render-server|darlingserver|launchd' | grep -v grep > "$1" || true
 }

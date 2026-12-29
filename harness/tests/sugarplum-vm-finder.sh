@@ -235,7 +235,7 @@ if [[ ${SUGARPLUM_HARNESS_CHECK_FINDER_PAGE:-0} == 1 ]]; then
 fi
 trace_setup "$logs/trace"
 readback_setup "$logs"
-SUGARPLUM_RUNTIME_APP_LOG=${SUGARPLUM_HARNESS_APP_LOG:-sugarplum_layer_readback=debug}
+SUGARPLUM_RUNTIME_APP_LOG=${SUGARPLUM_HARNESS_APP_LOG:-sugarplum_layer_readback=debug,sugarplum_presenter=debug}
 timeout -k 3 "$finder_timeout" darling shell /usr/bin/env STUB_VERBOSE=1 "SUGARPLUM_LOG=info,$SUGARPLUM_RUNTIME_APP_LOG" \
     DYLD_PRINT_LIBRARIES=1 "${os_log_env[@]}" "${readback_env[@]}" DYLD_SHARED_REGION=private \
     "DYLD_SHARED_CACHE_DIR=/Volumes/SystemRoot$SUGARPLUM_RUNTIME_APPLE/dyld" \

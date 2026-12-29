@@ -2,6 +2,8 @@
 # Sourced: the image lists of TextEdit and Calculator, and how the apps and the session's own clients are started. Every app is
 # on Apple's SkyLight. The caller supplies sock and DPREFIX, and for launch() attempt_dir and the app_pids array.
 # SUGARPLUM_RUNTIME_APP_LOG adds SUGARPLUM_LOG filters for the apps.
+# SUGARPLUM_RUNTIME_RENDER_SERVER=1 leaves the readback library out of the apps, whose windows the render server draws then
+# (render-server.sh).
 # A caller that traces the apps defines trace_setup DIR, which sets trace_inserts (a suffix for DYLD_INSERT_LIBRARIES) and
 # trace_env (arguments for `env`). Nothing is traced without it.
 # shellcheck disable=SC2154,SC2034
@@ -24,6 +26,10 @@ calc=/System/Library/PrivateFrameworks/Calculate.framework/Versions/A/Calculate:
 readback_setup() {
     readback_inserts=:/usr/lib/libsugarplum-layer-readback.dylib:/usr/lib/libsugarplum-preference-access.dylib:/usr/lib/libsugarplum-mounted-volumes.dylib:/usr/lib/libsugarplum-software-opencl.dylib:/usr/lib/libsugarplum-system-gaps.dylib
     readback_env=("SUGARPLUM_LAYER_READBACK_SOCKET=/Volumes/SystemRoot$sock" "SUGARPLUM_LAYER_READBACK_LOG_FILE=/Volumes/SystemRoot$1/layer-readback.log")
+    if [[ ${SUGARPLUM_RUNTIME_RENDER_SERVER:-} == 1 ]]; then
+        readback_inserts=${readback_inserts#:/usr/lib/libsugarplum-layer-readback.dylib}
+        readback_env=()
+    fi
 }
 # The library that lets an app read what the LaunchServices database knows of the system's bundles.
 db_inserts=:/usr/local/libexec/libapple-db-shim.dylib
@@ -51,7 +57,7 @@ start_desktop_client() {
     local name=$1 images=$2 extra=$3
     shift 3
     # apple_skylight_image_line reads the loaded libraries.
-    local diagnostics=(DYLD_PRINT_LIBRARIES=1) app_log=sugarplum_layer_readback=debug
+    local diagnostics=(DYLD_PRINT_LIBRARIES=1) app_log=sugarplum_layer_readback=debug,sugarplum_presenter=debug
     readback_setup "$logs/$name"
     # Not debug for the bitmap module: it would write every frame of Dock's screen-sized window to a file.
     if [[ $name == Dock ]]; then app_log+=,sugarplum_layer_readback::bitmap=info; fi

@@ -45,6 +45,9 @@
 #     phases=... expected=...`, from the compositor's log: an event for each notch of the wheel, one gesture that began, changed
 #     and ended for the fingers, about as far as they should scroll, and all for TextEdit's window. A FAIL does not stop the
 #     sequence, but the run then exits nonzero. Only an app that dies stops it, with one line `FAIL scroll LABEL: APP died`.
+# SUGARPLUM_HARNESS_RENDER_SERVER=1, in calculator only: Apple's render server draws Calculator's windows (runtime/render-server.sh),
+# and Calculator does not get the readback library. The run prints `RENDER_SERVER app=calculator readback=absent|loaded|unknown
+# frames=N`, and fails if the library was loaded after all or if no frame of its window came from the render server.
 # The other modes use the keyboard layout of SUGARPLUM_HARNESS_KEYBOARD_LAYOUT (default us). The runner writes it to the
 # prefix's HIToolbox preferences before Darling starts, where the apps get theirs from.
 #
@@ -90,6 +93,11 @@ case $mode in
     scroll) apps=(calculator textedit) ;;
     *) echo "ERROR: no such mode: $mode (paired, calculator, layout-de, textedit-windows or scroll)" >&2; exit 2 ;;
 esac
+render_server=${SUGARPLUM_HARNESS_RENDER_SERVER:-0}
+if [[ $render_server == 1 && $mode != calculator ]]; then
+    echo "ERROR: SUGARPLUM_HARNESS_RENDER_SERVER=1 is only for the mode calculator, not for $mode" >&2
+    exit 2
+fi
 # shellcheck source=harness/tests/sugarplum-vm-relay.sh
 source "$stage/sugarplum-vm-relay.sh"
 # shellcheck source=harness/tests/sugarplum-vm-apple-skylight.sh
@@ -172,14 +180,17 @@ cleanup() {
     rm -f "$sock"
     rmdir "$run"
     cp -f "$DPREFIX$relay_errlog" "$logs/relay-launchd.log" 2>/dev/null || true
+    if [[ $render_server == 1 ]]; then cp -f "$DPREFIX$render_server_errlog" "$logs/render-server-launchd.log" 2>/dev/null || true; fi
     if [[ $mode == textedit-windows ]]; then cp "$DPREFIX/var/log/apple-db.stderr" "$logs/apple-db.stderr" || rc=1; fi
     # launchd makes it when an app first needs the daemon.
     if [[ -f $DPREFIX/var/log/apple-filecoordination.stderr ]]; then
         cp "$DPREFIX/var/log/apple-filecoordination.stderr" "$logs/" || rc=1
     fi
-    # The job's plist does not stay in the prefix: its socket is gone with this run.
+    # The jobs' plists do not stay in the prefix: their socket is gone with this run.
     relay_remove "$DPREFIX"
+    render_server_remove "$DPREFIX"
     apple_skylight_report || true
+    if [[ $render_server == 1 ]]; then render_server_line "$logs/windowserver.log" calculator "$logs"/calculator-*/app.log || rc=1; fi
     after=$(stat -c '%y' "$stock")
     printf 'Stock dyld mtime before=%s after=%s\n' "$prior" "$after" | tee -a "$logs/setup.log"
     [[ $prior == "$after" ]] || rc=1
@@ -207,7 +218,7 @@ trap 'exit 130' INT
 trap 'exit 143' TERM
 sudo -A -v
 timeout -k 2 10 darling shutdown </dev/null > "$logs/setup.log" 2>&1 || true
-echo "SUGARPLUM_HARNESS_MODE=$mode SUGARPLUM_HARNESS_KEYBOARD_LAYOUT=$keyboard_layout SUGARPLUM_HARNESS_BACKEND=$(aqua_backend)"
+echo "SUGARPLUM_HARNESS_MODE=$mode SUGARPLUM_HARNESS_KEYBOARD_LAYOUT=$keyboard_layout SUGARPLUM_HARNESS_BACKEND=$(aqua_backend) SUGARPLUM_HARNESS_RENDER_SERVER=$render_server"
 darling_setup() {
     timeout -k 3 25 darling shell uname -a </dev/null
     timeout -k 2 10 darling shell /bin/cp -f "/Volumes/SystemRoot$payload/overlays/System/Library/CoreServices/SystemVersion.plist" /System/Library/CoreServices/SystemVersion.plist </dev/null
@@ -216,8 +227,14 @@ darling_setup() {
 apple_skylight_forget_windows com.apple.calculator com.apple.TextEdit
 apple_skylight_keyboard_layout "$keyboard_layout"
 relay_install "$DPREFIX" "$sock" "$logs/mach-relay.log"
+compositor_args=(--socket "$sock" --width 1280 --height 800)
+if [[ $render_server == 1 ]]; then
+    render_server_install "$DPREFIX" "$sock" "$logs/render-server.log"
+    compositor_args+=(--render-server)
+    export SUGARPLUM_RUNTIME_RENDER_SERVER=1
+fi
 aqua_backend_enter "$logs/compositor.pid"
-SUGARPLUM_WINDOWSERVER_LOG_FILE="$logs/windowserver.log" SUGARPLUM_LOG=info,sugarplum_windowserver=debug,sugarplum_windowserver_base=debug aqua_backend_exec "$windowserver" --socket "$sock" --width 1280 --height 800 > "$ws" 2>&1 &
+SUGARPLUM_WINDOWSERVER_LOG_FILE="$logs/windowserver.log" SUGARPLUM_LOG=info,sugarplum_windowserver=debug,sugarplum_windowserver_base=debug aqua_backend_exec "$windowserver" "${compositor_args[@]}" > "$ws" 2>&1 &
 ws_pid=$!
 echo "$ws_pid" > "$logs/compositor.pid"
 start_checks=50
@@ -231,10 +248,13 @@ test -S "$sock"
 # The relay connects to the compositor as launchd loads its job, so Darling boots after the compositor.
 darling_setup
 relay_wait "$logs/mach-relay.log" || { echo "the relay did not start (see relay-launchd.log)"; exit 1; }
+if [[ $render_server == 1 ]]; then
+    render_server_wait "$logs/render-server.log" || { echo "the render server did not start (see render-server-launchd.log)"; exit 1; }
+fi
 aqua_check_binaries "$ws_pid" "$DPREFIX"
 # shellcheck source=runtime/apps.sh
 source "$payload/runtime/apps.sh"
-export SUGARPLUM_RUNTIME_APP_LOG=${SUGARPLUM_HARNESS_APP_LOG:-sugarplum_layer_readback=debug}
+export SUGARPLUM_RUNTIME_APP_LOG=${SUGARPLUM_HARNESS_APP_LOG:-sugarplum_layer_readback=debug,sugarplum_presenter=debug}
 # shellcheck source=harness/sugarplum-vm-readiness.sh
 source "$stage/sugarplum-vm-readiness.sh"
 # shellcheck source=harness/sugarplum-vm-input.sh

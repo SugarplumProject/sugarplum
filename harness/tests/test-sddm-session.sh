@@ -516,9 +516,9 @@ ARGS
     } | diff - "$desk/client" || fail "$name's command line is not the one expected"
 }
 libexec=/usr/local/libexec
-expect_client Finder sugarplum_layer_readback=debug "/F/Finder:$apple_images" ":$libexec/libapple-db-shim.dylib" -QuitMenuItem YES
+expect_client Finder sugarplum_layer_readback=debug,sugarplum_presenter=debug "/F/Finder:$apple_images" ":$libexec/libapple-db-shim.dylib" -QuitMenuItem YES
 # Not every frame of Dock's in a file, and its own shims before the readback library.
-expect_client Dock sugarplum_layer_readback=debug,sugarplum_layer_readback::bitmap=info "/F/Finder:/D/Dock:$apple_images" \
+expect_client Dock sugarplum_layer_readback=debug,sugarplum_presenter=debug,sugarplum_layer_readback::bitmap=info "/F/Finder:/D/Dock:$apple_images" \
     ":$libexec/libapple-db-shim.dylib:$libexec/libapple-icons-cache.dylib:$libexec/libapple-dock-prefs-shim.dylib"
 # SystemUIServer and ControlCenter, which the desktop test starts by these two lines, one after the other. Both are on
 # Apple's SkyLight.
@@ -534,11 +534,11 @@ starts=$(grep -E '^ *start_desktop_client (SystemUIServer|ControlCenter) ' "$her
     eval "$starts"
     wait
 )
-expect_client SystemUIServer sugarplum_layer_readback=debug "/S/Images:$apple_images" ":$libexec/libapple-db-shim.dylib" -menuExtras '("/M/Eject.menu")'
+expect_client SystemUIServer sugarplum_layer_readback=debug,sugarplum_presenter=debug "/S/Images:$apple_images" ":$libexec/libapple-db-shim.dylib" -menuExtras '("/M/Eject.menu")'
 # ControlCenter also gets STUB_VERBOSE, and TZ where the machine has a zone.
 grep -qxF STUB_VERBOSE=1 "$dlogs/ControlCenter.args" || fail "ControlCenter's environment lacks STUB_VERBOSE=1"
 sed -i.bak -E '/^(STUB_VERBOSE|TZ)=/d' "$dlogs/ControlCenter.args"
-expect_client ControlCenter sugarplum_layer_readback=debug "/S/Images:$apple_images" ":$libexec/libapple-db-shim.dylib"
+expect_client ControlCenter sugarplum_layer_readback=debug,sugarplum_presenter=debug "/S/Images:$apple_images" ":$libexec/libapple-db-shim.dylib"
 grep -qxF "SUGARPLUM_RBS_CHILD_LOG=/Volumes/SystemRoot$dlogs/calculator/app.log" "$dprefix/var/db/sugarplum-runningboard.env" || fail "Calculator's output does not go to calculator/app.log"
 # What names a user names carol, and nobody else has a home there.
 for each in HOME=/Users/carol USER=carol LOGNAME=carol; do

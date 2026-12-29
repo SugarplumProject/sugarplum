@@ -34,6 +34,8 @@ export SUGARPLUM_RUNTIME_PAYLOAD=$staged/payload SUGARPLUM_RUNTIME_APPLE=/home/t
 # --- 1. the Mach relay runner's checks ------------------------------------------------------------------------------
 # shellcheck source=harness/tests/sugarplum-vm-relay.sh
 source "$here/sugarplum-vm-relay.sh"
+# shellcheck source=runtime/render-server.sh
+source "$runtime/render-server.sh"
 
 cat > "$tmp/probe.log" <<'LOG'
 PROBE loaded /System/Library/PrivateFrameworks/SkyLight.framework/SkyLight
@@ -125,6 +127,25 @@ relay_program() { # PREFIX: the job's program and arguments
 relay_remove "$tmp/prefix-keep"
 [[ ! -e $tmp/prefix-keep/$relay_plist ]] || fail 'relay_remove left the plist'
 relay_remove "$tmp/never-installed" # nothing to remove is not an error
+# The render server's job is installed and removed in the same way. launchd has the name that apps look for.
+render_server_install "$tmp/prefix-render" "$tmp/s.sock" "$tmp/r.log"
+python3 -I - "$tmp/prefix-render/$render_server_plist" "$tmp" <<'PY' || fail 'the job of the render server'
+import plistlib, sys
+job, tmp = plistlib.load(open(sys.argv[1], "rb")), sys.argv[2]
+assert job["ProgramArguments"] == ["/bin/bash", "/usr/local/libexec/sugarplum-render-server.sh"]
+assert job["MachServices"] == {"com.apple.CARenderServer": True}
+env = job["EnvironmentVariables"]
+assert env["SUGARPLUM_RENDER_SERVER_SOCKET"] == f"/Volumes/SystemRoot{tmp}/s.sock"
+assert env["SUGARPLUM_RENDER_SERVER_LOG_FILE"] == f"/Volumes/SystemRoot{tmp}/r.log"
+PY
+if render_server_wait "$tmp/r.log" 1; then fail 'a render server without a log is ready'; fi
+echo 'INFO sugarplum_render_server::host: render server started socket=/x' > "$tmp/r.log"
+if render_server_wait "$tmp/r.log" 1; then fail 'a render server that WindowServer did not take yet is ready'; fi
+echo 'INFO sugarplum_render_server::host: render server ready' >> "$tmp/r.log"
+render_server_wait "$tmp/r.log" 1 || fail 'the render server is not ready'
+render_server_remove "$tmp/prefix-render"
+[[ ! -e $tmp/prefix-render/$render_server_plist ]] || fail 'render_server_remove left the plist'
+render_server_remove "$tmp/never-installed"
 # Every runner that installs the relay removes it in its cleanup function, which its EXIT trap runs. For the desktop session the
 # launcher does it (test-sddm-session.sh).
 for runner in $(grep -lE '^ *relay_install ' "$here"/sugarplum-vm-*.sh); do
@@ -136,6 +157,8 @@ done
 for runner in sugarplum-vm-mach-relay.sh sugarplum-vm-native-events.sh sugarplum-vm-finder.sh sugarplum-vm-dock.sh; do
     [[ $(grep -c '^relay_install ' "$here/$runner") == 1 ]] || fail "$runner does not install the relay in exactly one place"
 done
+[[ $(sed -n '/^cleanup() {/,/^}/p' "$here/sugarplum-vm-native-events.sh") == *'render_server_remove "$DPREFIX"'* ]] || fail 'the native runner does not remove the render server'
+[[ $(sed -n '/^harness_prefix() {/,/^}/p' "$here/sugarplum-vm-runtime.sh") == *'render_server_remove "$DPREFIX"'* ]] || fail 'harness_prefix does not remove a leftover render server'
 # What prepares a prefix removes the relay that a killed run left.
 [[ $(sed -n '/^harness_prefix() {/,/^}/p' "$here/sugarplum-vm-runtime.sh") == *'relay_remove "$DPREFIX"'* ]] || fail 'harness_prefix does not remove a leftover relay'
 # Finder's runner has the compositor up before Darling's first boot, when launchd starts the relay, and gives Finder what an
@@ -216,11 +239,24 @@ rbs_env() { # [APP_LOG]: the file dock-setup.sh writes
     )
 }
 rbs_file=$(rbs_env)
+# With the render server an app gets all but the readback library and its variables.
+inserted() { # [1]: what launch() gives an app beside its own
+    (
+        sock=/run/ws.sock
+        # shellcheck source=runtime/apps.sh
+        source "$runtime/apps.sh"
+        SUGARPLUM_RUNTIME_RENDER_SERVER=${1:-} readback_setup /logs
+        echo "$readback_inserts ${#readback_env[@]}"
+    )
+}
+[[ $(inserted) == :/usr/lib/libsugarplum-layer-readback.dylib:*' 2' ]] || fail "an app's libraries: $(inserted)"
+all=$(inserted) all=${all#:/usr/lib/libsugarplum-layer-readback.dylib}
+[[ $(inserted 1) == "${all% 2} 0" ]] || fail "an app's libraries with the render server: $(inserted 1)"
 apple_images=/System/Library/PrivateFrameworks/SkyLight.framework/Versions/A/SkyLight:/System/Library/PrivateFrameworks/WatchdogClient.framework/Versions/A/WatchdogClient:/System/Library/PrivateFrameworks/login.framework/login
 for each in "SUGARPLUM_LAYER_READBACK_SOCKET=/Volumes/SystemRoot/run/ws.sock" \
     "SUGARPLUM_LAYER_READBACK_LOG_FILE=/Volumes/SystemRoot$tmp/rbs-logs/calculator/layer-readback.log" \
     "SUGARPLUM_RBS_CHILD_LOG=/Volumes/SystemRoot$tmp/rbs-logs/calculator/app.log" \
-    DYLD_PRINT_LIBRARIES=1 SUGARPLUM_LOG=info,sugarplum_layer_readback=debug \
+    DYLD_PRINT_LIBRARIES=1 SUGARPLUM_LOG=info,sugarplum_layer_readback=debug,sugarplum_presenter=debug \
     "DYLD_INSERT_LIBRARIES=/usr/lib/libdarling_crash_trace.dylib:/usr/lib/libaqua-app-metadata-test.dylib:/usr/local/libexec/libapple-db-shim.dylib:/usr/lib/libsugarplum-layer-readback.dylib:/usr/lib/libsugarplum-preference-access.dylib:/usr/lib/libsugarplum-mounted-volumes.dylib:/usr/lib/libsugarplum-software-opencl.dylib:/usr/lib/libsugarplum-system-gaps.dylib"; do
     grep -qxF "$each" <<< "$rbs_file" || fail "Calculator's environment lacks $each"
 done
@@ -312,6 +348,24 @@ list "$logs/aw-deadline.json" 200 100 true 232 321
 base_log > "$logs/windowserver.log"
 [[ $(window) == 'APPLE_SKYLIGHT_WINDOW app=calculator visible=yes drawn=yes frames=2 wid=100 size=232x321 ordered_in=yes onscreen=yes' ]] || fail "good run window line: $(window)"
 [[ $(result) == 'APPLE_SKYLIGHT_RESULT ok reasons=none' ]] || fail "good run result: $(result)"
+# The render server's line: it passes with frames of Calculator's own window (wid 100) and an app log that shows libraries, but
+# not the readback library.
+drawn_by() { render_server_line "$logs/windowserver.log" calculator "$@" || echo refused; }
+readback_line='dyld: loaded: <0-0> /usr/lib/libsugarplum-layer-readback.dylib'
+echo 'dyld: loaded: <0-0> /usr/lib/libsugarplum-system-gaps.dylib' > "$tmp/app-without.log"
+{ cat "$tmp/app-without.log"; echo "$readback_line"; } > "$tmp/app-with.log"
+: > "$tmp/app-silent.log"
+[[ $(drawn_by "$tmp/app-without.log") == $'RENDER_SERVER app=calculator readback=absent frames=0\nrefused' ]] || fail "no log of the render server: $(drawn_by "$tmp/app-without.log")"
+echo 'DEBUG sugarplum_presenter::buffers: frame presented wid=1000 width=1 height=1' > "$logs/render-server.log"
+[[ $(drawn_by "$tmp/app-without.log") == *$'frames=0\nrefused' ]] || fail 'the frame of another window counts'
+for each in 1 2; do echo "DEBUG sugarplum_presenter::buffers: frame presented wid=100 width=464 height=642 frame=$each" >> "$logs/render-server.log"; done
+[[ $(drawn_by "$tmp/app-without.log") == 'RENDER_SERVER app=calculator readback=absent frames=2' ]] || fail "a good run: $(drawn_by "$tmp/app-without.log")"
+[[ $(drawn_by "$tmp/app-without.log" "$tmp/app-with.log") == $'RENDER_SERVER app=calculator readback=loaded frames=2\nrefused' ]] || fail 'the readback library in the app passed'
+for each in "$tmp/app-silent.log" "$tmp/missing.log"; do
+    [[ $(drawn_by "$each") == $'RENDER_SERVER app=calculator readback=unknown frames=2\nrefused' ]] || fail "an app log without libraries passed: $(drawn_by "$each")"
+done
+[[ $(drawn_by) == *readback=unknown*refused ]] || fail 'a run without an app log passed'
+rm "$logs/render-server.log"
 # The informational events line counts the Calculator pid's wakes, fetches (empty ones too) and records, nobody else's.
 [[ $(events) == 'APPLE_SKYLIGHT_EVENTS app=calculator wakes=0 fetches=0 records=0' ]] || fail "no event lines: $(events)"
 {

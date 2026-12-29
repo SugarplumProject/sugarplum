@@ -45,7 +45,7 @@ USER=$(id -un)
 LOGNAME=$(id -un)
 PATH=/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin
 STUB_VERBOSE=1
-SUGARPLUM_LOG=info,${SUGARPLUM_RUNTIME_APP_LOG:-sugarplum_layer_readback=debug}
+SUGARPLUM_LOG=info,${SUGARPLUM_RUNTIME_APP_LOG:-sugarplum_layer_readback=debug,sugarplum_presenter=debug}
 $(printf '%s\n' "${readback_env[@]}")
 SUGARPLUM_RBS_CHILD_LOG=/Volumes/SystemRoot$logs/calculator/app.log
 DYLD_PRINT_LIBRARIES=1

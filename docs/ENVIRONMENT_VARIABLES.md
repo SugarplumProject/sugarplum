@@ -7,7 +7,7 @@ Update any saved `A4D_*` settings to the corresponding `SUGARPLUM_*` names.
 Set a variable in the environment of the process that reads it:
 
 - The compositor runs on the Linux host.
-- The layer readback library runs inside each app in Darling, so pass its variables inside the guest, for example `darling shell /usr/bin/env SUGARPLUM_LOG=info,sugarplum_layer_readback=debug …`.
+- The layer readback library runs inside each app in Darling, so pass its variables inside the guest, for example `darling shell /usr/bin/env SUGARPLUM_LOG=info,sugarplum_layer_readback=debug,sugarplum_presenter=debug …`.
 - The VM runners set several component variables themselves and overwrite yours. See [Harness](#harness) for the ones they let you choose.
 
 ## Darling
@@ -29,6 +29,7 @@ Set a variable in the environment of the process that reads it:
 | --- | --- |
 | `SUGARPLUM_WINDOWSERVER_LOG_FILE` | Log file path. Default `$XDG_STATE_HOME/sugarplum/windowserver.log` (`~/.local/state/sugarplum/` when `XDG_STATE_HOME` is unset). Screenshots go beside it unless `--screenshot-dir` is given. |
 | `SUGARPLUM_WINDOWSERVER_SCALE` | Backing pixels per desktop point (`1` or `2`). Defaults to `2` on HiDPI outputs (`> 1.0`), else `1`. `--scale` overrides it. |
+| `SUGARPLUM_WINDOWSERVER_RENDER_SERVER` | `1` lets the render server present the windows that have a layer context, like `--render-server`. Off by default: then WindowServer refuses it. Nothing checks yet who connects as the render server ([#254](https://github.com/SugarplumProject/sugarplum/issues/254)). |
 
 ## Mach relay (`sugarplum-mach-relay`)
 
@@ -48,6 +49,15 @@ Inserted into apps that run on Apple's SkyLight (TextEdit and Calculator in `jus
 | `SUGARPLUM_LAYER_READBACK_SOCKET` | Compositor socket path as seen inside Darling. Default `/Volumes/SystemRoot/tmp/sugarplum/windowserver.sock`. |
 | `SUGARPLUM_LAYER_READBACK_LOG_FILE` | Log file path. Default `/Volumes/SystemRoot/tmp/sugarplum/logs/layer-readback-<pid>.log`, which is under `/tmp/sugarplum/logs/` on the host. |
 
+## Render server (`sugarplum-render-server`)
+
+It runs inside Darling as a launchd job ([`render-server.sh`](../runtime/render-server.sh)), hosts the CoreAnimation render server in Big Sur's QuartzCore and presents the windows that have a layer context. So far only `just vm-test calculator` with `SUGARPLUM_HARNESS_RENDER_SERVER=1` starts it.
+
+| Variable | Values and default |
+| --- | --- |
+| `SUGARPLUM_RENDER_SERVER_SOCKET` | Compositor socket path as seen inside Darling. Default `/Volumes/SystemRoot/tmp/sugarplum/windowserver.sock`. |
+| `SUGARPLUM_RENDER_SERVER_LOG_FILE` | Log file path. Default `/Volumes/SystemRoot/tmp/sugarplum/logs/render-server.log`, which is under `/tmp/sugarplum/logs/` on the host. `SUGARPLUM_LOG` filters it. |
+
 ## Session runtime (`runtime/`)
 
 Read by the scripts of the desktop session. [`paths.sh`](../runtime/paths.sh) sets the first seven for the installed session and says what is in each. The harness uses the installed places too and overwrites yours, but its runs have their logs and prefixes in `~/sugarplum-work` ([`sugarplum-vm-runtime.sh`](../harness/tests/sugarplum-vm-runtime.sh)).
@@ -64,6 +74,7 @@ Read by the scripts of the desktop session. [`paths.sh`](../runtime/paths.sh) se
 | `SUGARPLUM_RUNTIME_KEYBOARD_LAYOUT` | The apps' keyboard layout for the [session launcher](../runtime/session/sugarplum-session.sh), as an XKB name with an optional variant (`layout:variant`; [known layouts](../runtime/keyboard-layout.py)). The file `session/keyboard-layout` in the state folder comes before it, and after it `XKB_DEFAULT_LAYOUT` with `XKB_DEFAULT_VARIANT`, then `us`. |
 | `SUGARPLUM_RUNTIME_OS_LOG_DEBUG` | `1` turns on debug-level os_log in the Mac processes. The launcher sets it if the file `session/os-log-debug` exists in the state folder, and the harness from `SUGARPLUM_HARNESS_OS_LOG_DEBUG`, which describes what it does. |
 | `SUGARPLUM_RUNTIME_APP_LOG` | `SUGARPLUM_LOG` filters for the apps. The harness sets it from `SUGARPLUM_HARNESS_APP_LOG`. |
+| `SUGARPLUM_RUNTIME_RENDER_SERVER` | `1` starts the apps without the readback library, because the render server draws their windows. The harness sets it from `SUGARPLUM_HARNESS_RENDER_SERVER`. |
 
 ## Harness
 
@@ -88,7 +99,7 @@ The [harness README](../harness/README.md) describes the scripts.
 
 The SDDM session and the `dock-launch` runner write `SUGARPLUM_RBS_CHILD_LOG` into the RunningBoard shim's prefix configuration. The shim uses it to capture stdout and stderr from apps it launches, in `calculator/app.log` of the log directory. It appends, so a second Calculator of the same login is in the same file.
 
-`just vm-test` runs on the Mac and forwards only `SUGARPLUM_HARNESS_BACKEND`, `SUGARPLUM_HARNESS_APP_LOG`, `SUGARPLUM_HARNESS_PIXEL_REPORT`, `SUGARPLUM_HARNESS_VT`, `SUGARPLUM_HARNESS_DOCK_TIMEOUT`, `SUGARPLUM_HARNESS_DOCK_SWEEP`, `SUGARPLUM_HARNESS_DOCK_MINIMIZE`, `SUGARPLUM_HARNESS_MENU_EXTRA`, `SUGARPLUM_HARNESS_MENU_PERF_ROUNDS`, `SUGARPLUM_HARNESS_MENU_PERF_RAPID_REPEATS`, `SUGARPLUM_HARNESS_MENU_PERF_RAPID_GAP`, `SUGARPLUM_HARNESS_MENU_PERF_SWEEP_SECONDS`, `SUGARPLUM_HARNESS_MENU_OPEN_BUDGET_MS`, `SUGARPLUM_HARNESS_MENU_SWITCH_BUDGET_MS`, `SUGARPLUM_HARNESS_MENU_GAP_BUDGET_MS`, `SUGARPLUM_HARNESS_OS_LOG_DEBUG`, `SUGARPLUM_WINDOWSERVER_SCALE`, `SUGARPLUM_HARNESS_KEYBOARD_LAYOUT`, `SUGARPLUM_HARNESS_GOTO_PATH`, `SUGARPLUM_HARNESS_FINDER_BINDING_TRACE`, `SUGARPLUM_HARNESS_FINDER_ALPHA_POINT`, `SUGARPLUM_HARNESS_FINDER_BROWSE_ARROW`, `SUGARPLUM_HARNESS_SKYLIGHT_TRACE`, `SUGARPLUM_HARNESS_TRACE_BACKTRACE`, `SUGARPLUM_HARNESS_TRACE_FILTER`, `SUGARPLUM_HARNESS_TRACE_SKIP`, `SUGARPLUM_HARNESS_TRACE_MAX_CALLS`, `SUGARPLUM_HARNESS_COMPOSITOR_EXIT` and `SUGARPLUM_HARNESS_CALCULATOR_CLICKS` from your environment to the VM. Set the others on the VM command line, for example `harness/vm/vm-ssh.sh 'SUGARPLUM_HARNESS_ATTEMPTS=1 bash ~/sugarplum-work/stage/sugarplum-vm-native-events.sh'`.
+`just vm-test` runs on the Mac and forwards only `SUGARPLUM_HARNESS_BACKEND`, `SUGARPLUM_HARNESS_APP_LOG`, `SUGARPLUM_HARNESS_PIXEL_REPORT`, `SUGARPLUM_HARNESS_VT`, `SUGARPLUM_HARNESS_DOCK_TIMEOUT`, `SUGARPLUM_HARNESS_DOCK_SWEEP`, `SUGARPLUM_HARNESS_DOCK_MINIMIZE`, `SUGARPLUM_HARNESS_MENU_EXTRA`, `SUGARPLUM_HARNESS_MENU_PERF_ROUNDS`, `SUGARPLUM_HARNESS_MENU_PERF_RAPID_REPEATS`, `SUGARPLUM_HARNESS_MENU_PERF_RAPID_GAP`, `SUGARPLUM_HARNESS_MENU_PERF_SWEEP_SECONDS`, `SUGARPLUM_HARNESS_MENU_OPEN_BUDGET_MS`, `SUGARPLUM_HARNESS_MENU_SWITCH_BUDGET_MS`, `SUGARPLUM_HARNESS_MENU_GAP_BUDGET_MS`, `SUGARPLUM_HARNESS_OS_LOG_DEBUG`, `SUGARPLUM_WINDOWSERVER_SCALE`, `SUGARPLUM_HARNESS_KEYBOARD_LAYOUT`, `SUGARPLUM_HARNESS_GOTO_PATH`, `SUGARPLUM_HARNESS_FINDER_BINDING_TRACE`, `SUGARPLUM_HARNESS_FINDER_ALPHA_POINT`, `SUGARPLUM_HARNESS_FINDER_BROWSE_ARROW`, `SUGARPLUM_HARNESS_SKYLIGHT_TRACE`, `SUGARPLUM_HARNESS_TRACE_BACKTRACE`, `SUGARPLUM_HARNESS_TRACE_FILTER`, `SUGARPLUM_HARNESS_TRACE_SKIP`, `SUGARPLUM_HARNESS_TRACE_MAX_CALLS`, `SUGARPLUM_HARNESS_COMPOSITOR_EXIT`, `SUGARPLUM_HARNESS_CALCULATOR_CLICKS` and `SUGARPLUM_HARNESS_RENDER_SERVER` from your environment to the VM. Set the others on the VM command line, for example `harness/vm/vm-ssh.sh 'SUGARPLUM_HARNESS_ATTEMPTS=1 bash ~/sugarplum-work/stage/sugarplum-vm-native-events.sh'`.
 
 ### Native event runner
 
@@ -99,6 +110,7 @@ The SDDM session and the `dock-launch` runner write `SUGARPLUM_RBS_CHILD_LOG` in
 | `SUGARPLUM_HARNESS_MODE` | `paired` (default), `calculator`, `layout-de`, `textedit-windows` or `scroll` in the native runner. `menus` runs the three-app check in the Finder runner and selects DRM, and so does `menu-perf` for the menu timings. `just vm-test` sets it from its argument. |
 | `SUGARPLUM_HARNESS_ATTEMPTS` | Launch attempts per app. Default `1`: a failed start fails the run. |
 | `SUGARPLUM_HARNESS_COMPOSITOR_EXIT` | `1`, in `calculator` only: once Calculator's window is drawn, stop the compositor, wait 3 s and print `APPLE_SKYLIGHT_APP_SURVIVES_COMPOSITOR_EXIT=yes\|no` (`skipped` if the window was not drawn). It shows from outside whether a write to the gone compositor's socket kills the app (`SO_NOSIGPIPE` under Darling). Forwarded by `just vm-test`. Default off. |
+| `SUGARPLUM_HARNESS_RENDER_SERVER` | `1`, in `calculator` only (an error in the other modes of the native runner): Apple's render server draws Calculator's windows, and Calculator does not get the readback library. The run prints `RENDER_SERVER app=calculator readback=absent\|loaded\|unknown frames=N` and fails unless the library is absent and a frame of its window came from the render server. Forwarded by `vm-test`. |
 | `SUGARPLUM_HARNESS_CALCULATOR_CLICKS` | `0` skips the clicks, the typing and the menu step in `calculator`; by default, once Calculator's window is up, the runner clicks its `2`, `+`, `3` and `=` buttons (centres from the 232x321 window's button grid) and takes `apple-skylight-result.png`, then types Escape, `4`, `+`, `5` and `=` and takes `apple-skylight-typed.png`, then opens the View menu and chooses Scientific, opens it again and chooses Basic, and prints an `APPLE_SKYLIGHT_MENU` line after each of the four clicks. `APPLE_SKYLIGHT_RESULT` is degraded if a menu is not open or closed as it should be, and does not require menus with `0`. Nothing reads the screenshots; `APPLE_SKYLIGHT_EVENTS` shows what the server queued. The other modes do not read it. Forwarded by `just vm-test`. Default on. |
 | `SUGARPLUM_HARNESS_WINDOWSERVER_BIN` | On the Mac, for `just vm-test`: another compositor to test on purpose instead of the current tree's. The run says `NOT THE CURRENT TREE` (see [Current binaries](../harness/README.md#current-binaries)). On the VM, `sugarplum-vm-runtime.sh` sets it to the installed compositor. |
 | `SUGARPLUM_HARNESS_MANIFEST` | Set by `just vm-test`, not by hand: the hash of the staged manifest, which `aqua_check_binaries` in [`sugarplum-vm-binaries.sh`](../harness/tests/sugarplum-vm-binaries.sh) requires. Without it a run ends with `BINARIES UNKNOWN`. |
@@ -149,7 +161,7 @@ The SDDM session and the `dock-launch` runner write `SUGARPLUM_RBS_CHILD_LOG` in
 | --- | --- |
 | `SUGARPLUM_HARNESS_PIXEL_REPORT` | `1` makes the pixel checks of the desktop runner (`systemuiserver`, `controlcenter`, `desktop-session`) report every mismatch (`Unexpected pixels in … expected …, got <hash>`) and continue, then fail at the end, so one run collects every new reference hash. `layout-de` ignores it: a wrong text always fails that run. Forwarded by `vm-test`. |
 | `SUGARPLUM_HARNESS_OS_LOG_DEBUG` | `1` turns on debug-level os_log in the Mac processes the VM runners start: they put `OS_ACTIVITY_MODE=debug` in the environment of the apps (`darling shell /usr/bin/env ...`, and the apps RunningBoard starts through its environment file) and in the wrappers that start Apple's `launchservicesd`, `iconservicesd` and `iconservicesagent`. Unset or `0`: debug messages stay dropped, as on macOS, except where a check reads them: in Dock's own process in the Dock database runs (`db`, `icons`, `dock-launch`), for its "Loaded LS database" message, and in the two icon services in `icons`. Forwarded by `just vm-test`; the SDDM session gets it through the file `session/os-log-debug` in its state folder, which the SDDM runner writes or removes. |
-| `SUGARPLUM_HARNESS_APP_LOG` | Extra `SUGARPLUM_LOG` filters appended for the apps a runner launches inside Darling. Defaults to `sugarplum_layer_readback=debug`, for `layer-readback.log`. For Dock the default leaves out `sugarplum_layer_readback::bitmap`, which at `debug` writes every frame to a file. It does not reach what the session starts itself: Dock, Finder and the Calculator of the Dock tile. Forwarded by `vm-test`. |
+| `SUGARPLUM_HARNESS_APP_LOG` | Extra `SUGARPLUM_LOG` filters appended for the apps a runner launches inside Darling. Defaults to `sugarplum_layer_readback=debug,sugarplum_presenter=debug`, for `layer-readback.log`. For Dock the default leaves out `sugarplum_layer_readback::bitmap`, which at `debug` writes every frame to a file. It does not reach what the session starts itself: Dock, Finder and the Calculator of the Dock tile. Forwarded by `vm-test`. |
 | `SUGARPLUM_HARNESS_BACKEND` | `winit` (default) runs the compositor nested in KDE. `drm` runs it on a spare VT under seatd in the native and Finder runners, through [`sugarplum-vm-backend.sh`](../harness/tests/sugarplum-vm-backend.sh). |
 | `SUGARPLUM_HARNESS_VT` | Virtual terminal for the DRM smoke and the `drm` backend. Default `8`. KDE's VT (tty1, or tty2 with SDDM autologin), any VT a logind session is on (SDDM's greeter, a Sugarplum session) and any VT with a process on it are refused. |
 | `SUGARPLUM_HARNESS_VT_DEADLINE` | Seconds before the watchdog returns to KDE's VT. Default `600`. |

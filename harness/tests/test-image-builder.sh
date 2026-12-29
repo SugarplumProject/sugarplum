@@ -56,6 +56,7 @@ is System/Library/CoreServices/Finder.app/Contents/MacOS/Finder Finder 644
 is System/Applications/Calculator.app/Contents/MacOS/Calculator Calculator 755
 is usr/share/sugarplum/images/calculator-boundary-selection.txt "$(cat "$payload/images/calculator-boundary-selection.txt")" 644
 is usr/local/libexec/sugarplum-mach-relay 'our sugarplum-mach-relay' 755
+is usr/local/libexec/sugarplum-render-server 'our sugarplum-render-server' 755
 for f in CoreServices/{launchservicesd,iconservicesd,iconservicesagent}; do cmp "$a/System/Library/$f" "$tmp/thin/${f##*/}.thin" || fail "$f is not the Intel part"; done
 cmp "$a/usr/libexec/lsd" "$tmp/thin/lsd.thin" && cmp "$a/usr/sbin/filecoordinationd" "$tmp/thin/filecoordinationd.thin" || fail 'lsd or filecoordinationd'
 for each in a/lib/libdarling.so a/image.json; do [[ $(stat -c %a "$tmp/$each") == 644 ]] || fail "the mode of $each"; done
@@ -368,6 +369,8 @@ wrappers() { # MORE-IMAGES OS-LOG [OS-LOG-OF-THE-ICON-SERVICES]
     # The agent draws, and must not have libquarantine.
     expect iconservicesagent "$services/iconservicesagent" "$services/iconservicesagent" \
         "$trace:$in/libapple-icons-shim.dylib:$in/libapple-icons-cache.dylib:/usr/lib/libsugarplum-software-opencl.dylib" "$base:/A/One:/B/Two$1:/usr/lib/libFosl_dynamic.dylib" "${3:-$2} "
+    # It has Apple's SkyLight as an app has it.
+    expect sugarplum-render-server '' "$in/sugarplum-render-server" "$trace" "$all:/usr/lib/libFosl_dynamic.dylib:$(source "$here/../../runtime/skylight.sh"; echo "$apple_skylight")" "$2 "
     expect sugarplum-mach-relay '' "$in/sugarplum-mach-relay" '' "/A/One:$quarantine:/B/Two" ' '
 }
 wrappers '' ''

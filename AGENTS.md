@@ -76,7 +76,7 @@ Guidance for coding agents working on Sugarplum.
 2. **Mach-O Files (run locally on macOS)**:
    ```bash
    just build-overlays
-   cd rust && nix develop -c cargo test --target x86_64-apple-darwin -p sugarplum-layer-readback -p sugarplum-sys
+   cd rust && nix develop -c cargo test --target x86_64-apple-darwin -p sugarplum-layer-readback -p sugarplum-presenter -p sugarplum-sys
    ```
    - The tests run under Rosetta. If GNU binutils precedes Apple's tools in `PATH`, set `AR=/Library/Developer/CommandLineTools/usr/bin/ar`.
    - It runs one script for each part, and each writes its own directory: [`compat/build-overlays.sh`](https://github.com/SugarplumProject/compat/blob/main/build-overlays.sh) and [`build-finder-compat.sh`](https://github.com/SugarplumProject/compat/blob/main/shims/build-finder-compat.sh) (`dist/overlays/`), [`rust/scripts/build-mach-o.sh`](https://github.com/SugarplumProject/rust/blob/main/scripts/build-mach-o.sh) (the readback library and the Mach relay, `dist/mach-o/`) and [`harness/probes/build.sh`](harness/probes/build.sh) (the test programs, `dist/probes/`). The other shims go with Apple's files, so only `just vm-stage` and `just vm-test` build them ([how](https://github.com/SugarplumProject/compat/blob/main/README.md)).
@@ -140,7 +140,7 @@ Sugarplum runs Apple's own frameworks and apps on Darling's runtime. Darling wor
 ## Runtime Logging
 
 - Components send the same events to stderr and an append-only file. `SUGARPLUM_LOG` filters both, with `info` as the default. The code conventions are in [`RUST_STYLE.md`](https://github.com/SugarplumProject/rust/blob/main/docs/RUST_STYLE.md#logging).
-- WindowServer logs to `$XDG_STATE_HOME/sugarplum/windowserver.log`, and the Mach relay and the readback library to `mach-relay.log` and a per-process `layer-readback-<pid>.log` in the host's `/tmp/sugarplum/logs/`. Override them with `SUGARPLUM_WINDOWSERVER_LOG_FILE`, `SUGARPLUM_MACH_RELAY_LOG_FILE` and `SUGARPLUM_LAYER_READBACK_LOG_FILE`; use the VM harness run directory for explicit overrides.
+- WindowServer logs to `$XDG_STATE_HOME/sugarplum/windowserver.log`, and the Mach relay, the render server and the readback library to `mach-relay.log`, `render-server.log` and a per-process `layer-readback-<pid>.log` in the host's `/tmp/sugarplum/logs/`. Override them with `SUGARPLUM_WINDOWSERVER_LOG_FILE`, `SUGARPLUM_MACH_RELAY_LOG_FILE`, `SUGARPLUM_RENDER_SERVER_LOG_FILE` and `SUGARPLUM_LAYER_READBACK_LOG_FILE`; use the VM harness run directory for explicit overrides.
 
 ## GitHub Issues & Project
 
@@ -158,7 +158,7 @@ The public [Sugarplum project](https://github.com/orgs/SugarplumProject/projects
 - **Remove superseded code paths.** Once the replacement passes the relevant acceptance tests, remove the old implementation in the same change, including any switches, bindings, harness modes and tests used only by that path. Preserve regression coverage for supported behavior and update the active documentation.
 - **Environment variables**: name them after whatever reads them. Every variable is listed in [`docs/ENVIRONMENT_VARIABLES.md`](docs/ENVIRONMENT_VARIABLES.md); update it with any change.
   - Read by Darling, including our patches to it: `DARLING_*` (`DARLING_DSMOS_KEY`, `DARLING_DYLD_CACHE_PROBE_IMAGE`).
-  - Read by Sugarplum: `SUGARPLUM_<CONSUMER>_*`, where the consumer is `WINDOWSERVER`, `RBS` (the RunningBoard shim), `MACH_RELAY`, `LAYER_READBACK` (the readback library), `RUNTIME` (the session's scripts in `runtime/`), `HARNESS` (`harness/`), `BUILD` (the builds of the Big Sur probe and of the Rust crates) or `CROSS_BUILD` (the Darling cross-build container). A runner that only passes a component's variable through keeps the component's name.
+  - Read by Sugarplum: `SUGARPLUM_<CONSUMER>_*`, where the consumer is `WINDOWSERVER`, `RBS` (the RunningBoard shim), `MACH_RELAY`, `LAYER_READBACK` (the readback library), `RENDER_SERVER`, `RUNTIME` (the session's scripts in `runtime/`), `HARNESS` (`harness/`), `BUILD` (the builds of the Big Sur probe and of the Rust crates) or `CROSS_BUILD` (the Darling cross-build container). A runner that only passes a component's variable through keeps the component's name.
   - Shared by the Rust components: `SUGARPLUM_LOG`, the log filter.
   - Names owned by others stay as they are: `DPREFIX`, `STUB_VERBOSE` (Darling's stock stubs), `DYLD_*`, `XKB_*` and so on.
 - **Git on macOS**: Invoke `/Library/Developer/CommandLineTools/usr/bin/git` in agent/sandbox shells if `/usr/bin/git` fails with `xcrun_db` permission errors. Local repo has `commit.gpgsign=false`.
