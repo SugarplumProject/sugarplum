@@ -84,11 +84,12 @@ vm_build_table() {
 mach-o|mac|dist/mach-o/libsugarplum-layer-readback.dylib dist/mach-o/sugarplum-mach-relay|$rust|scripts/in-submodule.sh rust scripts/build-mach-o.sh "\$PWD/dist/mach-o"
 overlays|mac|dist/overlays/System dist/overlays/usr|compat/src compat/build-lib.sh compat/build-overlays.sh|compat/build-overlays.sh dist/overlays
 finder|mac|dist/overlays/finder|compat/src compat/build-lib.sh compat/shims/build-finder-compat.sh|compat/shims/build-finder-compat.sh dist/overlays
-apple-lsd|mac|dist/apple-lsd/lsd|compat/shims compat/build-lib.sh harness/tools/launchservicesd-root.sh|root=\$(harness/tools/launchservicesd-root.sh) && compat/shims/build-apple-lsd.sh "\$root" dist/apple-lsd
+apple-daemons|none|dist/apple-daemons|harness/tools/apple-daemons.sh harness/tools/launchservicesd-root.sh media/lsd-probe/out media/icons/out|harness/tools/apple-daemons.sh dist/apple-daemons
+apple-lsd|mac|dist/apple-lsd/lsd|compat/shims compat/build-lib.sh|compat/shims/build-apple-lsd.sh dist/apple-lsd
 apple-lsd-list|mac|dist/apple-lsd/list|compat/shims compat/build-lib.sh|compat/shims/build-apple-lsd-list.sh dist/apple-lsd
-apple-db|mac|dist/apple-lsd/db|compat/shims compat/build-lib.sh|compat/shims/build-apple-db.sh media/lsd-probe/out/20G1443__MacOS dist/apple-lsd
-apple-filecoordination|mac|dist/apple-lsd/filecoordination|compat/shims compat/build-lib.sh|compat/shims/build-apple-filecoordination.sh media/lsd-probe/out/20G1443__MacOS dist/apple-lsd
-apple-icons|mac|dist/apple-lsd/icons|compat/shims compat/build-lib.sh|compat/shims/build-apple-icons.sh media/icons/out/20G1443__MacOS dist/apple-lsd
+apple-db|mac|dist/apple-lsd/db|compat/shims compat/build-lib.sh|compat/shims/build-apple-db.sh dist/apple-lsd
+apple-filecoordination|mac|dist/apple-lsd/filecoordination|compat/shims compat/build-lib.sh|compat/shims/build-apple-filecoordination.sh dist/apple-lsd
+apple-icons|mac|dist/apple-lsd/icons|compat/shims compat/build-lib.sh|compat/shims/build-apple-icons.sh dist/apple-lsd
 probes|mac|dist/probes/memory-entry-probe dist/probes/skylight-client-probe dist/probes/freadlink-probe dist/probes/finder-services-probe|harness/probes|harness/probes/build.sh dist/probes
 dyld-cache-probe|$cross|dist/dyld-cache-probe dist/libdyld-cache-probe.dylib|scripts/build-dyld-probe.sh scripts/container/build-dyld-probe-inner.sh|scripts/build-dyld-probe.sh --force # $vm_dyld_pin in $vm_darling_pin
 darling|none|dist/darling|dist/$vm_darling.tar.zst|rm -rf dist/darling && mkdir dist/darling && tar --zstd --no-same-permissions -xf dist/$vm_darling.tar.zst -C dist/darling ${vm_darling_files[*]}
@@ -219,6 +220,7 @@ vm_file_table() {
         dest=$(vm_daemon_file_dest "${f##*/}") || exit 1
         echo "$f|$dest|$(vm_file_mode "$f")"
     done
+    for f in dist/apple-daemons/*; do echo "$f|sugarplum-work/media/daemons/${f##*/}|$(vm_file_mode "$f")"; done
     if [[ ${SUGARPLUM_HARNESS_SKYLIGHT_TRACE:-} == 1 ]]; then
         echo "dist/macos-probe/libsugarplum-trace.dylib|$stage/libsugarplum-trace.dylib|755"
     fi
@@ -231,21 +233,16 @@ vm_file_table() {
     fi
     for f in "${vm_darling_files[@]}"; do echo "dist/darling/$f|/$f|check"; done
 }
-# Where a file of dist/apple-lsd goes. The builds in compat/shims put Apple's daemons, their jobs and sandbox profiles into the
-# same directories as our libraries for them. What they made from a file of Apple's counts as Apple's, which must never get into
-# the payload. So each file is named here, and one that is not is an error.
+# Where a file of dist/apple-lsd goes. Everything that the builds in compat/shims write is ours. An earlier version of them put
+# Apple's daemons there too, which must never get into the payload. So each file is named here, and one that is not is an error.
 vm_daemon_file_dest() { # NAME
     case $1 in
         RunningBoard | sugarplum-runningboardd | libapple-icons-cache.dylib | \
             libapple-lsd-shim.dylib | libapple-db-shim.dylib | libapple-dock-prefs-shim.dylib | \
             libapple-filecoordination-shim.dylib | libapple-icons-shim.dylib) echo "sugarplum-work/stage/payload/shims/$1" ;;
-        launchservicesd | lsd | com.apple.lsd.plist | filecoordinationd | com.apple.FileCoordination.plist | \
-            iconservicesagent | iconservicesd | com.apple.iconservices.iconservicesagent.plist | \
-            com.apple.iconservices.iconservicesd.plist | system.sb | com.apple.iconservicesagent.sb | \
-            com.apple.iconservicesd.sb) echo "sugarplum-work/media/daemons/$1" ;;
         # Test programs of ours.
         apple-lsd-list | apple-db-query) echo "sugarplum-work/stage/apple-lsd/$1" ;;
-        *) die "dist/apple-lsd has $1, which vm_daemon_file_dest in vm-current.sh does not say is Apple's or ours" ;;
+        *) die "dist/apple-lsd has $1, which vm_daemon_file_dest in vm-current.sh does not know" ;;
     esac
 }
 # Files that were staged under these names before the payload had them. Nothing else goes by a list like this one: other working

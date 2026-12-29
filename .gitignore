@@ -12,6 +12,7 @@ dist/overlays/
 dist/mach-o/
 dist/probes/
 dist/apple-lsd/
+dist/apple-daemons/
 dist/darling/
 dist/dyld-cache-probe
 dist/libdyld-cache-probe.dylib
