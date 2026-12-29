@@ -90,6 +90,7 @@ case ${1:-paired} in
         session="bash $stage/sugarplum-vm-sddm-session.sh"
         command="$session install && $session $([[ -n $session_user ]] && echo login || echo check)" ;;
     memory-entry) command="bash $stage/sugarplum-vm-memory-entry.sh" ;;
+    window-buffer) command="bash $stage/sugarplum-vm-window-buffer.sh" ;;
     mach-relay) command="bash $stage/sugarplum-vm-mach-relay.sh" ;;
     drm-smoke) command='bash ~/sugarplum-work/stage/sugarplum-vm-drm-smoke.sh' ;;
     lifecycle|bundles|db|icons|dock-launch)
@@ -97,7 +98,7 @@ case ${1:-paired} in
         command="bash $stage/sugarplum-vm-apple-lsd.sh $1" ;;
     suite) command=$suite ;;
     paired|calculator|layout-de|textedit-windows|scroll) command="SUGARPLUM_HARNESS_MODE=${1:-paired} $native" ;;
-    *) echo "Usage: $0 [paired|calculator|layout-de|textedit-windows|scroll|finder|finder-folder|finder-browse|menus|menu-perf|dock|lifecycle|bundles|db|icons|dock-launch|suite|drm-smoke|memory-entry|mach-relay|sddm-session|desktop-session|systemuiserver|controlcenter|apple-paired|apple-calculator|apple-finder-browse|apple-menus|apple-dock|apple-lifecycle|apple-bundles|apple-db|apple-icons|apple-suite]" >&2; exit 2 ;;
+    *) echo "Usage: $0 [paired|calculator|layout-de|textedit-windows|scroll|finder|finder-folder|finder-browse|menus|menu-perf|dock|lifecycle|bundles|db|icons|dock-launch|suite|drm-smoke|memory-entry|window-buffer|mach-relay|sddm-session|desktop-session|systemuiserver|controlcenter|apple-paired|apple-calculator|apple-finder-browse|apple-menus|apple-dock|apple-lifecycle|apple-bundles|apple-db|apple-icons|apple-suite]" >&2; exit 2 ;;
 esac
 if [[ -n $vm_override ]]; then
     case ${1:-paired} in
