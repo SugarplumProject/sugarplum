@@ -50,7 +50,7 @@ Inserted into apps that run on Apple's SkyLight (TextEdit and Calculator in `jus
 
 ## Session runtime (`runtime/`)
 
-Read by the scripts of the desktop session. [`paths.sh`](../runtime/paths.sh) sets the first six for the installed session and says what is in each. Except for a run of the login session, which uses the installed places too, the harness sets them to its own places in `~/sugarplum-work` ([`sugarplum-vm-runtime.sh`](../harness/tests/sugarplum-vm-runtime.sh)) and overwrites yours. Only `SUGARPLUM_RUNTIME_PREFIX` always stays that of the user's session.
+Read by the scripts of the desktop session. [`paths.sh`](../runtime/paths.sh) sets the first seven for the installed session and says what is in each. The harness uses the installed places too and overwrites yours, but its runs have their logs and prefixes in `~/sugarplum-work` ([`sugarplum-vm-runtime.sh`](../harness/tests/sugarplum-vm-runtime.sh)).
 
 | Variable | Values and default |
 | --- | --- |
@@ -59,7 +59,8 @@ Read by the scripts of the desktop session. [`paths.sh`](../runtime/paths.sh) se
 | `SUGARPLUM_RUNTIME_KEY` | File with the DSMOS key. Default `/etc/sugarplum/dsmos-key`. |
 | `SUGARPLUM_RUNTIME_PREFIX` | The user's Darling prefix. Default `$XDG_DATA_HOME/sugarplum/prefix` (`~/.local/share/` when `XDG_DATA_HOME` is unset). The scripts pass it to Darling as `DPREFIX`. |
 | `SUGARPLUM_RUNTIME_STATE` | Folder for the logs, and for the socket and the pid file of the session. Default `$XDG_STATE_HOME/sugarplum` (`~/.local/state/` when `XDG_STATE_HOME` is unset). |
-| `SUGARPLUM_RUNTIME_DARLING_ROOT` | System folder of the installed Darling. Default `/usr/local/libexec/darling`. Only the offline tests change it. |
+| `SUGARPLUM_RUNTIME_CURRENT` | Link to the [system image](../runtime/README.md#the-system-image) that is in use. Default `/opt/sugarplum/current`, the only place where Darling works. Only the offline tests change it. |
+| `SUGARPLUM_RUNTIME_DARLING_ROOT` | System folder in the image. Default `libexec/darling` in there. Only the offline tests change it. |
 | `SUGARPLUM_RUNTIME_KEYBOARD_LAYOUT` | The apps' keyboard layout for the [session launcher](../runtime/session/sugarplum-session.sh), as an XKB name with an optional variant (`layout:variant`; [known layouts](../runtime/keyboard-layout.py)). The file `session/keyboard-layout` in the state folder comes before it, and after it `XKB_DEFAULT_LAYOUT` with `XKB_DEFAULT_VARIANT`, then `us`. |
 | `SUGARPLUM_RUNTIME_OS_LOG_DEBUG` | `1` turns on debug-level os_log in the Mac processes. The launcher sets it if the file `session/os-log-debug` exists in the state folder, and the harness from `SUGARPLUM_HARNESS_OS_LOG_DEBUG`, which describes what it does. |
 | `SUGARPLUM_RUNTIME_APP_LOG` | `SUGARPLUM_LOG` filters for the apps. The harness sets it from `SUGARPLUM_HARNESS_APP_LOG`. |
@@ -97,12 +98,11 @@ The SDDM session and the `dock-launch` runner write `SUGARPLUM_RBS_CHILD_LOG` in
 | `SUGARPLUM_HARNESS_LSD_EXTRA_IMAGES` | Optional colon-separated cache images appended to the Apple daemon’s image list on the VM. |
 | `SUGARPLUM_HARNESS_MODE` | `paired` (default), `calculator`, `layout-de`, `textedit-windows` or `scroll` in the native runner. `menus` runs the three-app check in the Finder runner and selects DRM, and so does `menu-perf` for the menu timings. `just vm-test` sets it from its argument. |
 | `SUGARPLUM_HARNESS_ATTEMPTS` | Launch attempts per app. Default `1`: a failed start fails the run. |
-| `SUGARPLUM_HARNESS_IMAGE` | Name of a system image on the VM. `just vm-test` then runs the mode on it, in `prefix-image`, through [`sugarplum-vm-image.sh`](../harness/tests/sugarplum-vm-image.sh), which sets it for the runners. Not set: a prefix with the system in it. |
 | `SUGARPLUM_HARNESS_COMPOSITOR_EXIT` | `1`, in `calculator` only: once Calculator's window is drawn, stop the compositor, wait 3 s and print `APPLE_SKYLIGHT_APP_SURVIVES_COMPOSITOR_EXIT=yes\|no` (`skipped` if the window was not drawn). It shows from outside whether a write to the gone compositor's socket kills the app (`SO_NOSIGPIPE` under Darling). Forwarded by `just vm-test`. Default off. |
 | `SUGARPLUM_HARNESS_CALCULATOR_CLICKS` | `0` skips the clicks, the typing and the menu step in `calculator`; by default, once Calculator's window is up, the runner clicks its `2`, `+`, `3` and `=` buttons (centres from the 232x321 window's button grid) and takes `apple-skylight-result.png`, then types Escape, `4`, `+`, `5` and `=` and takes `apple-skylight-typed.png`, then opens the View menu and chooses Scientific, opens it again and chooses Basic, and prints an `APPLE_SKYLIGHT_MENU` line after each of the four clicks. `APPLE_SKYLIGHT_RESULT` is degraded if a menu is not open or closed as it should be, and does not require menus with `0`. Nothing reads the screenshots; `APPLE_SKYLIGHT_EVENTS` shows what the server queued. The other modes do not read it. Forwarded by `just vm-test`. Default on. |
-| `SUGARPLUM_HARNESS_WINDOWSERVER_BIN` | On the Mac, for `just vm-test`: another compositor to test on purpose instead of the current tree's. The run says `NOT THE CURRENT TREE` (see [Current binaries](../harness/README.md#current-binaries)). On the VM, the runners' compositor binary; default `~/sugarplum-work/bin/sugarplum-windowserver`. The SDDM modes always use the installed one, `/opt/sugarplum/payload/bin/sugarplum-windowserver`. |
+| `SUGARPLUM_HARNESS_WINDOWSERVER_BIN` | On the Mac, for `just vm-test`: another compositor to test on purpose instead of the current tree's. The run says `NOT THE CURRENT TREE` (see [Current binaries](../harness/README.md#current-binaries)). On the VM, `sugarplum-vm-runtime.sh` sets it to the installed compositor. |
 | `SUGARPLUM_HARNESS_MANIFEST` | Set by `just vm-test`, not by hand: the hash of the staged manifest, which `aqua_check_binaries` in [`sugarplum-vm-binaries.sh`](../harness/tests/sugarplum-vm-binaries.sh) requires. Without it a run ends with `BINARIES UNKNOWN`. |
-| `DPREFIX` | Darling prefix, also read by the cache stress script. Default `~/sugarplum-work/prefix-apple-skylight` (`prefix-calculator-vm` in the cache stress script). |
+| `DPREFIX` | Darling prefix. Every runner sets it to its own, `~/sugarplum-work/prefix-NAME` ([names](../harness/README.md#image-and-prefixes)). |
 
 ### SDDM session
 
@@ -135,7 +135,6 @@ The SDDM session and the `dock-launch` runner write `SUGARPLUM_RBS_CHILD_LOG` in
 | `SUGARPLUM_HARNESS_FINDER_BROWSE_ARROW` | `right` (default) or `down`. |
 | `SUGARPLUM_HARNESS_FINDER_BINDING_TRACE` | `1` records the gdb binding trace. |
 | `SUGARPLUM_HARNESS_FINDER_BINDINGS` | `1` makes [`sugarplum-vm-finder-images.sh`](../harness/tests/sugarplum-vm-finder-images.sh) add images for missing framework symbols. |
-| `SUGARPLUM_HARNESS_FINDER_DATA_MAPPING` | `0` skips preparing `System/Volumes/Data`. Default `1`. |
 | `SUGARPLUM_HARNESS_DOCK_MINIMIZE` | Set to 1 to run `dock-launch`'s minimize check after its launch checks: Cmd+M with Calculator active must take its window off screen, and a click on its Dock tile must bring it back. Off by default, because minimizing does not work under Darling yet (the run prints a `SKIP` line). Forwarded by `vm-test`. |
 | `SUGARPLUM_HARNESS_DOCK_SWEEP` | Set to 1 to make `dock-launch` measure frame rate with a pointer sweep over the magnified Dock instead of running its launch checks. Forwarded by `vm-test`. |
 | `SUGARPLUM_HARNESS_DOCK_TIMEOUT` | Seconds [`sugarplum-vm-dock.sh`](../harness/tests/sugarplum-vm-dock.sh) lets Dock run. Integer 10 to 600, default 45. Forwarded by `vm-test`. The `apple-lifecycle` and `apple-bundles` runners use a fixed 540-second limit. |
@@ -197,7 +196,7 @@ Used by [`harness/macos-probe/`](../harness/macos-probe/README.md) inside the Bi
 | `TZ` | The ControlCenter test passes the VM’s zone name when `/etc/localtime` resolves under `/usr/share/zoneinfo/`. |
 | `LIBSEAT_BACKEND` | Set to `seatd` by the DRM runners for the compositor's libseat session. The SDDM session launcher sets `logind` so the compositor uses the logind session SDDM created, because seatd would otherwise be picked first. |
 | `STUB_VERBOSE` | Any value makes Darling's stock stubs print their calls. |
-| `LS_DATABASE_DIR` | Big Sur LaunchServices user container override. The job of Big Sur's `lsd` (`textedit-windows`, `db`, `icons`, `dock-launch` and the desktop session) sets it to `/var/db/aqua-lsd` for `lsd` to bypass a failed `_dirhelper` lookup. |
+| `LS_DATABASE_DIR` | Big Sur LaunchServices user container override. The job of Big Sur's `lsd` sets it to `/var/db/aqua-lsd` for `lsd` to bypass a failed `_dirhelper` lookup. |
 | `DYLD_SHARED_REGION`, `DYLD_SHARED_CACHE_DIR`, `DYLD_INSERT_LIBRARIES`, `OBJC_DISABLE_PREOPTIMIZATION` | [Required for Big Sur AppKit](VM_TESTING.md). |
 | `__OSINSTALL_ENVIRONMENT`, `__FORCE_BASESYSTEM_MONO` | Set in the macOS installer, where Apple's OpenCL compiles in the process instead of in the daemon CVMServer. Never set them: many frameworks read the first one. [`software_opencl.c`](https://github.com/SugarplumProject/compat/blob/main/src/software_opencl.c), inserted into the apps, tells only OpenCL's compiler client, its CPU driver and CoreImage that they are set. |
 | `AR` | Set to Apple's `ar` for Mac tests if GNU binutils comes first in `PATH`. |
