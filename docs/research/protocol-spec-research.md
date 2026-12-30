@@ -1341,4 +1341,4 @@ These are estimates for an agent. None of it has been tried at full size. The us
 - **Replies in Rust.** I compared the `request!` calls with the book, but not the `reply!` calls.
 - **Counts from text search** (errors in 49 entries, window ids in 75) are approximate.
 
-The test version was not kept. The real one is `tools/protospec.py` in `skylight-protocol`.
+The test version was not kept. The real one was `tools/protospec.py` in `skylight-protocol`, until `skylight-idl` took its place (#225).
