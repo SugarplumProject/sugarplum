@@ -1,0 +1,36 @@
+#!/bin/sh
+# Before the package's files are removed or replaced. If this fails, apt says why and the package stays as it is. It can run again at any
+# time.
+set -e
+
+# A setup reads the package's files, and this program is what it runs.
+refuse_setup() {
+    lock=/run/sugarplum/setup/lock
+    if [ ! -e "$lock" ] || flock -n "$lock" true; then
+        [ -d /run/systemd/system ] || return 0
+        case $(systemctl show --property=ActiveState --value sugarplum-setup.service) in
+            inactive | failed) return 0 ;;
+        esac
+    fi
+    echo "A setup of Sugarplum is running. Wait until it is done, then try again. 'sugarplum setup' shows how far it is." >&2
+    exit 1
+}
+
+case $1 in
+    upgrade | failed-upgrade)
+        refuse_setup
+        ;;
+    remove)
+        refuse_setup
+        # Where `sugarplum setup` puts things. Without any of them there is nothing to ask systemd or install.sh about. The folder
+        # /etc/sugarplum alone says nothing: the package sugarplum of Debian, which is another program, has it too.
+        for path in /opt/sugarplum /etc/sugarplum/dsmos-key /usr/local/bin/sugarplum-session /usr/local/share/wayland-sessions/sugarplum.desktop \
+            /etc/sddm.conf.d/sugarplum.conf; do
+            if [ -e "$path" ] || [ -L "$path" ]; then
+                # It refuses while somebody has a session. The files in the homes stay.
+                sugarplum uninstall --yes
+                break
+            fi
+        done
+        ;;
+esac
