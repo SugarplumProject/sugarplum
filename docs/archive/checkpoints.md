@@ -1070,3 +1070,29 @@ Moved from `HANDOFF.md`, newest first (#171). "Next" and "open" describe the tim
 
   Both miss the budget of 2 s for the rapid clicks, and in both no other menu opens when the pointer moves along the bar (#60).
 - **Not tested:** two users at once since the last step, 1x, a comparison of the pictures with a Mac, and minimizing into the Dock (#103).
+
+## Apps get the information page of `launchservicesd` (#70)
+
+**December 30 and 31, 2026.** Apple's `launchservicesd` shares a page with facts about the session (command 110). It makes a second view of the page that it may only read itself, and shares that. macOS accepts such a view, but Darling's `xpc_shmem_create` returns NULL for it, so the daemon answered without a page and each app asked again for every fact. `compat/shims/apple-lsd-shim.c` now shares the view with `xpc_shmem_create_readonly` when that happens. How the page works is in the [book](https://sugarplumproject.github.io/macos-internals/desktop/launchservices.html).
+
+- **Requests:** during `menu-perf`, Finder asked `launchservicesd` 84 times instead of 5,430, and once for the page instead of 3,699 times. "Didn't get lsinfopage back from server" is gone from every run.
+- **Rapid clicks** (`menu-perf` with the fix (`0528505439453fd2`) and without (`77e254278a32733a`) in turn, `nominal` or `fair`, the Mac at least 35% idle during the clicks):
+
+| | Without | With |
+| --- | --- | --- |
+| Last menu after 30 rapid clicks | 3167, 4191, 4066 ms | 2795, 2797, 3050 ms |
+| Requests for the page | 3711, 3394, 3485 | 1, 1, 1 |
+
+  Two more runs with the fix, 4694 and 4754 ms, are left out because the Mac was busy during the clicks (11% and 0% idle). `menu-perf` still fails with and without the fix: over the budget of 2 s, and no other menu opens when the pointer moves along the bar (#60).
+- **Other runs with the fix** (stock dyld unchanged): `memory-entry` with its new XPC probe, `paired`, `finder-browse` and `dock-launch` passed.
+- **`menus`:** 11 of 16 runs with the fix finished, and all 7 without it. Of the other 5, three stopped because `sudo` was killed by its time limit before the input helper started (#54), one because `convert` returned no picture, and one at the same kind of picture check without saying why. One of the 11 was `degraded reasons=calculator:not-visible`, because the harness listed the windows 7 ms before Calculator's was on screen. It waits for the first picture, not for the window to be shown.
+- **The killed programs don't need the fix** (#54). In four more `menus` sessions, `convert` and `sudo` were started again and again for 130 s, each with a limit of 5 s:
+
+| | Starts of `convert` and `sudo` | Ran into the limit |
+| --- | --- | --- |
+| Darling running, with the fix (2 sessions) | 976 | 6 |
+| Darling running, without the fix (2 sessions) | 1,099 | 4 |
+| No Darling | 6,625 | 0 |
+
+  `/usr/bin/true` never did, in 6,645 starts beside Darling. In every case the program that hung was in the state "running" and in no system call: `convert` itself, or `unix_chkpwd`, which checks the password for `sudo`. Why they don't finish is unknown. The samples are too small to say whether the fix changes how often it happens.
+- **Not tested:** the fix for Darling's libxpc itself, and Apple's `CVMServer`, which needs XPC shared memory too.
