@@ -48,7 +48,7 @@ builder() { # SCRIPT NAME OUTPUT...
 builder rust/scripts/build-windowserver.sh windowserver dist/windowserver/sugarplum-windowserver
 builder compat/build-overlays.sh overlays dist/overlays/System/Library/CoreServices/SystemVersion.plist \
     dist/overlays/usr/lib/lib{sugarplum-preference-access,sugarplum-mounted-volumes,sugarplum-software-opencl,sugarplum-system-gaps}.dylib
-builder rust/scripts/build-mach-o.sh mach-o dist/mach-o/{libsugarplum-layer-readback.dylib,sugarplum-mach-relay,sugarplum-render-server}
+builder rust/scripts/build-mach-o.sh mach-o dist/mach-o/{sugarplum-mach-relay,sugarplum-render-server}
 builder harness/probes/build.sh probes dist/probes/{memory-entry-probe,skylight-client-probe,freadlink-probe,finder-services-probe,window-buffer-probe,render-server-probe}
 # The overlay build first removes what an earlier one left, by the real script's own line.
 clean=$(grep '^rm -rf "${overlay_dir:?}"/' "$repo/compat/build-overlays.sh")
@@ -120,12 +120,12 @@ import hashlib, json, pathlib, shutil, sys
 root = pathlib.Path(sys.argv[1])
 def digest(path): return hashlib.sha256(path.read_bytes()).hexdigest()
 inputs = {f"payload:{name}": digest(root / "payload" / name) for name in (
-    "darling/darling.tar.zst", "darling/dyld-cache-probe", "overlays/usr/lib/libsugarplum-layer-readback.dylib")}
+    "darling/darling.tar.zst", "darling/dyld-cache-probe", "overlays/usr/lib/libsugarplum-system-gaps.dylib")}
 inputs |= {"apple:daemons/lsd": digest(root / "apple/20G1443/daemons/lsd"), "apple:ui": "a tree of Apple's"}
 name = hashlib.sha256(json.dumps(inputs).encode()).hexdigest()[:16]
 system = root / "images" / name / "libexec/darling"
 paths = {f"libexec/darling/{folder}": {"type": "folder"} for folder in ("private", "private/var", "usr", "usr/lib")}
-for path, source in {"usr/lib/dyld": "darling/dyld-cache-probe", "usr/lib/libsugarplum-layer-readback.dylib": "overlays/usr/lib/libsugarplum-layer-readback.dylib"}.items():
+for path, source in {"usr/lib/dyld": "darling/dyld-cache-probe", "usr/lib/libsugarplum-system-gaps.dylib": "overlays/usr/lib/libsugarplum-system-gaps.dylib"}.items():
     (system / path).parent.mkdir(parents=True, exist_ok=True)
     shutil.copyfile(root / "payload" / source, system / path)
     paths[f"libexec/darling/{path}"] = {"type": "file", "sha256": digest(system / path), "from": f"payload:{source}"}
@@ -280,14 +280,17 @@ echo old > "$r/dist/windowserver/sugarplum-windowserver"
 vm_test
 ran && [[ $(builds) == windowserver && $(cat "$ws") == *untracked* ]] || fail "another file in dist/: built '$(builds)'"
 
-# Two libraries that the overlay build made once. The second is another build's now, so the old copy must not replace it.
-strays=(System/Library/PrivateFrameworks/SkyLight.framework/Versions/A/SkyLight usr/lib/libsugarplum-layer-readback.dylib)
-for f in "${strays[@]}"; do mkdir -p "$r/dist/overlays/${f%/*}"; echo old > "$r/dist/overlays/$f"; done
+# Libraries that a build made once: in the folders of both builds, and on the VM. None of them gets into what an image is made from.
+strays=(System/Library/PrivateFrameworks/SkyLight.framework/Versions/A/SkyLight usr/lib/libsugarplum-gone.dylib)
+for f in "${strays[@]}"; do
+    mkdir -p "$r/dist/overlays/${f%/*}" "$vm/sugarplum-work/stage/payload/overlays/${f%/*}"
+    echo old | tee "$r/dist/overlays/$f" > "$vm/sugarplum-work/stage/payload/overlays/$f"
+done
+echo old > "$r/dist/mach-o/libsugarplum-gone.dylib"
 vm_test
 ran && [[ $(builds) == overlays && ! -e $r/dist/overlays/${strays[0]} && ! -e $r/dist/overlays/${strays[1]} && \
-    ! -e $vm/sugarplum-work/stage/payload/overlays/${strays[0]} ]] || fail "a library in dist/ that is not built any more: built '$(builds)', staged '$(staged)'"
-cmp -s "$r/dist/mach-o/libsugarplum-layer-readback.dylib" "$vm/sugarplum-work/stage/payload/overlays/usr/lib/libsugarplum-layer-readback.dylib" \
-    || fail 'the readback library on the VM is not the one in dist/mach-o'
+    ! -e $vm/sugarplum-work/stage/payload/overlays/${strays[0]} && -z $(find "$vm/sugarplum-work/stage" "$opt" -name '*sugarplum-gone*') ]] || fail "a library in dist/ that is not built any more: built '$(builds)', staged '$(staged)'"
+rm "$r/dist/mach-o/libsugarplum-gone.dylib"
 
 # Each source rebuilds only what is made from it.
 echo changed >> "$r/compat/src/a.c"

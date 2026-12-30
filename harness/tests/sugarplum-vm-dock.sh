@@ -11,9 +11,10 @@
 # `db`, `icons` and `dock-launch` each have a prefix of their own, prefix-MODE, whose databases tell of that mode alone. The others are
 # in prefix-dock.
 #
-# Dock and every app a mode starts are on Apple's own SkyLight, through the Mach relay and the readback library. As in
-# sugarplum-vm-finder.sh, a run in which Dock was started ends with the report and the APPLE_SKYLIGHT_* lines. It fails unless
-# each app that was started loaded Apple's SkyLight; a degraded result does not change the exit status.
+# Dock and every app a mode starts are on Apple's own SkyLight, through the Mach relay, and Apple's render server draws their
+# windows. As in sugarplum-vm-finder.sh, a run in which Dock was started ends with the report and the APPLE_SKYLIGHT_* lines. It fails
+# unless each app that was started loaded Apple's SkyLight, or if the compositor ended before the end of the run (COMPOSITOR_DIED); a
+# degraded result does not change the exit status.
 set -euo pipefail
 umask 077
 work=$HOME/sugarplum-work
@@ -106,6 +107,7 @@ fi
 cleanup() {
     rc=$?
     set +e
+    aqua_compositor_ran "${ws:-}" "$logs/windowserver.log" || { [[ $rc != 0 ]] || rc=1; }
     how_it_ended() { # APP HOST_PID: adds to $app_end
         if kill -0 "$2" 2>/dev/null; then
             app_end+="$1 was running at the end of the run. "
@@ -123,6 +125,8 @@ cleanup() {
     timeout -k 2 10 darling shutdown </dev/null >> "$logs/setup.log" 2>&1
     cp -f "$DPREFIX$relay_errlog" "$logs/relay-launchd.log" 2>/dev/null
     relay_remove "$DPREFIX"
+    cp -f "$DPREFIX$render_server_errlog" "$logs/render-server-launchd.log" 2>/dev/null
+    render_server_remove "$DPREFIX"
     for child in "${app_pids[@]}"; do
         kill "$child" 2>/dev/null
         wait "$child"
@@ -205,10 +209,12 @@ fi
 apple_skylight_forget_windows com.apple.calculator com.apple.finder com.apple.TextEdit
 apple_skylight_keyboard_layout "$keyboard_layout"
 relay_install "$DPREFIX" "$sock" "$logs/mach-relay.log"
+render_server_install "$DPREFIX" "$sock" "$logs/render-server.log"
+render_program=$(render_server_program "$DPREFIX")
 aqua_backend_enter "$logs/compositor.pid"
 SUGARPLUM_WINDOWSERVER_LOG_FILE="$logs/windowserver.log" \
     SUGARPLUM_LOG=info,sugarplum_windowserver=debug,sugarplum_windowserver_base=debug \
-    aqua_backend_exec "$SUGARPLUM_HARNESS_WINDOWSERVER_BIN" --socket "$sock" --width 1280 --height 800 > "$logs/wayland.log" 2>&1 &
+    aqua_backend_exec "$SUGARPLUM_HARNESS_WINDOWSERVER_BIN" --socket "$sock" --width 1280 --height 800 --render-server "$render_program" > "$logs/wayland.log" 2>&1 &
 ws=$!
 echo "$ws" > "$logs/compositor.pid"
 for ((i=0; i<75; i++)); do
@@ -217,7 +223,7 @@ for ((i=0; i<75; i++)); do
 done
 test -S "$sock"
 grep -q "$(aqua_backend_started_pattern)" "$logs/wayland.log"
-# The relay connects to the compositor as launchd loads its job, so Darling boots after the compositor.
+# The relay and the render server connect to the compositor as launchd loads their jobs, so Darling boots after the compositor.
 timeout -k 3 25 darling shell uname -a </dev/null >> "$logs/setup.log" 2>&1
 # Darling resets the system version on boot. Restore the same identity as the controls.
 version=/System/Library/CoreServices/SystemVersion.plist
@@ -226,6 +232,7 @@ timeout -k 2 10 darling shell sw_vers </dev/null >> "$logs/setup.log" 2>&1
 grep -Eq '^ProductVersion:[[:space:]]+11\.7\.11$' "$logs/setup.log"
 grep -Eq '^BuildVersion:[[:space:]]+20G1443$' "$logs/setup.log"
 relay_wait "$logs/mach-relay.log" || { echo 'the relay did not start (see relay-launchd.log)' >&2; exit 1; }
+render_server_wait "$logs/render-server.log" || { echo 'the render server did not start (see render-server-launchd.log)' >&2; exit 1; }
 aqua_check_binaries "$ws" "$DPREFIX"
 images=$selection
 cp "$payload/images/finder-images.txt" "$logs/"
@@ -238,24 +245,20 @@ if [[ $database_mode == icons ]]; then icon_library=:/usr/local/libexec/libapple
 if [[ $mode == dock-launch ]]; then
     prefs_library=:/usr/local/libexec/libapple-dock-prefs-shim.dylib
 fi
-readback_setup "$logs"
-# Not debug for the bitmap module: it would write every frame of Dock's screen-sized window to a file.
-dock_log=info,${SUGARPLUM_HARNESS_APP_LOG:-sugarplum_layer_readback=debug,sugarplum_presenter=debug,sugarplum_layer_readback::bitmap=info}
-SUGARPLUM_RUNTIME_APP_LOG=${SUGARPLUM_HARNESS_APP_LOG:-sugarplum_layer_readback=debug,sugarplum_presenter=debug} # for launch()
 trace_setup "$logs/trace"
 # The database check counts Dock's debug-level "Loaded LS database" message, so a database run turns debug os_log on
 # for the Dock process alone, whatever SUGARPLUM_HARNESS_OS_LOG_DEBUG says (launchservicesd, lsd and
 # the other apps stay quiet).
 dock_os_log_env=("${os_log_env[@]}")
 if [[ -n $database_mode ]]; then dock_os_log_env=(OS_ACTIVITY_MODE=debug); fi
-timeout -k 3 "$dock_timeout" darling shell /usr/bin/env STUB_VERBOSE=1 "SUGARPLUM_LOG=$dock_log" \
-    DYLD_PRINT_LIBRARIES=1 "${dock_os_log_env[@]}" "${readback_env[@]}" DYLD_SHARED_REGION=private \
+timeout -k 3 "$dock_timeout" darling shell /usr/bin/env STUB_VERBOSE=1 \
+    DYLD_PRINT_LIBRARIES=1 "${dock_os_log_env[@]}" DYLD_SHARED_REGION=private \
     "DYLD_SHARED_CACHE_DIR=/Volumes/SystemRoot$SUGARPLUM_RUNTIME_APPLE/dyld" \
     "DARLING_DYLD_CACHE_PROBE_IMAGE=$images" OBJC_DISABLE_PREOPTIMIZATION=YES \
-    "DYLD_INSERT_LIBRARIES=/usr/lib/libdarling_crash_trace.dylib:/usr/lib/libaqua-app-metadata-test.dylib$db_inserts$icon_library$prefs_library$trace_inserts$readback_inserts" \
+    "DYLD_INSERT_LIBRARIES=/usr/lib/libdarling_crash_trace.dylib:/usr/lib/libaqua-app-metadata-test.dylib$db_inserts$icon_library$prefs_library$trace_inserts$app_inserts" \
     ${trace_env[@]+"${trace_env[@]}"} \
     "DARLING_DSMOS_KEY=$dsmos_key" \
-    "$exe" -NSWindowHostsLayersInWindowServer NO -NSUseRemoteSavePanel NO -ApplePersistenceIgnoreState YES </dev/null > "$logs/app.log" 2>&1 &
+    "$exe" -NSUseRemoteSavePanel NO -ApplePersistenceIgnoreState YES </dev/null > "$logs/app.log" 2>&1 &
 app=$!
 if [[ -n $steps ]]; then
     app_pids=("$app")

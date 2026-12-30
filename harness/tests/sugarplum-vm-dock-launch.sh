@@ -3,7 +3,7 @@
 # Sourced by sugarplum-vm-dock.sh for its mode dock-launch.
 # Caller sets work, stage, logs, sock, probe, dsmos_key, DPREFIX, app, app_pids, ws, images.
 # In run_dock_launch Dock, Finder and Calculator, which RunningBoard starts with the environment runtime/dock-setup.sh
-# wrote, are on Apple's own SkyLight. For them the caller also has the Mach relay running and sugarplum-vm-apple-skylight.sh
+# wrote, are on Apple's own SkyLight. For them the caller also has the Mach relay and the render server running and sugarplum-vm-apple-skylight.sh
 # sourced, and reads finder_host_pid (Finder's host process), apps (Dock and the ones started) and windows_up (1 once Finder,
 # the last to start, has a drawn window).
 # sugarplum-vm-desktop-test.sh sources this file for the other functions, which need none of that.
@@ -110,7 +110,7 @@ PY
 
 # Frame rate run: hover across the magnified Dock and summarize only what was logged meanwhile.
 run_dock_sweep() {
-    local seconds=10 wayland_before readback_before
+    local seconds=10 wayland_before
     sleep 5
     aqua_snap "$sock" sweep-before 10
     local sampler= host_pid
@@ -126,10 +126,8 @@ run_dock_sweep() {
     local attempt
     for attempt in 1 2 3; do
         wayland_before=$(wc -l < "$logs/wayland.log")
-        readback_before=$(wc -l < "$logs/layer-readback.log")
         aqua_input 40 sweep --seconds "$seconds" "$logs/wayland.log" 520,775 760,775
         tail -n "+$((wayland_before + 1))" "$logs/wayland.log" > "$logs/sweep-wayland.log"
-        tail -n "+$((readback_before + 1))" "$logs/layer-readback.log" > "$logs/sweep-readback.log"
         if grep -q 'window flushed' "$logs/sweep-wayland.log"; then break; fi
         echo "SWEEP_NO_FRAMES attempt=$attempt"
     done
@@ -141,8 +139,7 @@ run_dock_sweep() {
     fi
     aqua_snap "$sock" sweep-after 10
     # The sweep slice also holds the helper's calibration moves, about a second of extra frames.
-    python3 -I "$stage/sugarplum-vm-perf.py" "$seconds" "$logs/sweep-wayland.log" "$logs/sweep-readback.log" \
-        | tee "$logs/perf.log"
+    python3 -I "$stage/sugarplum-vm-perf.py" "$seconds" "$logs/sweep-wayland.log" | tee "$logs/perf.log"
 }
 
 # Window list helpers for the visibility and minimize checks (the same as the textedit-windows mode of the native runner):
@@ -340,16 +337,15 @@ run_dock_launch() {
     finder_images="$selection:$(paste -sd: "$payload/images/finder-images.txt"):$apple_skylight"
     trace_setup "$finder_dir/trace"
     finder_first_line=$(($(wc -l < "$logs/wayland.log") + 1))
-    timeout -k 3 240 darling shell /usr/bin/env STUB_VERBOSE=1 "SUGARPLUM_LOG=info,${SUGARPLUM_HARNESS_APP_LOG:-sugarplum_layer_readback=debug,sugarplum_presenter=debug}" \
-        DYLD_PRINT_LIBRARIES=1 "${os_log_env[@]}" "SUGARPLUM_LAYER_READBACK_SOCKET=/Volumes/SystemRoot$sock" \
-        "SUGARPLUM_LAYER_READBACK_LOG_FILE=/Volumes/SystemRoot$finder_dir/layer-readback.log" DYLD_SHARED_REGION=private \
+    timeout -k 3 240 darling shell /usr/bin/env STUB_VERBOSE=1 \
+        DYLD_PRINT_LIBRARIES=1 "${os_log_env[@]}" DYLD_SHARED_REGION=private \
         "DYLD_SHARED_CACHE_DIR=/Volumes/SystemRoot$SUGARPLUM_RUNTIME_APPLE/dyld" \
         "DARLING_DYLD_CACHE_PROBE_IMAGE=$finder_images" OBJC_DISABLE_PREOPTIMIZATION=YES \
-        "DYLD_INSERT_LIBRARIES=/usr/lib/libdarling_crash_trace.dylib:/usr/lib/libaqua-app-metadata-test.dylib$db_inserts$trace_inserts$readback_inserts" \
+        "DYLD_INSERT_LIBRARIES=/usr/lib/libdarling_crash_trace.dylib:/usr/lib/libaqua-app-metadata-test.dylib$db_inserts$trace_inserts$app_inserts" \
         ${trace_env[@]+"${trace_env[@]}"} \
         "DARLING_DSMOS_KEY=$dsmos_key" \
         /System/Library/CoreServices/Finder.app/Contents/MacOS/Finder \
-        -NSWindowHostsLayersInWindowServer NO -NSUseRemoteSavePanel NO -QuitMenuItem YES -ApplePersistenceIgnoreState YES "/Users/$(id -un)/FinderTest" \
+        -NSUseRemoteSavePanel NO -QuitMenuItem YES -ApplePersistenceIgnoreState YES "/Users/$(id -un)/FinderTest" \
         </dev/null > "$finder_dir/app.log" 2>&1 &
     finder_host_pid=$!
     app_pids+=("$finder_host_pid")

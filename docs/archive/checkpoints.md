@@ -1051,3 +1051,22 @@ Moved from `HANDOFF.md`, newest first (#171). "Next" and "open" describe the tim
 - **Shared display configuration and Dock bounds (#40)** — [Checkpoint 99](#shared-display-configuration-and-dock-bounds-on-drm) verified server-reported display geometry and visible Dock bounds. All 52 WindowServer tests, all four DRM controls, `finder-browse` and `dock-launch` passed. Deploy matching SkyLight and WindowServer builds together.
 - **Goal 25 verified (#40)** — [Checkpoint 100](#darwin-process-identity-and-goal-25-acceptance) resolved the Darwin test failure (#43). All 42 Darwin tests pass, and the rebuilt SkyLight passed the DRM paired control. The earlier VM and WindowServer results above cover the remaining [Goal 25 criteria](https://github.com/SugarplumProject/sugarplum/issues/40).
 - **Goal 23 done (#5)** — The owner signed it off on December 15. [Checkpoint 111](#goal-23-finishing-pass-and-acceptance) covers the acceptance tests and [checkpoint 113](#typed-input-and-skylight-ffi) the later cleanup. [Retina scaling](https://github.com/SugarplumProject/sugarplum/issues/6) stages 1 and 2 are verified (stage 3 fractional Displays UI waits on Goal 14); next are [Mac cursors](https://github.com/SugarplumProject/sugarplum/issues/7) and the remaining [0.1.0 Alpha](../../ROADMAP.md#alpha-010) items.
+
+## Apple's render server draws every window (#102)
+
+**December 29 and 30, 2026.** Apple's CoreAnimation render server, hosted by `sugarplum-render-server` inside Darling, draws the windows of every app from the layers they send it. Before, a library inserted into each app drew them there with `renderInContext:`. That library, `layer-readback`, is gone. How each step went is in #252 to #255, and what was learned about macOS is in the [notes](https://github.com/SugarplumProject/macos-internals/tree/main/notes) of the book.
+
+- **Runs on December 30**, thermal state `nominal` or `fair`, stock dyld unchanged. On the final Rust code (`BINARIES CURRENT manifest 89321dd43c92`): `calculator`, `paired`, `textedit-windows`, `scroll`, `dock` (124 at its time limit, as usual), `dock-launch`, `finder-browse` and `sddm-session` passed. `calculator` also refused a false render server, and the session ended with status 4 once the real one was killed. `controlcenter` passed after new picture values were stored (`0bd0fc1bc5a4`), and `menus`, `desktop-session` and `layout-de` after the text check below (`48504885892f`). These two builds differ from the first only in scripts of the harness. After the runs, a field and the text of the exit reason were renamed (`render server gone`) and one iterator was rewritten; that was only compiled.
+- **Stored pictures:** every changed one was compared with its predecessor. What apps draw is now matched to the display's color profile, which our server still answers from a recording (#112): the selection blue went from (0, 99, 225) to (6, 91, 225). Finder's desktop is see-through instead of grey, so the compositor's background shows (#149). The Eject and Time Machine icons no longer sit in boxes of their own. There are references at 2x only.
+- **TextEdit's text** differs by up to 3 of 255 between runs, the same for all letters, and stays as it is within a run. The cause is not known. The harness compares which pixels are darker than half.
+- **Menus** (`menu-perf`, three runs of the code before (`8ac7872`, `540e6c3580aa`) and three after (`48504885892f`) in turn, load of the Mac 2.2 to 2.9 of 8 cores):
+
+| | Before | After |
+| --- | --- | --- |
+| Gap between frames while moving over a menu, median | 114, 114, 115 ms | 133, 129, 132 ms |
+| The same, 90th percentile | 228, 228, 229 ms | 171, 187, 177 ms |
+| The same, longest | 350, 229, 335 ms | 186, 201, 193 ms |
+| Last menu after 30 rapid clicks | 3055, 3218, 3311 ms | 3461, 3705, 3578 ms |
+
+  Both miss the budget of 2 s for the rapid clicks, and in both no other menu opens when the pointer moves along the bar (#60).
+- **Not tested:** two users at once since the last step, 1x, a comparison of the pictures with a Mac, and minimizing into the Dock (#103).

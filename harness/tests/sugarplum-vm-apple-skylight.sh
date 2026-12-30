@@ -3,10 +3,10 @@
 # sugarplum-vm-dock.sh and the scripts of the SDDM session): runtime/skylight.sh, which selects it, which one an app got, the
 # compositor's window lists, the report on a run and the verdict lines of sugarplum-vm-apple-skylight.py.
 # The caller supplies $stage, $payload and $SUGARPLUM_HARNESS_WINDOWSERVER_BIN (sugarplum-vm-runtime.sh), $logs (with the
-# compositor's windowserver.log and the relay's mach-relay.log), $DPREFIX and $relay_errlog (sugarplum-vm-relay.sh), and for the verdicts $apps (the app names, see sugarplum-vm-apple-skylight.py),
+# compositor's windowserver.log, the relay's mach-relay.log and the render server's render-server.log), $DPREFIX and $relay_errlog (sugarplum-vm-relay.sh), and for the verdicts $apps (the app names, see sugarplum-vm-apple-skylight.py),
 # $mode, $windows_up (1 once the windows the runner waits for are up), $apple_skylight_expected_unhandled,
 # $apple_skylight_expected_letters if the apps' keyboard layout is to be checked and, if Finder was to open a folder,
-# browser_due=1. $app_end says how the apps ended. The app.log, layer-readback.log, stack.log, threads.log and
+# browser_due=1. $app_end says how the apps ended. The app.log, stack.log, threads.log and
 # failed-processes.txt of an app are in $logs or in a directory of its own in there.
 # shellcheck disable=SC2154,SC2034
 # shellcheck source=runtime/skylight.sh
@@ -40,21 +40,14 @@ apple_skylight_window_list() { # SOCKET LABEL
 apple_skylight_window_line() { # WSLOG APP
     python3 -I "$stage/sugarplum-vm-apple-skylight.py" window "$1" "$logs" --app "$2"
 }
-# Whether the render server drew an app's window, and the readback library was not in the app. Prints one line,
-# `RENDER_SERVER app=APP readback=absent|loaded|unknown frames=N`, with the frames of that window in the render-server.log beside
-# WSLOG, and fails unless the library is absent and there is a frame. It is unknown if an app log has no `dyld: loaded:` line at all.
-render_server_line() { # WSLOG APP APP_LOG...
-    local wslog=$1 app=$2 log readback=absent wid frames
-    shift 2
-    if (($# == 0)); then readback=unknown; fi
-    for log; do
-        if grep -q 'dyld: loaded:.*/libsugarplum-layer-readback\.dylib' "$log" 2>/dev/null; then readback=loaded; break; fi
-        grep -q 'dyld: loaded:' "$log" 2>/dev/null || readback=unknown
-    done
+# How many frames of an app's window the render server drew, by the render-server.log beside WSLOG. APP is a name as for the verdicts.
+# Prints `RENDER_SERVER app=APP frames=N`, without the @LABEL of the name, and fails if there is none.
+render_server_line() { # WSLOG APP
+    local wslog=$1 app=$2 wid frames
     wid=$(apple_skylight_window_line "$wslog" "$app" | sed -nE 's/.* wid=([0-9]+) .*/\1/p' | head -1) || true
     frames=$(grep -cE "frame presented wid=${wid:-0} " "${wslog%/*}/render-server.log" 2>/dev/null) || true
-    echo "RENDER_SERVER app=$app readback=$readback frames=${frames:-0}"
-    [[ $readback == absent && ${frames:-0} != 0 ]]
+    echo "RENDER_SERVER app=${app%%@*} frames=${frames:-0}"
+    [[ ${frames:-0} != 0 ]]
 }
 # The host's pids of the processes in Darling that run a program, one on a line: PROGRAM is the path of its file as the kernel names
 # it, or `*` and how that ends, and USER whose processes count (default: any). /proc/PID/exe is Darling's loader for all of them, and
@@ -144,30 +137,30 @@ apple_skylight_verdict() { # WSLOG
         apple_skylight_result_line "$1" || true
     } | tee -a "$logs/apple-skylight-report.txt" || true
 }
-# Remove the apps' saved window state, which AppKit restores at the next launch, from the prefix's home folder. Refuses a
-# folder that is not inside $DPREFIX once links are followed. Call it while Darling is down.
+# Remove what AppKit restores at an app's next launch from the prefix's home folder: the saved window state, and the list of
+# autosaved documents, with which TextEdit opens the unsaved text of an earlier run again. Refuses a folder that is not inside
+# $DPREFIX once links are followed. Call it while Darling is down.
 apple_skylight_forget_windows() { # BUNDLE_ID...
-    local prefix saved id
+    local prefix folder saved id
     [[ -n ${DPREFIX:-} ]] || { echo 'ERROR: DPREFIX is not set: not removing any saved window state' >&2; return 1; }
     prefix=$(cd -P -- "$DPREFIX" && pwd -P) || return 1
-    saved="$prefix/Users/$(id -un)/Library/Saved Application State"
-    [[ -d $saved ]] || return 0
-    saved=$(cd -P -- "$saved" && pwd -P) || return 1
-    if [[ $saved != "$prefix"/?* ]]; then
-        echo "ERROR: $saved is not inside $prefix: not removing any saved window state" >&2
-        return 1
-    fi
-    for id; do rm -rf -- "$saved/$id.savedState"; done
+    for folder in 'Saved Application State' 'Autosave Information'; do
+        saved="$prefix/Users/$(id -un)/Library/$folder"
+        [[ -d $saved ]] || continue
+        saved=$(cd -P -- "$saved" && pwd -P) || return 1
+        if [[ $saved != "$prefix"/?* ]]; then
+            echo "ERROR: $saved is not inside $prefix: not removing any saved window state" >&2
+            return 1
+        fi
+        for id; do rm -rf -- "$saved/$id.savedState" "$saved/$id.plist"; done
+    done
 }
 # The report on the apps, from the compositor's and the relay's logs and the apps' output.
 apple_skylight_report() {
-    local report=$logs/apple-skylight-report.txt wslog=$logs/windowserver.log name dir app dirs=() frame_logs
+    local report=$logs/apple-skylight-report.txt wslog=$logs/windowserver.log name dir app dirs=() frame_log=$logs/render-server.log
     for dir in "$logs" "$logs"/*/; do
         if [[ -f ${dir%/}/app.log ]]; then dirs+=("${dir%/}"); fi
     done
-    # Who presented the frames: the readback library in each app, or the render server for all.
-    frame_logs=("${dirs[@]/%//layer-readback.log}")
-    if [[ -f $logs/render-server.log ]]; then frame_logs+=("$logs/render-server.log"); fi
     {
         echo "== connection"
         grep -E 'Mach (connection|application)' "$wslog" | head -5 || echo "(no Mach connection logged)"
@@ -207,11 +200,11 @@ print("   %d windows, %d not ordered in, %d not on screen" % (d["count"], sum(no
 for w in d["windows"]:
     b=w["bounds"]; print("   #%d pid=%d conn=%#x level=%d %dx%d@%d,%d ordered_in=%s onscreen=%s tags=%s title=%r" % (w["number"],w["owner_pid"],w["connection"],w["level"],b["w"],b["h"],b["x"],b["y"],w["ordered_in"],w["onscreen"],w["tags"],w["title"]))' "$f" || true
         done
-        echo "== presenter and frames (the connection of the readback library or the render server, and what it presented, per window)"
-        grep -E 'presenter (attached|refused)|presenter message refused' "$wslog" | head -5 || echo "(no presenter attached)"
-        grep -E 'SLSCreateLayerContext|SLSSetWindowLayerContext|presenter|frame presented' "${frame_logs[@]}" < /dev/null 2>/dev/null | head -8 || true
-        grep -ohE 'frame presented wid=[0-9]+' "${frame_logs[@]}" < /dev/null 2>/dev/null | sort | uniq -c | sed 's/^/   frames: /' || true
-        grep -c 'frame presented' "${frame_logs[@]}" < /dev/null 2>/dev/null | sed 's/^/   total frame lines (per log): /' || true
+        echo "== render server and frames (its connection, and what it presented, per window)"
+        grep -E 'render server (attached|refused)|presenter message refused' "$wslog" | head -5 || echo "(no render server attached)"
+        grep -E 'presenter|frame presented' "$frame_log" 2>/dev/null | head -8 || true
+        grep -oE 'frame presented wid=[0-9]+' "$frame_log" 2>/dev/null | sort | uniq -c | sed 's/^/   frames: /' || true
+        grep -c 'frame presented' "$frame_log" 2>/dev/null | sed 's/^/   total frame lines: /' || true
         echo "   screenshots: $(ls "$logs"/*.png 2>/dev/null | tr '\n' ' ')"
         for name in "${apps[@]}"; do apple_skylight_window_line "$wslog" "$name"; done
         echo "== window life in the server log (created / released / disconnected, in order)"

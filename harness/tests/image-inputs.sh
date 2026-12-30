@@ -90,7 +90,7 @@ make_payload() {
     chmod 755 "$payload/bin/"*
     put 'archive-hash x' "$payload/darling-archive.sha256"
     put version "$payload/overlays/System/Library/CoreServices/SystemVersion.plist"
-    for f in libsugarplum-{layer-readback,preference-access,mounted-volumes,software-opencl,system-gaps} libdarling_crash_trace libaqua-app-metadata-test system/libsystem_eligibility; do
+    for f in libsugarplum-{preference-access,mounted-volumes,software-opencl,system-gaps} libdarling_crash_trace libaqua-app-metadata-test system/libsystem_eligibility; do
         put "our $f" "$payload/overlays/usr/lib/$f.dylib"
         chmod 755 "$payload/overlays/usr/lib/$f.dylib"
     done

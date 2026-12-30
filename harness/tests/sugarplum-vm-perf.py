@@ -1,11 +1,10 @@
 #!/usr/bin/env python3
-"""Frame rate and per-stage times from the log slices of one Dock sweep.
+"""Frame rate and per-stage times from the compositor's log of one Dock sweep.
 
-sugarplum-vm-perf.py SECONDS WAYLAND_SLICE READBACK_SLICE
+sugarplum-vm-perf.py SECONDS WAYLAND_SLICE
 
 Frames are the compositor's "window flushed" lines per window. Stage times come
-from the "frame timing" (the readback library), "texture upload" and "composed frame"
-(compositor) debug events, so both components must log at debug.
+from its "texture upload" and "composed frame" debug events, so it must log at debug.
 """
 
 import re
@@ -15,7 +14,7 @@ from pathlib import Path
 
 ANSI = re.compile(r"\x1b\[[0-9;]*m")
 FIELD = re.compile(r"(\w+)=(\S+)")
-EVENTS = ("frame timing", "texture upload", "composed frame")
+EVENTS = ("texture upload", "composed frame")
 
 
 def summarize(seconds, lines):
@@ -44,8 +43,8 @@ def summarize(seconds, lines):
 
 
 def main(argv):
-    seconds, *paths = argv
-    lines = [line for path in paths for line in Path(path).read_text(errors="replace").splitlines()]
+    seconds, path = argv
+    lines = Path(path).read_text(errors="replace").splitlines()
     print("\n".join(summarize(float(seconds), lines)))
 
 

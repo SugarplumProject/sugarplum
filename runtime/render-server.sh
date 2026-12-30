@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Sourced: installs the job of the render server in a prefix and waits until it serves. It hosts Apple's CoreAnimation render server,
-# which draws the windows that have a layer context. The program and its wrapper are in the system image. launchd starts it again
-# if it ends, but the apps that run then keep their last pictures: QuartzCore in them does not connect a second time.
+# which draws the windows of all apps. The program and its wrapper are in the system image. launchd starts it once, as the relay: an app
+# connects to it once, so another one would not have the layers of the apps that are open. When it stops, WindowServer ends the
+# session, with the exit status 4.
 # WindowServer takes no other program for it than the one that --render-server names, so it gets what render_server_program prints.
 # render_server_install PREFIX SOCKET LOGFILE   writes the job. SOCKET and LOGFILE are host paths (the job sees them under
 #                                               /Volumes/SystemRoot)
@@ -28,7 +29,7 @@ job = {
     "Label": "org.sugarplum.render-server",
     "ProgramArguments": ["/bin/bash", "/usr/local/libexec/sugarplum-render-server.sh"],
     "RunAtLoad": True,
-    "KeepAlive": True,
+    "KeepAlive": False,
     "StandardOutPath": errlog,
     "StandardErrorPath": errlog,
     "EnvironmentVariables": {

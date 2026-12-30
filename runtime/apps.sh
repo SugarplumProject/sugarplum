@@ -1,9 +1,7 @@
 #!/usr/bin/env bash
 # Sourced: the image lists of TextEdit and Calculator, and how the apps and the session's own clients are started. Every app is
-# on Apple's SkyLight. The caller supplies sock and DPREFIX, and for launch() attempt_dir and the app_pids array.
-# SUGARPLUM_RUNTIME_APP_LOG adds SUGARPLUM_LOG filters for the apps.
-# SUGARPLUM_RUNTIME_RENDER_SERVER=1 leaves the readback library out of the apps, whose windows the render server draws then
-# (render-server.sh).
+# on Apple's SkyLight, and the render server draws its windows (render-server.sh). The caller supplies DPREFIX, and for launch()
+# attempt_dir and the app_pids array.
 # A caller that traces the apps defines trace_setup DIR, which sets trace_inserts (a suffix for DYLD_INSERT_LIBRARIES) and
 # trace_env (arguments for `env`). Nothing is traced without it.
 # shellcheck disable=SC2154,SC2034
@@ -17,20 +15,10 @@ fi
 core=/System/Library/Frameworks/AppKit.framework/Versions/C/AppKit:/System/Library/PrivateFrameworks/RemoteViewServices.framework/Versions/A/RemoteViewServices
 selection=$core:/usr/lib/libFosl_dynamic.dylib:$(paste -sd: "$SUGARPLUM_RUNTIME_PAYLOAD/images/calculator-boundary-selection.txt")
 calc=/System/Library/PrivateFrameworks/Calculate.framework/Versions/A/Calculate:/System/Library/PrivateFrameworks/OAuth.framework/Versions/A/OAuth:$selection
-# readback_setup DIR: what an app needs beside $apple_skylight in its images. It sets
-#   readback_inserts  the pixel readback library, which must come after the crash tracer, the library that lets HIToolbox read
-#                     the keyboard layout, the one that adds the volumes outside the prefix to the mounted
-#                     ones, the one that has OpenCL compile inside the app, for CoreImage, and the one that answers for what
-#                     Darling lacks when an app saves over a file
-#   readback_env      the readback library's socket, and its log in DIR
-readback_setup() {
-    readback_inserts=:/usr/lib/libsugarplum-layer-readback.dylib:/usr/lib/libsugarplum-preference-access.dylib:/usr/lib/libsugarplum-mounted-volumes.dylib:/usr/lib/libsugarplum-software-opencl.dylib:/usr/lib/libsugarplum-system-gaps.dylib
-    readback_env=("SUGARPLUM_LAYER_READBACK_SOCKET=/Volumes/SystemRoot$sock" "SUGARPLUM_LAYER_READBACK_LOG_FILE=/Volumes/SystemRoot$1/layer-readback.log")
-    if [[ ${SUGARPLUM_RUNTIME_RENDER_SERVER:-} == 1 ]]; then
-        readback_inserts=${readback_inserts#:/usr/lib/libsugarplum-layer-readback.dylib}
-        readback_env=()
-    fi
-}
+# The libraries that an app needs beside $apple_skylight in its images: the one that lets HIToolbox read the keyboard layout, the one
+# that adds the volumes outside the prefix to the mounted ones, the one that has OpenCL compile inside the app, for CoreImage, and the
+# one that answers for what Darling lacks when an app saves over a file.
+app_inserts=:/usr/lib/libsugarplum-preference-access.dylib:/usr/lib/libsugarplum-mounted-volumes.dylib:/usr/lib/libsugarplum-software-opencl.dylib:/usr/lib/libsugarplum-system-gaps.dylib
 # The library that lets an app read what the LaunchServices database knows of the system's bundles.
 db_inserts=:/usr/local/libexec/libapple-db-shim.dylib
 launch() {
@@ -39,16 +27,14 @@ launch() {
     shift 3
     local inserts=/usr/lib/libdarling_crash_trace.dylib:/usr/lib/libaqua-app-metadata-test.dylib
     trace_setup "$attempt_dir/trace" || return 1
-    readback_setup "$attempt_dir"
-    inserts+=$db_inserts$trace_inserts$readback_inserts
+    inserts+=$db_inserts$trace_inserts$app_inserts
     echo "START $name"
     timeout -k 3 300 darling shell /usr/bin/env \
-        STUB_VERBOSE=1 "SUGARPLUM_LOG=info${SUGARPLUM_RUNTIME_APP_LOG:+,$SUGARPLUM_RUNTIME_APP_LOG}" \
-        DYLD_PRINT_LIBRARIES=1 "${os_log_env[@]}" \
+        STUB_VERBOSE=1 DYLD_PRINT_LIBRARIES=1 "${os_log_env[@]}" \
         DYLD_SHARED_REGION=private "DYLD_SHARED_CACHE_DIR=/Volumes/SystemRoot$SUGARPLUM_RUNTIME_APPLE/dyld" \
         "DARLING_DYLD_CACHE_PROBE_IMAGE=$images" OBJC_DISABLE_PREOPTIMIZATION=YES \
-        "DYLD_INSERT_LIBRARIES=$inserts" ${trace_env[@]+"${trace_env[@]}"} "${readback_env[@]}" \
-        "$executable" -NSWindowHostsLayersInWindowServer NO -NSUseRemoteSavePanel NO "$@" </dev/null > "$attempt_dir/app.log" 2>&1 &
+        "DYLD_INSERT_LIBRARIES=$inserts" ${trace_env[@]+"${trace_env[@]}"} \
+        "$executable" -NSUseRemoteSavePanel NO "$@" </dev/null > "$attempt_dir/app.log" 2>&1 &
     app_pids+=("$!")
 }
 
@@ -57,11 +43,7 @@ start_desktop_client() {
     local name=$1 images=$2 extra=$3
     shift 3
     # apple_skylight_image_line reads the loaded libraries.
-    local diagnostics=(DYLD_PRINT_LIBRARIES=1) app_log=sugarplum_layer_readback=debug,sugarplum_presenter=debug
-    readback_setup "$logs/$name"
-    # Not debug for the bitmap module: it would write every frame of Dock's screen-sized window to a file.
-    if [[ $name == Dock ]]; then app_log+=,sugarplum_layer_readback::bitmap=info; fi
-    diagnostics+=("SUGARPLUM_LOG=info,${SUGARPLUM_RUNTIME_APP_LOG:-$app_log}")
+    local diagnostics=(DYLD_PRINT_LIBRARIES=1)
     if [[ $name == ControlCenter ]]; then
         diagnostics+=(STUB_VERBOSE=1)
         local zone
@@ -72,13 +54,13 @@ start_desktop_client() {
     fi
     mkdir "$logs/$name"
     trace_setup "$logs/$name/trace" || return 1
-    darling shell /usr/bin/env "${diagnostics[@]}" "${os_log_env[@]}" "${readback_env[@]}" \
+    darling shell /usr/bin/env "${diagnostics[@]}" "${os_log_env[@]}" \
         DYLD_SHARED_REGION=private "DYLD_SHARED_CACHE_DIR=/Volumes/SystemRoot$SUGARPLUM_RUNTIME_APPLE/dyld" \
         "DARLING_DYLD_CACHE_PROBE_IMAGE=$images" OBJC_DISABLE_PREOPTIMIZATION=YES \
-        "DYLD_INSERT_LIBRARIES=/usr/lib/libdarling_crash_trace.dylib:/usr/lib/libaqua-app-metadata-test.dylib$db_inserts$extra$trace_inserts$readback_inserts" \
+        "DYLD_INSERT_LIBRARIES=/usr/lib/libdarling_crash_trace.dylib:/usr/lib/libaqua-app-metadata-test.dylib$db_inserts$extra$trace_inserts$app_inserts" \
         ${trace_env[@]+"${trace_env[@]}"} \
         "DARLING_DSMOS_KEY=$dsmos_key" "/System/Library/CoreServices/$name.app/Contents/MacOS/$name" \
-        -NSWindowHostsLayersInWindowServer NO -NSUseRemoteSavePanel NO -ApplePersistenceIgnoreState YES "$@" \
+        -NSUseRemoteSavePanel NO -ApplePersistenceIgnoreState YES "$@" \
         </dev/null > "$logs/$name/app.log" 2>&1 &
     echo "$!" > "$logs/$name/host.pid"
 }

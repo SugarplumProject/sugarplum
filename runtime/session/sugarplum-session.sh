@@ -3,11 +3,11 @@
 # Runs as the user inside the logind session SDDM created, and needs no environment. First it gets the user's prefix ready
 # (prepare.sh), which takes a while at the first login. If that fails, there is no session. Then it starts the
 # sugarplum-windowserver DRM compositor on that session's seat (LIBSEAT_BACKEND=logind) in the foreground and ends when
-# the compositor exits, which returns SDDM to the greeter. Ctrl+Alt+Backspace in the compositor exits it.
+# the compositor exits, which returns SDDM to the greeter. Ctrl+Alt+Backspace in the compositor exits it. It also exits, with the
+# status 4, when the render server stops. This ends with the compositor's status, after the same cleanup. At a logout the compositor
+# exits first, with 0, and only then does this stop Darling with the render server.
 # paths.sh says where everything is ($state below is its SUGARPLUM_RUNTIME_STATE).
 # If the file $state/session/os-log-debug exists, the Mac apps have debug-level os_log (SUGARPLUM_RUNTIME_OS_LOG_DEBUG=1).
-# If the file $state/session/render-server exists, the render server draws the windows of the apps that are started from the Dock, and
-# not the readback library in them (SUGARPLUM_RUNTIME_RENDER_SERVER=1). Only a test run writes it, and removes it at its end.
 # The apps' keyboard layout is that of the file $state/session/keyboard-layout, which a test run writes and
 # removes at its end, else SUGARPLUM_RUNTIME_KEYBOARD_LAYOUT, else XKB_DEFAULT_LAYOUT with XKB_DEFAULT_VARIANT, else us.
 # The desktop clients install the Mach relay and the render server in the prefix. Both are removed again after Darling has shut down.
@@ -52,7 +52,6 @@ sock=$session/windowserver.sock
 pidfile=$session/windowserver.pid
 mkdir -p "$state/logs" "$session" || exit 1
 if [[ -e $session/os-log-debug ]]; then export SUGARPLUM_RUNTIME_OS_LOG_DEBUG=1; else unset SUGARPLUM_RUNTIME_OS_LOG_DEBUG; fi
-if [[ -e $session/render-server ]]; then export SUGARPLUM_RUNTIME_RENDER_SERVER=1; else unset SUGARPLUM_RUNTIME_RENDER_SERVER; fi
 logdir=$(mktemp -d "$state/logs/session-$(date +%Y%m%d-%H%M%S).XXXXXX") || exit 1
 log=$logdir/session.log
 slog() { printf '%s %s\n' "$(date '+%Y-%m-%d %H:%M:%S')" "$*" >> "$log"; }
@@ -172,6 +171,12 @@ slog "windowserver exited status=$rc"
 if [[ -n $killer ]]; then
     kill "$killer" 2>/dev/null || true
     wait "$killer" 2>/dev/null || true
+    # When every process of the session gets the signal at once, the render server can stop before the compositor has read its own
+    # signal. The session was ending already, so that is no failure.
+    if [[ $rc == 4 ]]; then
+        slog 'the render server stopped while the session was being ended'
+        rc=0
+    fi
 fi
 trap '' TERM HUP INT
 kill -TERM "$desktop" 2>/dev/null || true

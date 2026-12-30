@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # VM side: launch an app into the running sugarplum SDDM session (sugarplum-session.sh). Usage:
 #   sugarplum-vm-session-app.sh calculator
-# It uses what is installed, and the places of the user's session (runtime/paths.sh): it writes app.log/layer-readback.log into
+# It uses what is installed, and the places of the user's session (runtime/paths.sh): it writes app.log into
 # session/current/<app>/ there. Once the desktop is there it saves the window list
 # aw-desktop.json, starts the app on Apple's own SkyLight and leaves it running, waits (bounded, host-thermal-aware like the
 # native runner) for its full window and prints machine-readable lines:
@@ -58,7 +58,6 @@ attempt_dir=$logs/$app
 mkdir -p "$attempt_dir"
 first_line=$(( $(wc -l < "$ws") + 1 ))
 app_pids=()
-SUGARPLUM_RUNTIME_APP_LOG=${SUGARPLUM_HARNESS_APP_LOG:-sugarplum_layer_readback=debug,sugarplum_presenter=debug}
 launch "$app" "$executable" "$images" -ApplePersistenceIgnoreState YES
 host_pid=${app_pids[0]}
 

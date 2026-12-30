@@ -89,7 +89,7 @@ test-linux: (build-windowserver "--test")
 build-darling *args:
     bash scripts/cross-build-darling.sh --prefix /opt/sugarplum/current "$@"
 
-# Build and check the overlay libraries, the readback library, the Mach relay and the test programs on macOS (the builds that need no Apple files)
+# Build and check the overlay libraries, the Mach relay, the render server and the test programs on macOS (the builds that need no Apple files)
 build-overlays: (_checked-out "rust" "compat")
     bash compat/build-overlays.sh dist/overlays
     bash compat/shims/build-finder-compat.sh dist/overlays

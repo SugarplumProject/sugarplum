@@ -25,4 +25,4 @@ vm_run_locked 'set -e
 cd ~/sugarplum-work
 bash stage/sugarplum-vm-install.sh
 cd /opt/sugarplum/payload
-sha256sum bin/* overlays/usr/lib/libsugarplum-layer-readback.dylib'
+sha256sum bin/*'

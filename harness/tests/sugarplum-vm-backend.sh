@@ -8,6 +8,10 @@
 #   aqua_backend_enter PIDFILE        drm: switch to the spare VT (starts the watchdog); winit: nothing
 #   aqua_backend_exec BIN ARGS...     run the compositor; use as `ENV=... aqua_backend_exec ... > log 2>&1 &`,
 #                                     the function execs inside the background subshell so $! is the compositor PID
+#   aqua_compositor_ran PID WSLOG     for the start of a runner's cleanup, before it stops anything: fails if the compositor is gone
+#                                     already, and prints `COMPOSITOR_DIED status=N: why`. It ends by itself, with the status 4, when
+#                                     the render server stops. The shutdown of Darling stops that too, so later on it says
+#                                     nothing. An empty PID is right for a run that has not started it, or that ended it on purpose
 #   aqua_backend_restore              drm: aqua_vt_restore (stop the compositor, back to KDE's VT); winit: nothing
 #   aqua_backend_maximize             winit: KDE Window Maximize; drm: skipped
 #   aqua_snap SOCKET RELPATH [LIMIT]  write $logs/RELPATH.png (winit: Spectacle, which has the host window's title bar and
@@ -63,6 +67,17 @@ aqua_backend_exec() {
             --backend drm --screenshot-dir "$logs"
     fi
     exec "$@"
+}
+
+aqua_compositor_ran() {
+    local state status=0 why="see ${2##*/}"
+    [[ -n $1 ]] || return 0
+    state=$(ps -o stat= -p "$1" 2>/dev/null) || state=
+    if [[ -n $state && $state != Z* ]]; then return 0; fi
+    wait "$1" 2>/dev/null || status=$?
+    if grep -q 'the render server stopped: ending the session' "$2" 2>/dev/null; then why='the render server stopped (see render-server-launchd.log)'; fi
+    echo "COMPOSITOR_DIED status=$status: $why"
+    return 1
 }
 
 aqua_backend_restore() {

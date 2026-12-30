@@ -42,15 +42,10 @@ menu_launch() {
 }
 
 # The caller sets folder_y, the top of Finder's folder window, if that is not where it is without a Dock.
-# With calculator_by_render_server=1 the render server draws Calculator's window, whose digits have slightly different edges then.
-# Only the 5 of `calculator` at 2x has a reference for that. The menu bar is the same.
+# What an app draws has references at 2x only. The colors depend on the display profile the server gives out (#112).
 check_menu_frame() { # LABEL [IMAGE]: what $logs/IMAGE.png, or $logs/LABEL.png, must show
     local label=$1 image=${2:-$1} folder_y=${folder_y:-110}
-    local -a bar five=(39de72cb907931806afabd46e3c2063c41f030ce6ec9f1889cd3b256a57a8acb
-        1daa6906045eedd961cfc59687f4189661127c3e05049647a3f2859ff4a6794f)
-    if [[ ${calculator_by_render_server:-} == 1 ]]; then
-        five=(no-reference-at-1x 97e4bb799a8224b52986a270f875e44279744b3adc19f504b95b7b430db1622f)
-    fi
+    local -a bar
     case $label in
         calculator*|scientific|basic|closed|restored) bar=(a24cca8cc0f24dd8f310eeb22ea098424188994c3d3d2f664f273f21efa032b3
             cdb61856d3e6ce19e54d9ac91847681fc12adc9abea86446db6884acbc3a6f4b) ;;
@@ -61,32 +56,38 @@ check_menu_frame() { # LABEL [IMAGE]: what $logs/IMAGE.png, or $logs/LABEL.png, 
     esac
     check_region "$image" 360x24+0+0 "${bar[@]}" || return 1
     case $label in
-        calculator|calculator-relaunch|basic) check_region "$image" "$display_region" "${five[@]}" ;;
+        calculator|calculator-relaunch) check_region "$image" "$display_region" \
+            no-reference-at-1x \
+            97e4bb799a8224b52986a270f875e44279744b3adc19f504b95b7b430db1622f ;;
+        # The same 5 after the scientific keypad. Some of its edges differ by one step of brightness.
+        basic) check_region "$image" "$display_region" \
+            no-reference-at-1x \
+            ba94d13dec80f0036eb9d6c21e714ee4199fcabe9e894b4e785064adae3bdd5d ;;
         calculator-return|closed) check_region "$image" "$display_region" \
-            909ee78833cc5d9ecc831af893e2e5526d587a7b44797257aa0355cbe5864544 \
-            224325581a621d4a349b6941a58c96b3d683ff832c154dc7ce62b2e9e6a9e268 ;;
+            no-reference-at-1x \
+            317aea026486f7999fb6604647edb82574164f4d17c9777aace3dcaf51fadd06 ;;
         finder|icons) check_region "$image" "190x25+351+$((folder_y + 130))" \
-            7c9521aea83639e7064ae5cce48a3ba9578feb3d04849e987a3b965337d6c463 \
-            9fbf1690e6cea0d4a98bf69cd84c1289b3c55722385a21c23458a6159835bbac ;;
+            no-reference-at-1x \
+            1b3db7ae0b5bd7b9fd103296aa65c1771b8c80dae87da051c374cca5b6545f10 ;;
         finder-return) check_region "$image" "190x25+351+$((folder_y + 130))" \
-            931277774deb9911b584562bcdcbe8a7a35b5d007e34e46a4049db2be5730e15 \
-            713d0f70c13b5f467a6dfbaa71c0f354f13027b91196d3407872bbb892b66db5 ;;
+            no-reference-at-1x \
+            c0e64ce2ba0544e02235a131b0a6623e81bc2b95f06ab478acb908b10ea54e79 ;;
         scientific) check_region "$image" 320x180+180+170 \
-            479c34104567762bc20858f96629902bbacabc143b95bf9d746259387c2c7179 \
-            dbb6e2c58f27d5fc95c3ca72ed8fff06f68d29115e71336adb9739aeac0b088b ;;
+            no-reference-at-1x \
+            16336b37bfcadd24f65dcb5bf1553093712bf5d18b64be7860b6d00a526ef46d ;;
         # Compare all three names and the selection, excluding IconServices thumbnails.
         list) check_region "$image" "150x65+375+$((folder_y + 84))" \
-            15a23650b935a9c60f1aa74fa96308801742dc8a19a5c90f56241d00d75e2e51 \
-            71bf333bd11cd560cc9f736e2d2737d32ffb22867a425e604b5341550680697d ;;
+            no-reference-at-1x \
+            c272baffc1660b56bb4b02509c425d3466cc5ee26c109b87aa7b6580c14b5200 ;;
         undone) check_region "$image" 22x20+126+140 \
             3b7b6b175c20904b13e753a8bd76ca1e4e404b9dca127250be5085cc0c15fcea \
             620cb83b4f6e9c091d08b6965c8cbb5ebc479877ae68831297036a400728f1ad ;;
         restored) check_region "$image" "$display_region" \
-            48b8878162f5d86a972d25b9992c49199930f215056f3d087c50e11417e1ecd0 \
-            d6adaf83b8e5764c15c0d8f9cd2b7c5c2cf16e36fc57f0b58a2fab755e25df76 ;;
-        textedit) check_region "$image" 26x20+122+140 \
-            b35b1779958fc8a84c75f88b241611b3b8f713126655fdaca1a26c32216aae11 \
-            7ae3fecc3b0def2d14a568a68237d94e28e34d4a3fa0611272c6e850226baf86 ;;
+            no-reference-at-1x \
+            401a2f6ef62250bb59f59fe7b39734569696a8d5fca72e178dbb7ea01261236c ;;
+        textedit) check_text "$image" 26x20+122+140 \
+            no-reference-at-1x \
+            089add3c97eba57d60debc0395cfa285727025ae31c86e3f4c983371690015e3 ;;
     esac
 }
 

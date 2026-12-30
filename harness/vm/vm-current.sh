@@ -89,7 +89,7 @@ vm_build_table() {
         echo "windowserver|sugarplum/windowserver-build:debian13|dist/windowserver/sugarplum-windowserver|$rust|scripts/in-submodule.sh rust scripts/build-windowserver.sh \"\$PWD/dist/windowserver\""
     fi
     cat <<EOF
-mach-o|mac|dist/mach-o/libsugarplum-layer-readback.dylib dist/mach-o/sugarplum-mach-relay dist/mach-o/sugarplum-render-server|$rust|scripts/in-submodule.sh rust scripts/build-mach-o.sh "\$PWD/dist/mach-o"
+mach-o|mac|dist/mach-o/sugarplum-mach-relay dist/mach-o/sugarplum-render-server|$rust|scripts/in-submodule.sh rust scripts/build-mach-o.sh "\$PWD/dist/mach-o"
 overlays|mac|dist/overlays/System dist/overlays/usr|compat/src compat/build-lib.sh compat/build-overlays.sh|compat/build-overlays.sh dist/overlays
 finder|mac|dist/overlays/finder|compat/src compat/build-lib.sh compat/shims/build-finder-compat.sh|compat/shims/build-finder-compat.sh dist/overlays
 apple-daemons|none|dist/apple-daemons|harness/tools/apple-daemons.sh harness/tools/launchservicesd-root.sh media/lsd-probe/out media/icons/out|harness/tools/apple-daemons.sh dist/apple-daemons
@@ -212,7 +212,6 @@ vm_file_table() {
     for f in $(find $o/System $o/usr -type f ! -name .DS_Store | LC_ALL=C sort); do
         echo "$f|$payload/overlays/${f#"$o"/}|$(vm_file_mode "$f")"
     done
-    echo "dist/mach-o/libsugarplum-layer-readback.dylib|$payload/overlays/usr/lib/libsugarplum-layer-readback.dylib|755"
     echo "$o/finder/libsystem_eligibility.dylib|$payload/finder-overlay/libsystem_eligibility.dylib|755"
     for f in sugarplum-mach-relay sugarplum-render-server; do echo "dist/mach-o/$f|$payload/bin/$f|755"; done
     for f in dist/dyld-cache-probe dist/libdyld-cache-probe.dylib; do echo "$f|$payload/darling/${f##*/}|755"; done

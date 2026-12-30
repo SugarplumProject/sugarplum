@@ -71,7 +71,7 @@ touch -t 202001010000 "$work/logs/dock-20200101-000000.aaaaaa"
 file logs/session-20200101-000000.eeeeee/session.log
 file logs/session-20990101-000000.ffffff/session.log
 mkdir -p "$tmp/tmp/sugarplum/logs"
-echo x >"$tmp/tmp/sugarplum/logs/layer-readback-1.log"
+echo x >"$tmp/tmp/sugarplum/logs/mach-relay.log"
 
 bash "$here/sugarplum-vm-gc.sh" >/dev/null
 kept logs/dock-20200101-000000.aaaaaa prefix-apple-lsd stage/darling.tar.zst
@@ -105,5 +105,5 @@ gone prefix-finder/var/log/system.log
 kept prefix-finder prefix-finder.set-aside/0123456789abcdef/usr/lib/libmine.dylib prefix-finder.set-aside-2/0123456789abcdef/usr/lib/libmine.dylib \
     prefix-finder.before-images/var/log/system.log $prefix.set-aside/0123456789abcdef/usr/lib/libmine.dylib $prefix.before-images/var/log/system.log
 kept $state/logs/session-20200101-000000.aaaaaa $state/logs/session-20200103-000000.cccccc $prefix/Users/me/Documents/system.log
-[[ ! -e $tmp/tmp/sugarplum/logs/layer-readback-1.log ]] || fail 'kept a log in /tmp'
+[[ ! -e $tmp/tmp/sugarplum/logs/mach-relay.log ]] || fail 'kept a log in /tmp'
 echo 'sugarplum-vm-gc: OK'

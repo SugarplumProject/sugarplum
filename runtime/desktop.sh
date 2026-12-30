@@ -2,8 +2,7 @@
 # The clients of the desktop session: desktop.sh LOGDIR SOCKET COMPOSITOR_PID KEYBOARD_LAYOUT. The launcher stops this supervisor
 # before shutting down Darling, and then removes the Mach relay and the render server that are installed here. Dock, Finder, and
 # Calculator, which RunningBoard starts, are on Apple's own SkyLight.
-# The render server runs in every session, but the apps draw their windows themselves (apps.sh), so it has nothing to draw. With
-# SUGARPLUM_RUNTIME_RENDER_SERVER=1 it draws those of the apps that RunningBoard starts, and never those of Dock and Finder.
+# The render server draws the windows of all of them. A relay or a render server that does not start ends the session.
 # shellcheck disable=SC2154 # selection comes from apps.sh
 set -Eeuo pipefail
 # shellcheck source=runtime/paths.sh
@@ -28,9 +27,6 @@ source "${BASH_SOURCE[0]%/*}/relay.sh"
 source "${BASH_SOURCE[0]%/*}/render-server.sh"
 # shellcheck source=runtime/dock-setup.sh
 source "${BASH_SOURCE[0]%/*}/dock-setup.sh"
-# It counted for what RunningBoard starts, which is written now. Dock and Finder keep the readback library.
-render_server_needed=${SUGARPLUM_RUNTIME_RENDER_SERVER:-}
-unset SUGARPLUM_RUNTIME_RENDER_SERVER
 # The apps' layout, the relay and the render server. launchd loads the two jobs as Darling boots, and they connect to the compositor
 # then.
 apple_skylight_keyboard_layout "$keyboard_layout"
@@ -43,11 +39,7 @@ timeout -k 2 10 darling shell sw_vers </dev/null | tee "$logs/version.log"
 grep -Eq '^BuildVersion:[[:space:]]+20G1443$' "$logs/version.log"
 # `false` and not `exit`, for the ERR trap to end the session.
 relay_wait "$logs/mach-relay.log" || { echo 'the Mach relay did not start (see relay-launchd.log): ending the session' >&2; false; }
-# Nothing needs the render server unless it is to draw apps, so without it the session goes on, for now (#255).
-if ! render_server_wait "$logs/render-server.log"; then
-    echo 'the render server did not start (see render-server-launchd.log)' >&2
-    [[ $render_server_needed != 1 ]] || { echo 'the apps from the Dock need it: ending the session' >&2; false; }
-fi
+render_server_wait "$logs/render-server.log" || { echo 'the render server did not start (see render-server-launchd.log): ending the session' >&2; false; }
 
 finder_images="$selection:$(paste -sd: "$images/finder-images.txt")"
 start_desktop_client Dock "$finder_images:$(paste -sd: "$images/dock-images.txt"):$apple_skylight" \
