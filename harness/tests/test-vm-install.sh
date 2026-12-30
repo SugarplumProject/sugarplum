@@ -1,7 +1,9 @@
 #!/usr/bin/env bash
 # Offline tests (no VM, no Darling, no root) of the harness's way to an installed Sugarplum, with the real install.sh and image.py on
 # made-up files (image-inputs.sh) and a fake darling:
-#  1. sugarplum-vm-install.sh installs what is staged, and shuts down only the Darlings that runners left in the harness's prefixes;
+#  1. sugarplum-vm-install.sh installs what is staged, and shuts down only the Darlings that runners left in the harness's prefixes. Its
+#     `update` and `package` have `sugarplum update` do it, and install.sh first where Apple's files or the key are missing or
+#     not the staged ones;
 #  2. sugarplum-vm-runtime.sh gives a runner what is installed, and a prefix that is ready;
 #  3. sugarplum-vm-image-update.sh passes, notices a change in the image that was in use, and always leaves the first image in use.
 # Needs Bash 5, zstd and GNU tar.
@@ -20,8 +22,8 @@ export HOME=$tmp/home TMPDIR=$tmp FAKE=$tmp/fake proc=$tmp/root/proc
 mkdir -p "$root/proc" "$stage" "$work/secrets" "$tmp/bin" "$tmp/stand-ins" "$FAKE"
 
 # --- what is staged -------------------------------------------------------------------------------------------------
-# The scripts name /opt/sugarplum, which is below $root here. In an archive of Darling it stays as it is.
-for f in "$here"/sugarplum-vm-*; do sed "s|/opt/sugarplum|$opt|g" "$f" > "$stage/${f##*/}"; done
+# The scripts name /opt/sugarplum and two other folders, which are below $root here. In an archive of Darling it stays as it is.
+for f in "$here"/sugarplum-vm-*; do sed "s|/opt/sugarplum|$opt|g; s|/etc/sugarplum|$root&|g; s|/usr/lib/sugarplum|$root&|g" "$f" > "$stage/${f##*/}"; done
 # shellcheck source=harness/tests/image-inputs.sh
 source "$here/image-inputs.sh"
 make_payload "$stage/payload"
@@ -50,8 +52,9 @@ echo "\$*" >> "\$FAKE/sudo"
 shift
 case \$* in
     -v | 'rm -f /'*) exit 0 ;;
+    env\ *\ apt-get\ * | sugarplum\ *) exec "\$@" ;;
     # Reading an image that is not in use.
-    python3* | find*) exec "\$@" ;;
+    python3* | find* | cmp*) exec "\$@" ;;
     # The installer looks for a process of /opt/sugarplum in \$root/proc.
     readlink*) "\$@" | sed "s|^/opt/sugarplum|$opt|"; exit ;;
     *install.sh\ install*)
@@ -60,6 +63,21 @@ case \$* in
         if [[ "\$*" != *"--payload $stage/payload "* && -e \$FAKE/after-install ]]; then source "\$FAKE/after-install"; fi ;;
     *) exec "\$@" --root "$root" ;;
 esac
+SH
+# apt-get: a package here is a folder with the payload, which is the last argument. And the command of the package, which leaves
+# Apple's files and the key as they are.
+printf '#!/bin/sh\necho "$DEBIAN_FRONTEND $*" >> "$FAKE/apt"\nfor last; do :; done\nmkdir -p "%s"\nrm -rf "%s/payload"\ncp -R "$last" "%s/payload"\n' \
+    "$root/usr/lib/sugarplum"{,,} > "$tmp/bin/apt-get"
+cat > "$tmp/bin/sugarplum" <<SH
+#!$BASH
+echo "\$*" >> "\$FAKE/sugarplum"
+case "\$1 \${2:-}" in
+    'update --from') source=\$3 how=--development ;;
+    'update ') source=$root/usr/lib/sugarplum/payload how= ;;
+    *) exit 2 ;;
+esac
+if [[ ! -s \$source/runtime/install.sh || ! -s $root/etc/sugarplum/dsmos-key ]]; then echo 'Run sugarplum setup' >&2; exit 1; fi
+exec bash "\$source/runtime/install.sh" install --payload "\$source" \$how --root "$root"
 SH
 # The Darlings that run are the folders of numbers in $FAKE/running.
 printf '#!/bin/sh\n[ "$1" = -x ] && [ "$2" = darlingserver ] && ls "$FAKE/running" 2>/dev/null\n' > "$tmp/bin/pgrep"
@@ -104,6 +122,7 @@ run bash "$stage/sugarplum-vm-install.sh"
 ((status == 0)) || fail "the installation: status $status"
 first=$(readlink -f "$opt/current")
 [[ ${first##*/} == "$(< "$opt/payload/image-id")" && -s $opt/apple/20G1443/apps/TextEdit.app/Contents/MacOS/TextEdit && -s $opt/apple/20G1443/ui.sig ]] || fail 'what is installed'
+[[ $(< "$opt/payload/development") == "$stage/payload" ]] || fail 'the installed files do not say where they are from'
 run bash "$stage/sugarplum-vm-install.sh"
 ((status == 0)) && ! said 'installed ' && [[ $(readlink -f "$opt/current") == "$first" && ! -L $work/media/ui/ui ]] || fail "the same again: status $status"
 
@@ -137,6 +156,75 @@ done
 cp "$tmp/library" "$library"
 run bash "$stage/sugarplum-vm-install.sh"
 ((status == 0)) || fail "the installation after a refused one: status $status"
+
+# As a user gets it: with the command of the package.
+as_user() { # ARGUMENT...
+    : > "$FAKE/sugarplum"
+    : > "$FAKE/sudo"
+    run bash "$stage/sugarplum-vm-install.sh" "$@"
+    ran=$(xargs < "$FAKE/sugarplum")
+}
+directly() { grep -q 'install.sh install' "$FAKE/sudo"; }
+origin() { cat "$opt/payload/development" 2>/dev/null || echo package; }
+runs 13 "$program" "$work/prefix-finder"
+as_user update "$stage/payload"
+((status == 0)) && [[ $ran == "update --from $stage/payload" && $(origin) == "$stage/payload" && ! -e $FAKE/running/13 ]] && ! directly && ! said 'installed ' || fail "an update to what is installed: status $status, $ran"
+# Of the same version, the command only takes the note away. Another version is another payload.
+deb=$tmp/package_1.0_amd64.deb
+cp -R "$stage/payload" "$deb"
+as_user package "$deb"
+((status == 0)) && [[ $ran == update && $(origin) == package && $(readlink -f "$opt/current") == "$first" ]] && ! directly || fail "a package of the same version: status $status, $ran"
+[[ $(< "$FAKE/apt") == "noninteractive install -y --no-install-recommends --reinstall --allow-downgrades $deb" ]] || fail "apt-get: $(< "$FAKE/apt")"
+echo newer >> "$deb/bin/sugarplum-windowserver"
+as_user package "$deb"
+((status == 0)) && cmp -s "$deb/bin/sugarplum-windowserver" "$opt/payload/bin/sugarplum-windowserver" && [[ $(origin) == package ]] || fail "another package: status $status"
+as_user update "$stage/payload"
+((status == 0)) && cmp -s "$stage/payload/bin/sugarplum-windowserver" "$opt/payload/bin/sugarplum-windowserver" && [[ $(origin) == "$stage/payload" ]] && ! directly || fail "an update after a package: status $status"
+# Neither of the two would bring what is staged of Apple's, or the key.
+changed() { # WHAT FILE: after that the other one is staged again
+    cp "$2" "$tmp/kept"
+    case $1 in
+        'the key') sed 's/^Kq7/Kq8/' "$tmp/kept" > "$2" ;;
+        *) echo "; $1" >> "$2" ;;
+    esac
+    if [[ $2 == */bootstrap/ui/* ]]; then sign_trees "$stage/bootstrap"; fi
+    as_user update "$stage/payload"
+    ((status == 0)) && said 'the staged key are not the installed ones' && directly && [[ $(origin) == "$stage/payload" ]] && cmp -s "$2" "$3" || fail "$1 is another: status $status"
+    if grep -qE 'Kq[78]' "$tmp/out" "$FAKE/sudo"; then fail "$1 is another: the key is in the output or in an argument"; fi
+    as_user update "$stage/payload"
+    ((status == 0)) && ! directly && ! said 'installed ' || fail "$1 is another, and the same again: status $status"
+    cp "$tmp/kept" "$2"
+    if [[ $2 == */bootstrap/ui/* ]]; then sign_trees "$stage/bootstrap"; fi
+    as_user package "$deb"
+    ((status == 0)) && directly && [[ $ran == update && $(origin) == package ]] && cmp -s "$2" "$3" || fail "$1 is the one before: status $status"
+}
+installed_apple=$opt/apple/20G1443
+changed 'the key' "$work/secrets/dsmos-key" "$root/etc/sugarplum/dsmos-key"
+changed 'a daemon' "$work/media/daemons/system.sb" "$installed_apple/daemons/system.sb"
+layout='System/Library/Keyboard Layouts/German.keylayout'
+changed 'a tree with a signature' "$stage/bootstrap/ui/$layout" "$installed_apple/ui/$layout"
+program=Contents/MacOS/TextEdit
+changed 'an app' "$stage/textedit/TextEdit.app/$program" "$installed_apple/apps/TextEdit.app/$program"
+# A cache of the wrong size is none that install.sh takes, so this only shows that it is looked at.
+truncate -s +1 "$cache"
+as_user update "$stage/payload"
+directly || fail 'another cache is not noticed'
+truncate -s -1 "$cache"
+# The command alone would send somebody to a setup.
+as_user uninstall
+((status == 0)) && [[ ! -e $opt/payload ]] || fail "uninstall: status $status"
+as_user update "$stage/payload"
+((status == 0)) && said "install.sh installs everything first" && directly && [[ $ran == "update --from $stage/payload" && $(origin) == "$stage/payload" ]] || fail "an update of nothing: status $status, $ran"
+mv "$root/etc/sugarplum/dsmos-key" "$tmp/installed-key"
+as_user package "$deb"
+((status == 0)) && said "install.sh installs everything first" && [[ $ran == update && $(origin) == package && -s $root/etc/sugarplum/dsmos-key ]] || fail "a package without an installed key: status $status, $ran"
+for arguments in update 'update payload' package "package $deb more" 'one two'; do
+    # shellcheck disable=SC2086 # several
+    as_user $arguments
+    ((status == 2)) && said Usage && [[ ! -s $FAKE/sudo ]] || fail "the arguments '$arguments': status $status"
+done
+run bash "$stage/sugarplum-vm-install.sh"
+((status == 0)) || fail "the installation after a package: status $status"
 
 # --- 2. what a runner gets ------------------------------------------------------------------------------------------
 runner() { # COMMANDS
