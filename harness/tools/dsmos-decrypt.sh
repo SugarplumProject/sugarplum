@@ -7,7 +7,7 @@
 # media/ directory because it is Apple code. --self-test decrypts the Finder and checks its entry prologue.
 set -euo pipefail
 root=$(cd "$(dirname "$0")/../.." && pwd)
-finder=$root/media/20G1443/root/System/Library/CoreServices/Finder.app/Contents/MacOS/Finder
+finder=$root/media/20G1443/core/Finder.app/Contents/MacOS/Finder
 finder_sha=5d7d0db44dbe733892220377c67e7417ba4b918abde4d347433a0f24badd1e82
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT

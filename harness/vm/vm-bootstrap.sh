@@ -5,7 +5,7 @@
 #     --check        change nothing: print "ok" or "would: ..." per step and exit 1 if any step is pending
 #     --prefixes     also install everything, as just deploy does, and get the VM user's prefix ready now instead of at the first
 #                    login
-#     --installer P  Big Sur installer (see harness/tools/ota-source.sh; default SUGARPLUM_HARNESS_INSTALLER, then InstallAssistant.pkg)
+#     --installer P  Big Sur installer (see harness/tools/media.sh; default SUGARPLUM_HARNESS_INSTALLER, then InstallAssistant.pkg)
 #     --rebuild      rebuild the Mac-side builds even when they are current
 # After the first step it has the VM for itself (vm-lock.sh) until it ends, also during the steps that only work on the Mac (media,
 # builds). --check takes no lock.
@@ -14,8 +14,7 @@
 # rename. A second run on a finished VM only checks. An interrupted run resumes at the first unfinished step.
 # Steps: vm, packages, seatd, autologin, media, builds, files, inputs, prefixes. builds and files are what every
 # `just vm-test` does too (vm-current.sh). Darling is in the system image, which the first `just vm-test` or `just deploy` makes on the
-# VM: only the packages that it needs are installed here. Mac side needs ipsw, xar, hdiutil, clang,
-# python3, Docker (OrbStack) for the compositor and dyld probe, and `DARLING_DSMOS_KEY` in .env. The VM login must have sudo
+# VM: only the packages that it needs are installed here. Mac side needs clang, python3, Docker (OrbStack) for the compositor and dyld probe, and `DARLING_DSMOS_KEY` in .env. The VM login must have sudo
 # (the password is written to a generated askpass script on the VM). The flow is documented in harness/README.md ("Clean VM setup").
 # shellcheck disable=SC2016 # remote commands are single-quoted on purpose: the VM shell expands them
 set -Eeuo pipefail
@@ -54,22 +53,16 @@ cache_uuid=189a6052c4843fd580ef60e6747735c8
 # What our Darling needs is listed in the script that sets up a machine to build and run it.
 eval "$(sed -n '/^DEPS=(/,/^)/p' "$root/scripts/bootstrap-debian13.sh")"
 vm_packages=("${DEPS[@]:?scripts/bootstrap-debian13.sh has no list of packages}" seatd gdb python3 imagemagick x11-apps rsync)
-scratch=
 
 ok() { printf '  ok: %s\n' "$*"; }
 need() { printf '  would: %s\n' "$*"; missing=1; }
-cleanup() { if [[ -n $scratch ]]; then rm -rf "$scratch"; fi; vm_unlock; }
-trap cleanup EXIT
+trap vm_unlock EXIT
 trap 'exit 130' INT
 trap 'exit 143' TERM
 
-# Temporary files live in dist/.vm-bootstrap.* and are removed on exit.
-mkdir -p "$root/dist"
-scratch=$(mktemp -d "$root/dist/.vm-bootstrap.XXXXXX")
-
 # ---------------------------------------------------------------- vm
 check_vm() {
-    vm_check_darling
+    check_darling
     vmx true || die "cannot reach the $VM_NAME VM with harness/vm/vm-ssh.sh (127.0.0.1:$VM_PORT); is it running (harness/vm/vm-up.sh)?"
     ok "VM reachable: $(vmx 'echo "$(id -un)@$(hostname) $(. /etc/os-release; echo "$PRETTY_NAME") $(uname -m)"')"
 }
@@ -110,20 +103,18 @@ do_seatd() {
 # ---------------------------------------------------------------- media
 check_media() {
     missing=0
-    local line
-    while IFS= read -r line; do
-        case $line in *ok) ok "$line" ;; *) need "extract $line" ;; esac
-    done < <("$root/harness/tools/extract-bootstrap-media.sh" --check || true)
+    local state
+    if state=$(media_state); then ok "$state"; else need "extract Apple's files: $state"; fi
     return "$missing"
 }
-do_media() { "$root/harness/tools/extract-bootstrap-media.sh" ${installer:+"$installer"} 9>&-; }
+do_media() { "$root/harness/tools/media.sh" extract ${installer:+"$installer"} 9>&-; }
 
 # ---------------------------------------------------------------- builds
 check_builds() {
     missing=0
     local name reason
-    for name in $(vm_build_names); do
-        reason=$(vm_build_state "$name")
+    for name in $(build_names); do
+        reason=$(build_state "$name")
         if ((rebuild)); then reason=--rebuild; fi
         if [[ -n $reason ]]; then need "build $name ($reason)"; else ok "$name is built and current"; fi
     done
@@ -132,7 +123,7 @@ check_builds() {
 do_builds() {
     if ((rebuild)); then rm -rf target/vm-builds; fi
     rebuild=0
-    vm_build_all
+    build_all
 }
 
 # ---------------------------------------------------------------- autologin
@@ -158,8 +149,9 @@ do_autologin() {
 check_files() {
     missing=0
     local name dest differ
-    for name in $(vm_build_names); do
-        if [[ -n $(vm_build_state "$name") ]]; then need 'stage the files after the builds step'; return 1; fi
+    if ! media_state > /dev/null; then need 'stage the files after the media step'; return 1; fi
+    for name in $(build_names); do
+        if [[ -n $(build_state "$name") ]]; then need 'stage the files after the builds step'; return 1; fi
     done
     mkdir -p target/vm-stage
     vm_manifest target/vm-stage/manifest.sha256
@@ -172,22 +164,15 @@ do_files() { vm_stage_files; }
 
 # ---------------------------------------------------------------- inputs: Big Sur trees, cache, key
 # Trees: "name|source directory|VM destination". The system image is made from them (runtime/image.manifest).
-prepare_trees() {
-    if [[ -d $scratch/trees ]]; then return 0; fi
-    local core=media/$build/root/System/Library/CoreServices
-    mkdir -p "$scratch/trees/core"
-    clone "$core/Finder.app" "$core/Dock.app" "$scratch/trees/core/"
-    prepare_opencl "media/$build/opencl/${build}__MacOS" "$scratch/trees/opencl"
-}
-tree_table() { # call prepare_trees first
-    local w=sugarplum-work
+tree_table() {
+    local w=sugarplum-work media=$root/media/$build
     cat <<EOF
-ui|$root/media/$build/ui-resources/${build}__MacOS|$w/stage/bootstrap/ui
-opencl|$scratch/trees/opencl|$w/stage/bootstrap/opencl
-core|$scratch/trees/core|$w/stage/bootstrap/core
-finder-icons|$root/media/$build/finder-icons/${build}__MacOS|$w/stage/bootstrap/finder-icons
-calculator|$root/media/$build/root/System/Applications/Calculator.app|$w/stage/media/$build/root/System/Applications/Calculator.app
-textedit|$root/media/$build/root/System/Applications/TextEdit.app|$w/stage/textedit/TextEdit.app
+ui|$media/ui|$w/stage/bootstrap/ui
+opencl|$media/opencl|$w/stage/bootstrap/opencl
+core|$media/core|$w/stage/bootstrap/core
+finder-icons|$media/finder-icons|$w/stage/bootstrap/finder-icons
+calculator|$media/apps/Calculator.app|$w/stage/media/$build/root/System/Applications/Calculator.app
+textedit|$media/apps/TextEdit.app|$w/stage/textedit/TextEdit.app
 EOF
 }
 
@@ -200,14 +185,10 @@ dsmos_key_sha() {
     printf %s "$key" | shasum -a 256 | cut -d' ' -f1
 }
 
-inputs_ready() { # the media step produced everything the inputs step stages
-    [[ -d media/$build/finder-icons/${build}__MacOS && -d media/$build/ui-resources/${build}__MacOS && -d media/$build/opencl/${build}__MacOS && -s media/$build/dyld/dyld_shared_cache_x86_64 ]]
-}
 vm_key_sha() { vmx 'sha256sum < ~/sugarplum-work/secrets/dsmos-key | cut -d" " -f1' || true; }
 check_inputs() {
     missing=0
-    if ! inputs_ready; then need 'stage the inputs after the media step'; return 1; fi
-    prepare_trees
+    if ! media_state > /dev/null; then need 'stage the inputs after the media step'; return 1; fi
     local name tree dest sig want have line
     while IFS='|' read -r name tree dest; do
         want=$(tree_sig "$tree")
@@ -229,7 +210,6 @@ check_inputs() {
 
 do_inputs() {
     local name tree dest line want
-    prepare_trees
     while IFS='|' read -r name tree dest; do
         if [[ ! -d $tree ]]; then die "$tree is missing; run the media step"; fi
         stage_tree "$name" "$tree" "$dest"

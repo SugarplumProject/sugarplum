@@ -1,0 +1,17 @@
+Package: sugarplum-desktop
+Version: @VERSION@
+Architecture: amd64
+Section: misc
+Priority: optional
+Maintainer: SugarplumProject <https://github.com/SugarplumProject/sugarplum>
+Homepage: https://github.com/SugarplumProject/sugarplum
+Installed-Size: @INSTALLED_SIZE@
+Depends: @DEPENDS@
+Recommends: sddm-theme-debian-maui | x-display-manager, sddm | x-display-manager, sudo
+Description: macOS Big Sur desktop on Linux, with your own macOS installer
+ Sugarplum runs Apple's own Finder, Dock and apps of macOS Big Sur 11.7.11 in a
+ Wayland session of its own, on Darling.
+ .
+ This package has none of Apple's files. After installing it, run "sugarplum
+ setup", which takes them from a macOS installer that you give it and adds the
+ session to the login screen.

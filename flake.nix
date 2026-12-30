@@ -47,6 +47,7 @@
                 expect
                 openssh
                 gnuObjdump
+                dpkg # dpkg-deb, for the Debian package
               ]
               ++ lib.optional stdenv.hostPlatform.isDarwin _7zz
               ++ lib.optional stdenv.hostPlatform.isLinux p7zip;

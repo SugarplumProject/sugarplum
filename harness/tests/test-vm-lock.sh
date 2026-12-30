@@ -60,19 +60,21 @@ mkdir "$T/mac"
 
 # --- the fake worktrees ---------------------------------------------------------------------------------------------
 a=$T/one b=$T/two vm=$T/vm lock=$T/vm/.sugarplum-vm.lock
-mkdir -p "$a"/{harness/{vm,tests},scripts,config/cache-allowlists,dist,rust,compat} "$vm" "$T/bin" "$T/vmbin"
+mkdir -p "$a"/{harness/{vm,tests},scripts/lib,config/cache-allowlists,dist,rust,compat} "$vm" "$T/bin" "$T/vmbin"
 cp "$repo"/harness/vm/*.sh "$a/harness/vm/"
 cp "$repo"/scripts/{submodule-pin,agent-lock}.sh "$a/scripts/"
+cp "$repo/scripts/lib/builds.sh" "$a/scripts/lib/"
 cp "$here/sugarplum-vm-gc.sh" "$a/harness/tests/"
 printf '%s\n' SUGARPLUM_HARNESS_DEBIAN_VM_USER=tester SUGARPLUM_HARNESS_DEBIAN_VM_PASSWORD=secret SUGARPLUM_HARNESS_DEBIAN_VM_PORT=1 \
     "SUGARPLUM_HARNESS_DEBIAN_VM_DIR=$T/qemu" "DARLING_DSMOS_KEY=$(printf 'k%.0s' {1..64})" > "$a/.env"
 # There are no builds, so no Mac toolchain either.
-sed -i.bak 's/^vm_mac_toolchain=.*/vm_mac_toolchain=none/' "$a/harness/vm/vm-current.sh"
-# Instead of the lists of builds and files: one log line, and the scripts that the VM runs.
+sed -i.bak 's/^build_mac_toolchain=.*/build_mac_toolchain=none/' "$a/scripts/lib/builds.sh"
+# Instead of the lists of builds and files: one log line, and the scripts that the VM runs. None of them is Apple's.
 cat >> "$a/harness/vm/vm-current.sh" <<'SH'
-vm_build_all() { echo "build $root" >> "$T/events"; }
-vm_build_names() { :; }
-vm_not_current() { :; }
+media_state() { :; }
+build_all() { echo "build $root" >> "$T/events"; }
+build_names() { :; }
+not_current() { :; }
 vm_file_table() {
     local f
     for f in harness/tests/sugarplum-vm-*.sh; do echo "$f|sugarplum-work/stage/${f##*/}|700"; done

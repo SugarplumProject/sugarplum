@@ -6,8 +6,9 @@ image.py id --payload DIR --apple DIR
 image.py build --payload DIR --apple DIR --out NEW [--previous IMAGE]
     makes that image in the folder NEW, which has to be empty or missing. Nobody else may be able to enter it before it is done.
     What is the same in the image IMAGE becomes a hard link to the file there, and only what differs is written
-image.py verify IMAGE
-    compares an image with what its image.json says. Names each difference, and exits 1 if there is one
+image.py verify IMAGE [--progress]
+    compares an image with what its image.json says. Names each difference, and exits 1 if there is one. With --progress it also prints
+    `progress DONE TOTAL` now and then, in bytes
 
 image.manifest, beside this file, says what is in an image. DIR are the folders of our files and of Apple's (paths.sh).
 An image has two files beside Darling's folders. image.json says what the image was made from and what is in it. image-inputs.json
@@ -397,14 +398,19 @@ class Previous:
         # What was found out about its files: they are read once, not each time that the image is composed.
         self.intact: dict[str, bool] = {}
         try:
-            self.paths = read_record(image)["paths"]
+            record = read_record(image)
+            self.paths = record["paths"]
         except (Refused, KeyError) as error:
             # That image is broken, but nothing of it is needed.
             print(f"image.py: taking nothing from the image before: {error}", file=sys.stderr)
             return
         try:
-            with open(os.path.join(image, INPUTS), encoding="utf-8") as stream:
-                inputs = json.load(stream)
+            with open(os.path.join(image, INPUTS), "rb") as stream:
+                content = stream.read()
+            # The folders, links and modes that it names are taken from it as they are.
+            if sha256(content) != record.get(INPUTS):
+                return
+            inputs = json.loads(content)
         except (OSError, ValueError):
             return
         # Another version of this file can read an archive in another way.
@@ -617,16 +623,17 @@ class Build:
             else:
                 self.write(path, entry)
         shutil.rmtree(self.staging)
-        # The ID comes first, for prefix.sh, which looks only at the start of the file.
-        self.write_json(RECORD, {
-            "format": FORMAT, "id": self.id, "root": self.root,
-            "left out": [] if self.root else ["owner", "setuid", "capabilities"],
-            "inputs": self.hashes, "paths": {path: entry.record() for path, entry in sorted(entries.items())},
-        })
         self.write_json(INPUTS, {
             "builder": hash_file(os.path.abspath(__file__)), "jobs": self.jobs,
             "listings": {source: {"hash": self.hashes[source], "entries": {name: listed(entry) for name, entry in listing.items()}}
                          for source, listing in self.listings.items()},
+        })
+        # The ID comes first, for prefix.sh, which looks only at the start of the file.
+        self.write_json(RECORD, {
+            "format": FORMAT, "id": self.id, "root": self.root,
+            "left out": [] if self.root else ["owner", "setuid", "capabilities"],
+            INPUTS: hash_file(os.path.join(self.out, INPUTS)),
+            "inputs": self.hashes, "paths": {path: entry.record() for path, entry in sorted(entries.items())},
         })
         print(f"image {self.id}: {len(files)} files, {len(files) - len(linked)} of them new, {len(linked)} from the previous image")
 
@@ -699,12 +706,14 @@ def read_record(image: str) -> dict[str, Any]:
     return record
 
 
-def verify(image: str) -> int:
+def verify(image: str, progress: bool) -> int:
     """Prints what is not as image.json says, and returns how much that is."""
     record = read_record(image)
     left, differences = dict(record["paths"]), []
+    done, shown, total = 0, 0, sum(expected.get("size", 0) for expected in left.values())
 
     def look(folder: str) -> None:
+        nonlocal done, shown
         with os.scandir(os.path.join(image, folder)) as found:
             for each in sorted(found, key=lambda one: one.name):
                 path = f"{folder}/{each.name}" if folder else each.name
@@ -715,11 +724,21 @@ def verify(image: str) -> int:
                     differences.append(f"{path} is not in image.json")
                     continue
                 differences.extend(f"{path}: {what}" for what in compare(each, expected, record["root"]))
+                done += expected.get("size", 0)
+                if progress and (done - shown) * 100 >= total > 0:
+                    shown = done
+                    print(f"progress {done} {total}", flush=True)
                 if each.is_dir(follow_symlinks=False):
                     look(path)
 
     look("")
     differences += [f"{path} is missing" for path in left]
+    # Images from before this was in the record have none to compare it with.
+    try:
+        if INPUTS in record and hash_file(os.path.join(image, INPUTS)) != record[INPUTS]:
+            differences.append(f"{INPUTS}: has another content")
+    except OSError as error:
+        differences.append(f"{INPUTS}: {error.strerror}")
     for difference in differences:
         print(difference)
     return len(differences)
@@ -758,12 +777,14 @@ def main() -> int:
         command.add_argument("--apple", required=True)
     command.add_argument("--out", required=True)
     command.add_argument("--previous")
-    commands.add_parser("verify").add_argument("image")
+    command = commands.add_parser("verify")
+    command.add_argument("image")
+    command.add_argument("--progress", action="store_true")
     arguments = parser.parse_args()
     os.umask(0o022)
     try:
         if arguments.command == "verify":
-            return 1 if verify(arguments.image) else 0
+            return 1 if verify(arguments.image, arguments.progress) else 0
         inputs, lines = Inputs(arguments.payload, arguments.apple), read_manifest(manifest_path())
         if arguments.command == "id":
             print(inputs.hashes(lines)[1])

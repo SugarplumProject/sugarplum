@@ -1,0 +1,38 @@
+Format: https://www.debian.org/doc/packaging-manuals/copyright-format/1.0/
+Upstream-Name: Sugarplum
+Source: https://github.com/SugarplumProject/sugarplum
+Comment:
+ This package has no software of Apple's macOS, and no key for it. Sugarplum is not affiliated with Apple.
+
+Files: *
+Copyright: The Sugarplum contributors
+License: MPL-2.0
+Comment:
+ The source is in the repositories sugarplum, rust, compat and skylight-protocol at https://github.com/SugarplumProject. The programs
+ sugarplum, sugarplum-windowserver, sugarplum-mach-relay and sugarplum-render-server also contain Rust crates of others, each under its
+ own licence. The file rust/Cargo.lock lists them.
+
+Files: usr/lib/sugarplum/payload/darling/darling.tar.zst
+Copyright: The Darling developers, Apple Inc. and others
+License: GPL-3+
+Comment:
+ Darling, built from @DARLING_PIN@ of https://github.com/SugarplumProject/darling. Many of its parts have licences of their own, among them
+ the open source that Apple publishes, under the Apple Public Source License 2.0. The source of each part says which. Those that ship a
+ licence have it in usr/share/licenses and usr/share/doc in the archive.
+
+Files: usr/lib/sugarplum/payload/darling/dyld-cache-probe
+ usr/lib/sugarplum/payload/darling/libdyld-cache-probe.dylib
+Copyright: Apple Inc. and the Darling developers
+License: APSL-2.0
+Comment:
+ Apple's open source dyld as changed for Darling and for Sugarplum, built from @DYLD_PIN@ of
+ https://github.com/SugarplumProject/darling-dyld.
+
+License: MPL-2.0
+ The text is in /usr/share/common-licenses/MPL-2.0.
+
+License: GPL-3+
+ The text is in /usr/share/common-licenses/GPL-3.
+
+License: APSL-2.0
+ The text is at https://opensource.apple.com/apsl/.

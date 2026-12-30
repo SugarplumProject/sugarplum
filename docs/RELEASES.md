@@ -66,7 +66,7 @@ Maintenance covers:
 The example assumes `main` supports Tahoe on x86_64 and macOS 28 on ARM64, and macOS 29 has just been released.
 
 1. **During the beta (optional).** Late in the beta, run a short test of 29 and record the blockers on its issue. Don't fix anything yet, because betas still change.
-2. **Get the media.** Download the 29.0 `InstallAssistant.pkg` and extract it, updating [extract-media.sh](../scripts/extract-media.sh) if needed. Record the build number and the cache identity.
+2. **Get the media.** Download the 29.0 `InstallAssistant.pkg` and extract it with `sugarplum extract`: add the release to [`apple-media`](https://github.com/SugarplumProject/rust/blob/main/crates/installer/apple-media/src/release.rs), as `big_sur.rs` is one, with the files that we use and their pins. Record the build number and the cache identity.
 3. **Make a symbol checklist.** Compare the private functions in 28's and 29's caches, especially SkyLight's: what was added, removed or changed size. Keep the script that does this in [`harness/`](../harness/README.md).
 4. **Branch.** Create `macos-29` from `main`. Copy the `macos28` module to `macos29` and update its pins. Set up a separate 29 prefix on the ARM64 VM, and leave the 28 prefix as it is.
 5. **Port.** On `macos-29`, work in this order: the loader and cache probe, Calculator, the paired test and `finder-browse`, then each reached goal. Fix one demonstrated blocker at a time and record checkpoints in the [archive](archive/checkpoints.md). Merge `main` into `macos-29` regularly so shared fixes arrive there.
@@ -97,5 +97,5 @@ The project chose the Sugarplum and Mirabelle names on December 13, 2026. Develo
 
 ### Name checks before release
 
-- Debian 13 already ships a [`sugarplum` spam trap](https://packages.debian.org/en/trixie/sugarplum). Use a qualified name such as `sugarplum-desktop` for a future Debian package.
+- Debian 13 already ships a [`sugarplum` spam trap](https://packages.debian.org/en/trixie/sugarplum). So our [Debian package](PACKAGE.md) is `sugarplum-desktop`.
 - A preliminary search on December 14, 2026 found [U.S. SUGARPLUM registration 4610398](https://uspto.report/TM/85794707) for Ballet Beauty's instructional dance videos and [EU MIRABELLE filing 019255708](https://www.trademarkelite.com/europe/trademark/trademark-detail/019255708/MIRABELLE) covering financial management software among other goods and services. The owner accepted both names on December 26, 2026 (#26). See the [USPTO search guidance](https://www.uspto.gov/trademarks/search/federal-trademark-searching).
