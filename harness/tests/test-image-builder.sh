@@ -178,6 +178,23 @@ build "$tmp/f" --previous "$tmp/broken"
 rm "$tmp/broken/image-inputs.json"
 build "$tmp/g" --previous "$tmp/broken"
 [[ $status == 0 && $(names "$tmp/g") == "$(names "$tmp/b2")" ]] || fail 'without image-inputs.json'
+# Its folders, links and modes would be taken as they are, and the new image would say that they are right. So it is only used unchanged.
+rm -rf "$tmp/broken"
+cp -a "$tmp/a" "$tmp/broken"
+python3 -I - "$tmp/broken/image-inputs.json" <<'PY'
+import json, sys
+inputs = json.load(open(sys.argv[1]))
+links = [entry for listing in inputs["listings"].values() for entry in listing["entries"].values() if entry["type"] == "link"]
+assert links
+for link in links:
+    link["target"] = "nowhere"
+json.dump(inputs, open(sys.argv[1], "w"))
+PY
+if builder verify "$tmp/broken" > "$tmp/out" || [[ $(cat "$tmp/out") != 'image-inputs.json: has another content' ]]; then fail 'verify does not see a changed image-inputs.json'; fi
+build "$tmp/h" --previous "$tmp/broken"
+[[ $status == 0 && $(names "$tmp/h") == "$(names "$tmp/b2")" ]] || fail 'links are taken from a changed image-inputs.json'
+rm -rf "$tmp/h"
+[[ $(builder verify "$tmp/a" --progress | tail -n 1) =~ ^progress\ ([0-9]+)\ ([0-9]+)$ && ${BASH_REMATCH[1]} == "${BASH_REMATCH[2]}" ]] || fail 'the progress of verify'
 # Damage that neither the size nor the mode shows, in a file of each kind of input.
 job=System/Library/LaunchDaemons/com.apple.coreservices.launchservicesd.plist
 damage() { # FILE...: other bytes in a copy of the first image
