@@ -1,9 +1,8 @@
 #!/usr/bin/env bash
-# Offline tests (no VM, no Darling) of the checks that decide whether the Mach relay runners pass, with doctored logs and a
+# Offline tests (no VM, no Darling) of the checks that decide whether the runners on the Mach relay pass, with doctored logs and a
 # fake prefix directory. Each section runs the check on input it must accept and on input it must refuse:
-#  1. sugarplum-vm-relay.sh: a run passes only with the probe's own cid and pid in the server's `Mach connection` line and
-#     the disconnect of that same connection; the plist is removed on every exit path; the socket path is unique per run;
-#     paired passes only with both apps' pids on the relay;
+#  1. sugarplum-vm-relay.sh: paired passes only with both apps' pids on the relay, and if the server released the windows of
+#     Calculator's own connection once it was killed; the plist is removed on every exit path;
 #  2. sugarplum-vm-thermal.sh: the `THERMAL ... host_thermal=` line, with and without the stream;
 #  3. sugarplum-vm-apple-skylight.py and .sh, and their use in sugarplum-vm-native-events.sh: `drawn=` and
 #     `APPLE_SKYLIGHT_RESULT` with its startup and menu reasons, removing the saved window state inside the prefix only;
@@ -33,50 +32,53 @@ printf '/A/One\n/B/Two\n' > "$staged/payload/images/calculator-boundary-selectio
 stage=$staged payload=$staged/payload
 export SUGARPLUM_RUNTIME_PAYLOAD=$staged/payload SUGARPLUM_RUNTIME_APPLE=/home/tester/apple
 
-# --- 1. the Mach relay runner's checks ------------------------------------------------------------------------------
+# --- 1. the checks of the relay ------------------------------------------------------------------------------
 # shellcheck source=harness/tests/sugarplum-vm-relay.sh
 source "$here/sugarplum-vm-relay.sh"
 # shellcheck source=runtime/render-server.sh
 source "$runtime/render-server.sh"
 
-cat > "$tmp/probe.log" <<'LOG'
-PROBE loaded /System/Library/PrivateFrameworks/SkyLight.framework/SkyLight
-PROBE cid=65538
-PROBE pid rc=0 pid=1234 expected=1234
-PROBE holding 3000 ms
-RESULT PASS
-LOG
-[[ $(relay_probe_ids "$tmp/probe.log") == '65538 1234' ]] || fail 'relay_probe_ids did not read the probe log'
-printf 'PROBE cid=7\nRESULT FAIL\n' > "$tmp/probe-short.log"
-if relay_probe_ids "$tmp/probe-short.log" > /dev/null; then fail 'a probe log without a pid gave ids'; fi
-
-# Another client (cid 65540, pid 999) connects and goes while the probe (cid 65538, pid 1234) is there; pid 12 and cid 6553
-# are prefixes of the probe's and must not match.
+# paired kills Calculator (cid 65538, pid 1234), and the server must release the windows of that connection. Another client (cid
+# 65540, pid 999) goes meanwhile, and so does one with a pid that Calculator's is a prefix of.
 ws=$tmp/windowserver.log
+released() { relay_windows_released "$ws" "$1" || echo refused; }
 cat > "$ws" <<'LOG'
-2026-12-21T12:00:01Z  INFO sugarplum_windowserver_base::skylight::handshake: Mach connection pid=999 cid=65540 bundle=com.apple.other flags=0
-2026-12-21T12:00:02Z  INFO sugarplum_windowserver_base::skylight::handshake: Mach connection pid=1234 cid=65538 bundle=org.sugarplum.probe flags=0
-2026-12-21T12:00:05Z  INFO sugarplum_windowserver_base::server: window released at disconnect cid=65540 pid=999 windows=0
-2026-12-21T12:00:05Z  INFO sugarplum_windowserver::ipc: client disconnected (remaining=2)
+x INFO y: window released at disconnect cid=65538 pid=1234 windows=1
+x INFO y: Mach connection pid=999 cid=65540 bundle=com.apple.other flags=0
+x INFO y: Mach connection pid=1234 cid=65538 bundle=com.apple.calculator flags=0
+x INFO y: window released at disconnect cid=65540 pid=999 windows=1
+x INFO y: window released at disconnect cid=65541 pid=12345 windows=1
+x INFO y: client disconnected (remaining=2)
 LOG
-[[ $(relay_server_connected "$ws" 65538 1234) == *'pid=1234 cid=65538'* ]] || fail 'the probe connection line was not found'
-for wrong in '65538 12' '65538 123' '6553 1234' '65540 1234' '65538 999'; do
-    # shellcheck disable=SC2086 # two words
-    if relay_server_connected "$ws" $wrong > /dev/null; then fail "a connection line matched cid/pid $wrong"; fi
-done
-# The old check passed on any `client disconnected` line, and the log has one; the new one wants this connection's own.
-grep -q 'client disconnected' "$ws" || fail 'the doctored log lacks the line the old check accepted'
-if relay_server_disconnected "$ws" 65538 1234 > /dev/null; then fail "another client's disconnect passed for the probe"; fi
-echo '2026-12-21T12:00:06Z  INFO sugarplum_windowserver_base::server: window released at disconnect cid=65538 pid=1234 windows=1' >> "$ws"
-[[ $(relay_server_disconnected "$ws" 65538 1234) == *'cid=65538 pid=1234'* ]] || fail 'the probe disconnect line was not found'
-if relay_server_disconnected "$ws" 65538 123 > /dev/null; then fail 'a pid prefix matched the disconnect'; fi
-# A disconnect line before the connection line is not the disconnect of that connection.
-printf '%s\n%s\n' \
-    'x INFO y: window released at disconnect cid=65538 pid=1234 windows=0' \
-    'x INFO y: Mach connection pid=1234 cid=65538 bundle=b flags=0' > "$tmp/ordered.log"
-if relay_server_disconnected "$tmp/ordered.log" 65538 1234 > /dev/null; then fail 'a disconnect before the connection passed'; fi
-# No log at all is a failure, not an error of the check.
-if relay_server_connected "$tmp/missing.log" 1 2 > /dev/null; then fail 'a missing log passed'; fi
+[[ $(released 1234) == refused ]] || fail "a release before the connection, or of another client, passed for Calculator: $(released 1234)"
+echo 'x INFO y: window released at disconnect cid=65539 pid=1234 windows=1' >> "$ws"
+[[ $(released 1234) == refused ]] || fail "the release of another connection passed: $(released 1234)"
+# What a server that forgets the windows logs.
+echo 'x INFO y: window released at disconnect cid=65538 pid=1234 windows=0' >> "$ws"
+[[ $(released 1234) == refused ]] || fail "a release of no window passed: $(released 1234)"
+echo 'x INFO y: window released at disconnect cid=65538 pid=1234 windows=2' >> "$ws"
+[[ $(released 1234) == *'cid=65538 pid=1234 windows=2' ]] || fail "the release was not found: $(released 1234)"
+[[ $(released 123) == refused ]] || fail 'a pid prefix matched the release'
+if relay_windows_released "$tmp/missing.log" 1234 > /dev/null; then fail 'a missing log passed'; fi
+# The step itself, with a made-up process and window list: the list must have none of Calculator's windows any more.
+native=$here/sugarplum-vm-native-events.sh
+eval "$(sed -n '/^check_release() {/,/^}/p' "$native")"
+release_step() { # OWNER_PID [HOST_PID]: what check_release says when a window of this pid is left
+    local logs=$tmp/release calc_pid=1234 sock=x failed_checks=0 owner=$1 host=${2-77}
+    local windowserver=fake_windowserver
+    mkdir -p "$logs"
+    cp "$ws" "$logs/windowserver.log"
+    fake_windowserver() { echo "{\"windows\":[{\"number\":1,\"owner_pid\":$owner}]}" > "$logs/aw-released.json"; }
+    ps() { if [[ -n $host ]]; then echo "$host mldr /Volumes/SystemRoot$SUGARPLUM_RUNTIME_APPLE/apps/Calculator.app/Contents/MacOS/Calculator"; fi; }
+    kill() { echo "$*" > "$logs/killed"; }
+    sleep() { :; }
+    check_release
+    echo "failed=$failed_checks"
+}
+[[ $(release_step 999) == $'PASS release calculator pid=1234 windows=2\nfailed=0' && $(< "$tmp/release/killed") == '-KILL 77' ]] || fail "the release step: $(release_step 999)"
+[[ $(release_step 1234) == 'FAIL release calculator '*$'\nfailed=1' ]] || fail "a window that is still listed passed: $(release_step 1234)"
+[[ $(release_step 999 '') == 'FAIL release calculator '*$'\nfailed=1' ]] || fail "no Calculator to kill passed: $(release_step 999 '')"
+[[ $(sed -n '/^# --- paired/,$p' "$native" | grep -oE '^(check_apps|check_release|if \(\(failed_checks\)\))' | xargs) == 'check_apps check_release if ((failed_checks))' ]] || fail 'paired does not check the release after the apps and before its verdict'
 
 # paired: Calculator (pid 12) and TextEdit (pid 34) both on the relay. Pids 123 and 340 are too, with these as prefixes.
 sides=$tmp/sides.log
@@ -97,13 +99,6 @@ echo 'x INFO y: Mach connection pid=34 cid=65542 bundle=com.apple.textedit flags
 [[ $(sides_of 12 '') == refused && $(sides_of '' 34) == refused ]] || fail 'an empty pid passed'
 if relay_sides "$tmp/missing.log" 12 34 > /dev/null; then fail 'a missing log passed the sides check'; fi
 grep -qE '^ *relay_sides .*\|\| \{ .*exit 1; \}$' "$here/sugarplum-vm-native-events.sh" || fail 'the native runner does not fail when an app is off the relay'
-
-# The runner itself uses these, and not the old checks.
-grep -q 'relay_server_connected' "$here/sugarplum-vm-mach-relay.sh" || fail 'sugarplum-vm-mach-relay.sh does not call relay_server_connected'
-grep -q 'relay_server_disconnected' "$here/sugarplum-vm-mach-relay.sh" || fail 'sugarplum-vm-mach-relay.sh does not call relay_server_disconnected'
-if grep -q "grep.*client disconnected" "$here/sugarplum-vm-mach-relay.sh"; then fail 'sugarplum-vm-mach-relay.sh still accepts any `client disconnected` line'; fi
-if grep -q 'sugarplum-mach-relay-test.sock' "$here/sugarplum-vm-mach-relay.sh"; then fail 'sugarplum-vm-mach-relay.sh still uses the fixed socket path'; fi
-grep -q 'mktemp -d /tmp/sugarplum-mach-relay\.' "$here/sugarplum-vm-mach-relay.sh" || fail 'the mach-relay socket directory is not made per run'
 
 # The plist: installed into a fake prefix, it is gone after a run that exits with an error, with a signal, or normally.
 install_and_exit() { # EXIT-STATUS
@@ -161,7 +156,7 @@ for runner in $(grep -lE '^ *relay_install ' "$here"/sugarplum-vm-*.sh); do
     [[ $body == *'relay_remove "$DPREFIX"'* ]] || fail "$runner: cleanup() does not remove the relay plist"
     grep -q '^trap cleanup EXIT' "$here/$runner" || fail "$runner: cleanup is not the EXIT trap"
 done
-for runner in sugarplum-vm-mach-relay.sh sugarplum-vm-native-events.sh sugarplum-vm-finder.sh sugarplum-vm-dock.sh; do
+for runner in sugarplum-vm-native-events.sh sugarplum-vm-finder.sh sugarplum-vm-dock.sh; do
     [[ $(grep -c '^relay_install ' "$here/$runner") == 1 ]] || fail "$runner does not install the relay in exactly one place"
 done
 # Those that start apps have the render server too, and tell the compositor which one is right. It is there before the first app, its
@@ -234,10 +229,9 @@ done
 grep -q 'DYLD_INSERT_LIBRARIES="$tracer":/usr/lib/libaqua-app-metadata-test.dylib$db_inserts$trace_inserts$app_inserts ' "$here/sugarplum-vm-finder.sh" || fail "Finder's launch line lacks what the session's Finder has"
 grep -q '^    finder_images=.*:$apple_skylight"$' "$here/sugarplum-vm-dock-launch.sh" || fail "Finder does not get Apple's SkyLight in dock-launch"
 grep -q '^apple_skylight_forget_windows com.apple.calculator com.apple.finder com.apple.TextEdit$' "$dock" || fail "the Dock runner does not forget the apps' windows"
-# SkyLight opens login by its short name, and only an exact path is taken from the cache. The mach-relay runner uses the same list.
+# SkyLight opens login by its short name, and only an exact path is taken from the cache.
 skylight_images=$(source "$here/sugarplum-vm-apple-skylight.sh"; echo "$apple_skylight")
 [[ :$skylight_images: == *:/System/Library/PrivateFrameworks/login.framework/login:* ]] || fail "the short path of login is not in \$apple_skylight: $skylight_images"
-grep -q '^images=.*:$apple_skylight$' "$here/sugarplum-vm-mach-relay.sh" || fail "the mach-relay probe does not get Apple's SkyLight"
 # Calculator gets its environment from the file dock-setup.sh writes for RunningBoard, in dock-launch and in the desktop session.
 rbs_env() { # the file dock-setup.sh writes
     (
@@ -297,9 +291,8 @@ SUGARPLUM_HARNESS_THERMAL_STREAM=1
 thermal_state=unknown
 out=$(thermal_note samples 3<<< $'0\n3\n1')
 [[ $out == *'host_thermal=fair' ]] || fail "the last of several samples did not win: $out"
-for runner in sugarplum-vm-mach-relay.sh sugarplum-vm-memory-entry.sh; do
-    grep -q 'thermal_note start' "$here/$runner" && grep -q 'thermal_note end' "$here/$runner" || fail "$runner does not record the thermal state at the start and the end"
-done
+runner=sugarplum-vm-memory-entry.sh
+grep -q 'thermal_note start' "$here/$runner" && grep -q 'thermal_note end' "$here/$runner" || fail "$runner does not record the thermal state at the start and the end"
 
 # --- 3. the native runner's verdict lines -------------------------------------------------------------------------------
 native=$here/sugarplum-vm-native-events.sh

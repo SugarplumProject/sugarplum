@@ -51,7 +51,7 @@ builder rust/scripts/build-windowserver.sh windowserver dist/windowserver/sugarp
 builder compat/build-overlays.sh overlays dist/overlays/System/Library/CoreServices/SystemVersion.plist \
     dist/overlays/usr/lib/lib{sugarplum-preference-access,sugarplum-mounted-volumes,sugarplum-software-opencl,sugarplum-system-gaps}.dylib
 builder rust/scripts/build-mach-o.sh mach-o dist/mach-o/{sugarplum-mach-relay,sugarplum-render-server}
-builder harness/probes/build.sh probes dist/probes/{memory-entry-probe,skylight-client-probe,freadlink-probe,finder-services-probe,window-buffer-probe,render-server-probe}
+builder harness/probes/build.sh probes dist/probes/{memory-entry-probe,freadlink-probe,finder-services-probe}
 # The overlay build first removes what an earlier one left, by the real script's own line.
 clean=$(grep '^rm -rf "${overlay_dir:?}"/' "$repo/compat/build-overlays.sh")
 sed -i.bak "2a\\
