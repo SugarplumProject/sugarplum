@@ -433,7 +433,7 @@ summary() {
     [[ -e "$f" ]] && echo "  $f"
   done
   echo
-  echo "Next step: copy the Big Sur InstallAssistant.pkg to this machine and run scripts/extract-media.sh"
+  echo "Next step: copy the Big Sur InstallAssistant.pkg to this machine and run: just extract-media InstallAssistant.pkg"
 }
 
 main() {

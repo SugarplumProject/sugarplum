@@ -3,12 +3,13 @@
 # first. All are absolute paths, and exported for the scripts that one of these starts.
 #   SUGARPLUM_RUNTIME_PAYLOAD  our files, which nobody who is logged in can change:
 #       runtime/         these scripts, and what the system image is made with: image.py, image.manifest and image/
-#       bin/             sugarplum-windowserver, sugarplum-mach-relay
+#       bin/             sugarplum-windowserver, sugarplum-mach-relay, sugarplum-render-server
 #       images/          the lists of the libraries that the apps take from Big Sur's cache
 #       overlays/, finder-overlay/, shims/   our libraries for the image
 #       darling/         darling.tar.zst, which is Darling built for /opt/sugarplum/current, and dyld-cache-probe with its libdyld,
 #                        which replace Darling's in the image
 #       image-id         the ID of the image that install.sh made from all of this. It is not in a payload that is not installed
+#                              payload.previous beside it is the one before, with the same in it. Only install.sh uses it
 #   SUGARPLUM_RUNTIME_APPLE    Apple's files, from Big Sur 20G1443:
 #       dyld/            the shared cache
 #       daemons/         launchservicesd, lsd, filecoordinationd and the icon services as Apple ships them, with their jobs and

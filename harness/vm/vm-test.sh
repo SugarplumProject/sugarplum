@@ -66,26 +66,17 @@ case ${1:-paired} in
             timemachine) bundle_names=(TimeMachine) ;;
             *) echo "Unsupported SUGARPLUM_HARNESS_MENU_EXTRA: $menu_extra (expected both, eject or timemachine)" >&2; exit 2 ;;
         esac
-        media="$root/media/20G1443"
-        core=System/Library/CoreServices
-        bundles=()
-        for bundle_name in "${bundle_names[@]}"; do
-            extra_bundle="$media/menu-extras/20G1443__MacOS/$core/Menu Extras/$bundle_name.menu"
-            if [[ ! -s $extra_bundle/Contents/MacOS/$bundle_name ]]; then
-                "$here/../tools/extract-finder-icons.sh" --menu-extra "$bundle_name"
-            fi
-            bundles+=("$extra_bundle")
-        done
-        menu_files=("$media/root/$core/SystemUIServer.app" "${bundles[@]}")
-        if [[ $1 == controlcenter ]]; then
-            menu_files+=("$media/root/$core/ControlCenter.app")
-        fi
+        core=$root/media/20G1443/extras/System/Library/CoreServices
+        menu_files=("$core/SystemUIServer.app")
+        for bundle_name in "${bundle_names[@]}"; do menu_files+=("$core/Menu Extras/$bundle_name.menu"); done
+        if [[ $1 == controlcenter ]]; then menu_files+=("$core/ControlCenter.app"); fi
         command="SUGARPLUM_HARNESS_MENU_EXTRA=$(printf %q "$menu_extra") $session $1" ;;
     desktop-session) command="$session desktop && $session desktop" ;;
     sddm-session)
         command="$session $([[ -n $session_user || -n ${SUGARPLUM_HARNESS_SESSION_BESIDE:-} ]] && echo login || echo check)" ;;
     memory-entry) command="bash $stage/sugarplum-vm-memory-entry.sh" ;;
     window-buffer) command="bash $stage/sugarplum-vm-window-buffer.sh" ;;
+    render-server) command="bash $stage/sugarplum-vm-render-server.sh" ;;
     mach-relay) command="bash $stage/sugarplum-vm-mach-relay.sh" ;;
     drm-smoke) command='bash ~/sugarplum-work/stage/sugarplum-vm-drm-smoke.sh' ;;
     image-update) command="bash $stage/sugarplum-vm-image-update.sh" ;;
@@ -94,7 +85,7 @@ case ${1:-paired} in
         command="bash $stage/sugarplum-vm-dock.sh $1" ;;
     suite) command=$suite ;;
     paired|calculator|layout-de|textedit-windows|scroll) command="SUGARPLUM_HARNESS_MODE=${1:-paired} $native" ;;
-    *) echo "Usage: $0 [paired|calculator|layout-de|textedit-windows|scroll|finder|finder-folder|finder-browse|menus|menu-perf|dock|lifecycle|bundles|db|icons|dock-launch|suite|drm-smoke|memory-entry|window-buffer|mach-relay|image-update|sddm-session|desktop-session|systemuiserver|controlcenter|apple-paired|apple-calculator|apple-finder-browse|apple-menus|apple-dock|apple-lifecycle|apple-bundles|apple-db|apple-icons|apple-suite]" >&2; exit 2 ;;
+    *) echo "Usage: $0 [paired|calculator|layout-de|textedit-windows|scroll|finder|finder-folder|finder-browse|menus|menu-perf|dock|lifecycle|bundles|db|icons|dock-launch|suite|drm-smoke|memory-entry|window-buffer|render-server|mach-relay|image-update|sddm-session|desktop-session|systemuiserver|controlcenter|apple-paired|apple-calculator|apple-finder-browse|apple-menus|apple-dock|apple-lifecycle|apple-bundles|apple-db|apple-icons|apple-suite]" >&2; exit 2 ;;
 esac
 vm_make_current "just vm-test ${1:-paired}"
 if ((${#menu_files[@]})); then "$here/vm-scp.sh" -r "${menu_files[@]}" vm:sugarplum-work/stage/ || exit 1; fi

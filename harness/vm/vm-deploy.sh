@@ -12,7 +12,7 @@ vm_require debian
 # shellcheck source=vm-current.sh
 . "$here/vm-current.sh"
 trap vm_unlock EXIT
-[[ -z $vm_override ]] || die 'just deploy installs the current tree: unset SUGARPLUM_HARNESS_WINDOWSERVER_BIN'
+[[ -z $build_override ]] || die 'just deploy installs the current tree: unset SUGARPLUM_HARNESS_WINDOWSERVER_BIN'
 # install.sh looks again, but only after everything was copied.
 # shellcheck disable=SC2016 # the remote shell expands these
 idle='if p=$(pgrep -f "bash /usr/local/bin/sugarplum-session$"); then
@@ -25,4 +25,4 @@ vm_run_locked 'set -e
 cd ~/sugarplum-work
 bash stage/sugarplum-vm-install.sh
 cd /opt/sugarplum/payload
-sha256sum bin/* overlays/usr/lib/libsugarplum-layer-readback.dylib'
+sha256sum bin/*'

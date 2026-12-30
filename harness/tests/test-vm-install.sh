@@ -50,6 +50,8 @@ echo "\$*" >> "\$FAKE/sudo"
 shift
 case \$* in
     -v | 'rm -f /'*) exit 0 ;;
+    # Reading an image that is not in use.
+    python3* | find*) exec "\$@" ;;
     # The installer looks for a process of /opt/sugarplum in \$root/proc.
     readlink*) "\$@" | sed "s|^/opt/sugarplum|$opt|"; exit ;;
     *install.sh\ install*)

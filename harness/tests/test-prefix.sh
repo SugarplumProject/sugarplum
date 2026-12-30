@@ -5,8 +5,7 @@
 #  3. a prefix of the time when it had the whole system in it is converted. The old one stays, untouched;
 #  4. a failure or an interruption at any point leaves the old prefix, and the next run goes on;
 #  5. what it refuses: other folders, paths that are no prefix, a session that runs, a missing image.
-# Also when the LaunchServices database is discarded (daemons.sh), and how the OpenCL files are
-# chosen from the installer and prepared for the image (the second on macOS).
+# Also when the LaunchServices database is discarded (daemons.sh).
 # Needs Bash 5, zstd and GNU tar. The extended attributes and the files that an overlay has for deleted ones are only tested on Linux, the
 # latter only as root and on a file system that takes them:
 #   docker run --rm --tmpfs /t:exec -e TMPDIR=/t -v "$PWD:/repo:ro" IMAGE bash /repo/harness/tests/test-prefix.sh
@@ -128,7 +127,7 @@ broken() { # PROGRAM CONDITION: it fails then
 whole() { command -p rm "${tmp:?}/bin/$1"; hash -r; }
 mine "$prefix"
 jobs=System/Library/LaunchDaemons
-declared=("$jobs"/{com.apple.runningboard,com.apple.iconservices.iconservicesagent,org.sugarplum.mach-relay}.plist private/var/db/file System/Library/Caches/x)
+declared=("$jobs"/{com.apple.runningboard,com.apple.iconservices.iconservicesagent,org.sugarplum.{mach-relay,render-server}}.plist private/var/db/file System/Library/Caches/x)
 for f in "${declared[@]}"; do put declared "$prefix/$f"; done
 before=$(without_marker)
 update 1
@@ -387,56 +386,4 @@ ensure
 refused 'no image' 'does not lead to a system image'
 echo 'refusals ok'
 
-# --- the installer's files --------------------------------------------------------------------------------------------
-storage=System/Library/PrivateFrameworks/GenerationalStorage.framework
-# The folders of the frameworks: what is on disk beside the cache, without the daemons in Support.
-eval "$(sed -n '/^framework_pattern() {/,/^}/p' "$here/../tools/extract-bootstrap-media.sh")"
-wanted=("$storage"/{Resources,Versions/Current,Versions/A/Resources/Info.plist})
-got=$(printf '%s\n' "${wanted[@]}" "$storage"/Versions/A/{Support/revisiond,_CodeSignature/CodeResources} | grep -E "$(framework_pattern)")
-[[ $got == "$(printf '%s\n' "${wanted[@]}")" ]] || fail "the files of GenerationalStorage: $got"
-
-# What the installer's OpenCL files are chosen with, on paths as ipsw lists them. The files of the CPU and the frameworks' links:
-eval "$(sed -n '/^opencl_pattern() {/,/^}/p' "$here/../tools/extract-bootstrap-media.sh")"
-cl=System/Library/Frameworks/OpenCL.framework gl=System/Library/Frameworks/OpenGL.framework
-wanted=("$cl"/{Libraries,Resources,Versions/Current} "$gl"/{Libraries,Resources,Versions/Current}
-    "$cl"/Versions/A/Libraries/{ImageFormats/float_i,ImageFormats/unorm8_bgra,libCLVMCPUPlugin,Vectorizer}.dylib
-    "$cl"/Versions/A/Resources/{Info.plist,version.plist,cl_kernel.x86_64.pch,cl_kernel.x86_64.fmath.pch,runtime.x86_64.bc}
-    "$cl"/Versions/A/lib/clang/3.2/include/cl_kernel{,_shared}.h
-    "$gl"/Versions/A/{Resources/cvmsConfig.plist,Libraries/3425AMD/libCoreVMClient.mono.dylib})
-unwanted=("$cl"/Versions/A/Libraries/{openclc,AMDil.dylib,libCLVMAMDilPlugin.dylib,libCLVMIGCPlugin.dylib,NVPTX.dylib}
-    "$cl"/Versions/A/Resources/{cl_kernel.i386.pch,cl_kernel.amd64.pch,runtime.arm64.bc,runtime.igil64.bc,BridgeSupport/OpenCL.bridgesupport}
-    "$cl"/Versions/A/{OpenCL,_CodeSignature/CodeResources} "$gl"/Versions/A/Libraries/{CVMServer,3600/libCoreVMClient.mono.dylib,3425AMD/CVMCompiler}
-    "$gl"/Versions/A/Resources/Info.plist System/Library/LaunchDaemons/com.apple.cvmsServ.plist "Other/$cl/Libraries")
-chosen=$(printf '%s\n' "${wanted[@]}" "${unwanted[@]}" | grep -E "$(opencl_pattern)")
-[[ $chosen == "$(printf '%s\n' "${wanted[@]}")" ]] || fail "the OpenCL files are chosen wrongly: $(diff <(printf '%s\n' "${wanted[@]}") - <<< "$chosen")"
-
-# OpenGL's client without a daemon goes where the framework opens it, and links the LLVM that OpenCL uses.
-clt=/Library/Developer/CommandLineTools/usr/bin
-if [[ -x $clt/install_name_tool ]]; then
-    prepared() { # MEDIA TREE: in a shell of its own, because die ends it
-        bash -c 'set -Eeuo pipefail; here=$1 root=$1; die() { echo "$*" >&2; exit 1; }; . "$1/../vm/vm-trees.sh"; prepare_opencl "$2" "$3"' _ "$here" "$@" 2>/dev/null
-    }
-    libraries=$gl/Versions/A/Libraries media=$tmp/media
-    client_linking() { # LIBRARY: a client that links an LLVM with this install name
-        rm -rf "$media" "$tmp/tree"
-        mkdir -p "$media/$libraries/3425AMD"
-        echo 'int llvm(void) { return 0; }' > "$tmp/llvm.c"
-        echo 'int llvm(void); int client(void) { return llvm(); }' > "$tmp/client.c"
-        local cc=("$clt/clang" -arch x86_64 -mmacosx-version-min=11.0 -isysroot "$clt/../../SDKs/MacOSX.sdk" -dynamiclib)
-        "${cc[@]}" -install_name "$1" -o "$tmp/llvm.dylib" "$tmp/llvm.c"
-        "${cc[@]}" -o "$media/$libraries/3425AMD/libCoreVMClient.mono.dylib" "$tmp/client.c" "$tmp/llvm.dylib"
-    }
-    client_linking "/$libraries/3425AMD/libLLVMContainer.dylib"
-    before=$(sha256sum < "$media/$libraries/3425AMD/libCoreVMClient.mono.dylib")
-    prepared "$media" "$tmp/tree" || fail 'the OpenCL files were not prepared'
-    links=$("$clt/otool" -L "$tmp/tree/$libraries/libCoreVMClient.mono.dylib")
-    [[ $links == *"/$libraries/libLLVMContainer.dylib "* && $links != *3425AMD/libLLVMContainer* ]] || fail "the client links: $links"
-    [[ ! -e $tmp/tree/$libraries/3425AMD ]] || fail 'the folder that the client came from is left'
-    [[ $(sha256sum < "$media/$libraries/3425AMD/libCoreVMClient.mono.dylib") == "$before" ]] || fail 'the extracted client was changed'
-    client_linking "/$libraries/3600/libLLVMContainer.dylib"
-    if prepared "$media" "$tmp/tree"; then fail 'a client that links another LLVM was accepted'; fi
-    rm -r "$media" "$tmp/tree"
-    mkdir -p "$media/$libraries/3425AMD"
-    if prepared "$media" "$tmp/tree"; then fail 'OpenCL files without the client were accepted'; fi
-fi
 echo 'prefix: ok'

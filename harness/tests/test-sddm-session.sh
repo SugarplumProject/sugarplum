@@ -47,7 +47,7 @@ echo 'desktop file and conf ok'
 unset "${!SUGARPLUM_@}" "${!XDG_@}" DPREFIX
 payload=$tmp/payload
 mkdir -p "$tmp"/{bin,home,out} "$payload"/{bin,runtime}
-cp "$runtime"/{paths,relay}.sh "$payload/runtime/"
+cp "$runtime"/{paths,relay,render-server}.sh "$payload/runtime/"
 printf '#!/bin/sh\n' > "$payload/bin/sugarplum-mach-relay"
 printf '#!/bin/sh\nif [ "$1" = -un ]; then echo carol; else exec /usr/bin/id "$@"; fi\n' > "$tmp/bin/id"
 touch "$tmp/lock" # beside the payload, as install.sh makes it
@@ -72,7 +72,7 @@ STUB
 # shellcheck source=harness/tests/stand-ins.sh
 source "$here/stand-ins.sh"
 stand_in_flock "$tmp/bin"
-# Installs the relay, as the real one does, before it says that it is up.
+# Installs the relay and the render server, as the real one does, before it says that it is up.
 cat > "$payload/runtime/desktop.sh" <<STUB
 #!/usr/bin/env bash
 $descriptors
@@ -84,6 +84,9 @@ echo "$4" > "$FAKE_OUT/desktop-layout"
 source "$SUGARPLUM_RUNTIME_PAYLOAD/runtime/relay.sh"
 relay_install "$DPREFIX" "$2" "$1/mach-relay.log"
 echo 'launchd says hello' > "$DPREFIX$relay_errlog"
+source "$SUGARPLUM_RUNTIME_PAYLOAD/runtime/render-server.sh"
+render_server_install "$DPREFIX" "$2" "$1/render-server.log"
+echo 'QuartzCore says hello' > "$DPREFIX$render_server_errlog"
 echo "${SUGARPLUM_RUNTIME_OS_LOG_DEBUG-unset}" > "$FAKE_OUT/oslog"
 trap 'echo stopped > "$FAKE_OUT/stopped"; exit 0' TERM
 echo "$3" > "$FAKE_OUT/desktop"
@@ -99,8 +102,10 @@ $descriptors
 STUB
 cat >> "$tmp/bin/darling" <<'STUB'
 echo "darling $* DPREFIX=$DPREFIX" >> "$FAKE_OUT/darling"
-# The relay's job must still be there while Darling runs.
-if [ -e "$DPREFIX/System/Library/LaunchDaemons/org.sugarplum.mach-relay.plist" ]; then echo yes; else echo no; fi > "$FAKE_OUT/relay-at-shutdown"
+# Both jobs must still be there while Darling runs.
+for job in mach-relay render-server; do
+    if [ -e "$DPREFIX/System/Library/LaunchDaemons/org.sugarplum.$job.plist" ]; then echo "$job"; fi
+done > "$FAKE_OUT/jobs-at-shutdown"
 exit "${FAKE_SHUTDOWN_STATUS:-0}"
 STUB
 # The launcher's signal handler logs, and so runs date, before it does anything else. Where a case made the file hold, one
@@ -139,7 +144,7 @@ while [ $# -gt 0 ]; do [ "$1" = --socket ] && sock=$2; shift; done
 # FAKE_MODE=ready: exit once the desktop clients are up. FAKE_MODE=wait: stay until SIGTERM.
 if [ "${FAKE_MODE:-}" = ready ]; then while [ ! -s "$FAKE_OUT/desktop" ]; do sleep 0.1; done; fi
 [ "${FAKE_MODE:-}" = wait ] || exit "${FAKE_STATUS:-3}"
-trap 'echo term > "$FAKE_OUT/term"; exit 7' TERM
+trap 'echo term > "$FAKE_OUT/term"; exit "${FAKE_TERM_STATUS:-7}"' TERM
 echo up > "$FAKE_OUT/up"
 while :; do sleep 0.1; done
 STUB
@@ -166,7 +171,7 @@ grep -qx 'DISPLAY=unset' "$env_file" || fail 'DISPLAY not unset'
 grep -qx 'WAYLAND_DISPLAY=unset' "$env_file" || fail 'WAYLAND_DISPLAY not unset'
 grep -qx "LOG_FILE=$logdir/windowserver.log" "$env_file" || fail 'SUGARPLUM_WINDOWSERVER_LOG_FILE wrong'
 grep -qx 'SUGARPLUM_LOG=info,sugarplum_windowserver=debug,sugarplum_windowserver_base=debug' "$env_file" || fail 'SUGARPLUM_LOG wrong'
-grep -qx "ARGS=--backend drm --socket $state/session/windowserver.sock --width 1280 --height 800 --screenshot-dir $logdir" "$env_file" \
+grep -qx "ARGS=--backend drm --socket $state/session/windowserver.sock --width 1280 --height 800 --screenshot-dir $logdir --render-server $(realpath "$prefix")/usr/local/libexec/sugarplum-render-server" "$env_file" \
     || fail "arguments wrong: $(grep ^ARGS "$env_file")"
 for want in 'session start' 'XDG_SESSION_ID=42 XDG_VTNR=3 XDG_SESSION_TYPE=wayland XDG_SEAT=seat0' 'command: ' \
     'windowserver pid=' 'windowserver exited status=3' 'cleanup: darling shutdown' 'cleanup: removed' 'session end status=3'; do
@@ -302,7 +307,7 @@ echo 'compositor exit during the signal handler ok'
 # 2b. The os-log-debug file turns the debug os_log switch on for the desktop clients, and its absence turns it off.
 for flag in on off; do
     rm -f "$tmp/out/term" "$tmp/out/up" "$tmp/out/desktop" "$tmp/out/stopped" "$tmp/out/oslog"
-    if [[ $flag == on ]]; then : > "$state/session/os-log-debug"; else rm -f "$state/session/os-log-debug"; fi
+    if [[ $flag == on ]]; then touch "$state/session/os-log-debug"; else rm -f "$state/session/os-log-debug"; fi
     # A value inherited from outside never counts: only the file does.
     outside=1
     if [[ $flag == on ]]; then outside=0; fi
@@ -315,7 +320,7 @@ for flag in on off; do
     pid=
 done
 rm -f "$state/session/os-log-debug"
-echo 'debug os_log switch reaches the desktop clients through the flag file ok'
+echo 'the switch reaches the desktop clients through its flag file ok'
 
 # 2c. The desktop clients get the first entry of the first keyboard layout there is: the runner's file,
 # SUGARPLUM_RUNTIME_KEYBOARD_LAYOUT, the XKB variables, us.
@@ -349,25 +354,35 @@ want_layout 'status 1' ,de
 rm -f "$state/session/keyboard-layout"
 echo 'keyboard layout ok'
 
-# 2d. The relay is gone from the prefix after every session, once Darling has shut down, and its launchd output is kept.
-relay_gone() { # LABEL
+# 2d. The relay and the render server are gone from the prefix after every session, once Darling has shut down, and their launchd
+# output is kept.
+jobs_gone() { # LABEL
     local left
-    [[ $(cat "$tmp/out/relay-at-shutdown") == yes ]] || fail "$1: the relay was removed before Darling had shut down, or never installed"
-    left=$(find "$prefix" -name '*mach-relay*' ! -name '*.stderr')
+    [[ $(xargs < "$tmp/out/jobs-at-shutdown") == 'mach-relay render-server' ]] || fail "$1: a job was removed before Darling had shut down, or never installed: $(cat "$tmp/out/jobs-at-shutdown")"
+    left=$(find "$prefix" -name 'org.sugarplum.*')
     [[ -z $left ]] || fail "$1: the session left $left"
     [[ $(cat "$cur/relay-launchd.log") == 'launchd says hello' ]] || fail "$1: the relay's launchd output was not kept"
+    [[ $(cat "$cur/render-server-launchd.log") == 'QuartzCore says hello' ]] || fail "$1: the render server's launchd output was not kept"
 }
 session_status() { # NAME=VALUE...: run a session in the mode given there and print its status
     local status=0
-    rm -f "$tmp/out/desktop" "$tmp/out/relay-at-shutdown"
+    rm -f "$tmp/out/desktop" "$tmp/out/jobs-at-shutdown"
     env "$@" bash "$launcher" || status=$?
     echo "$status"
 }
 [[ $(session_status FAKE_MODE=ready FAKE_STATUS=0) == 0 ]] || fail 'a normal exit lost its status'
-relay_gone 'normal exit'
-[[ $(session_status FAKE_MODE=ready FAKE_STATUS=4 FAKE_SHUTDOWN_STATUS=9) == 4 ]] || fail 'a failed shutdown replaced the status'
-relay_gone 'failed shutdown'
-rm -f "$tmp/out/desktop" "$tmp/out/relay-at-shutdown"
+jobs_gone 'normal exit'
+[[ $(session_status FAKE_MODE=ready FAKE_STATUS=5 FAKE_SHUTDOWN_STATUS=9) == 5 ]] || fail 'a failed shutdown replaced the status'
+jobs_gone 'failed shutdown'
+# The render server stopped, so the compositor ended the session: the same cleanup, and its status.
+rm -f "$tmp/out/"{darling,stopped}
+[[ $(session_status FAKE_MODE=ready FAKE_STATUS=4) == 4 ]] || fail 'a session without its render server lost the status 4'
+jobs_gone 'render server stopped'
+[[ -f $tmp/out/stopped && -s $tmp/out/darling && ! -e $state/session/windowserver.sock && ! -e $state/session/windowserver.pid ]] || fail 'a session without its render server is not cleaned up'
+for want in 'windowserver exited status=4' 'cleanup: darling shutdown status=0' 'session end status=4'; do
+    grep -qF -- "$want" "$cur/session.log" || fail "session.log lacks '$want' after the render server stopped"
+done
+rm -f "$tmp/out/desktop" "$tmp/out/jobs-at-shutdown"
 env FAKE_MODE=wait bash "$launcher" &
 pid=$!
 for _ in $(seq 1 100); do [[ -s $tmp/out/desktop ]] && break; sleep 0.1; done
@@ -376,13 +391,34 @@ status=0
 wait "$pid" || status=$?
 pid=
 [[ $status == 7 ]] || fail "the status after SIGTERM with the relay installed: $status"
-relay_gone SIGTERM
+jobs_gone SIGTERM
+# Every process of the session is stopped at once, and the render server is gone before the compositor looks: that is no failure.
+rm -f "$tmp/out/desktop" "$tmp/out/jobs-at-shutdown"
+env FAKE_MODE=wait FAKE_TERM_STATUS=4 bash "$launcher" &
+pid=$!
+for _ in $(seq 1 100); do [[ -s $tmp/out/desktop ]] && break; sleep 0.1; done
+kill -TERM "$pid"
+status=0
+wait "$pid" || status=$?
+pid=
+[[ $status == 0 ]] || fail "a session that was being ended has the status $status"
+for want in 'windowserver exited status=4' 'session end status=0'; do
+    grep -qF -- "$want" "$cur/session.log" || fail "session.log lacks '$want' after everything was stopped at once"
+done
+jobs_gone 'stopped at once'
 # A cleanup that cannot run does not change the status.
 mv "$payload/runtime/relay.sh" "$tmp/relay.sh"
 [[ $(session_status FAKE_STATUS=6) == 6 ]] || fail 'a failed relay cleanup changed the status'
 grep -q 'cleanup: Mach relay removal status=1' "$cur/session.log" || fail 'a failed relay cleanup is not logged'
+[[ ! -e $prefix/System/Library/LaunchDaemons/org.sugarplum.render-server.plist ]] || fail 'the render server stays with a relay that could not be removed'
 mv "$tmp/relay.sh" "$payload/runtime/relay.sh"
-echo 'relay cleanup ok'
+# Without the script that knows the render server, nothing starts.
+mv "$payload/runtime/render-server.sh" "$tmp/render-server.sh"
+rm -f "$tmp/out/ws.env"
+[[ $(session_status FAKE_STATUS=6 2> "$tmp/refuse.err") == 1 && ! -e $tmp/out/ws.env ]] || fail 'a session without its render server'
+grep -q 'could not find the render server' "$tmp/refuse.err" || fail "what the user is told: $(cat "$tmp/refuse.err")"
+mv "$tmp/render-server.sh" "$payload/runtime/render-server.sh"
+echo 'relay and render server cleanup ok'
 
 # 3. The launcher is killed. As long as its compositor runs, there is no other session. A pid file alone, whose pid another
 # program has by now, stops nobody.
@@ -429,8 +465,8 @@ touch "$tmp/not-installed/lock"
 SUGARPLUM_RUNTIME_PAYLOAD=$tmp/not-installed/payload bash "$launcher" 2> "$tmp/refuse.err" || status=$?
 [[ $status == 1 && ! -e $tmp/out/ws.env && $(cat "$tmp/refuse.err") == *'Sugarplum is not installed'* ]] || fail "a session without a payload: status $status"
 
-# 5. The desktop clients' script: the layout and the relay are in the prefix when Darling boots, no client starts before the
-# relay serves, and a relay that does not start ends the session.
+# 5. The desktop clients' script: the layout, the relay and the render server are in the prefix when Darling boots, no client starts
+# before both serve, and one that does not start ends the session.
 desk=$tmp/desk
 dpayload=$desk/payload
 dprefix=$desk/.local/share/sugarplum/prefix
@@ -444,20 +480,23 @@ echo /F/Finder > "$dpayload/images/finder-images.txt"
 echo /D/Dock > "$dpayload/images/dock-images.txt"
 printf '%064d' 0 > "$desk/dsmos-key"
 printf '#!/bin/sh\n' > "$desk/no-sleep/sleep"
-# Records what it is asked to do, with what is there at that moment. The relay serves a while after the boot.
+# Records what it is asked to do, with what is there at that moment. The relay serves a while after the boot, and the render server
+# a while after that.
 cat > "$desk/bin/darling" <<'STUB'
 #!/usr/bin/env bash
 relay=$DPREFIX/System/Library/LaunchDaemons/org.sugarplum.mach-relay.plist
+render=$DPREFIX/System/Library/LaunchDaemons/org.sugarplum.render-server.plist
 layout=$(echo "$DPREFIX"/Users/*/Library/Preferences/com.apple.HIToolbox.plist)
 case "$*" in
     'shell uname -a')
-        echo "boot relay=$([[ -s $relay ]] && echo yes) layout=$([[ -s $layout ]] && echo yes)" >> "$DESK_OUT/steps"
-        if [[ -z ${DESK_NO_RELAY:-} ]]; then (sleep 1; echo 'serving a service port' > "$DESK_OUT/mach-relay.log") > /dev/null 2>&1 & fi ;;
+        echo "boot relay=$([[ -s $relay ]] && echo yes) render=$([[ -s $render ]] && echo yes) layout=$([[ -s $layout ]] && echo yes)" >> "$DESK_OUT/steps"
+        if [[ -z ${DESK_NO_RELAY:-} ]]; then (sleep 1; echo 'serving a service port' > "$DESK_OUT/mach-relay.log") > /dev/null 2>&1 & fi
+        if [[ -z ${DESK_NO_RENDER:-} ]]; then (sleep 2; echo 'render server ready' > "$DESK_OUT/render-server.log") > /dev/null 2>&1 & fi ;;
     'shell sw_vers') printf 'BuildVersion:\t20G1443\n' ;;
     'shell /usr/bin/env '*)
         for arg; do case $arg in */Contents/MacOS/*) name=${arg##*/} ;; esac; done
         printf '%s\n' "${@:3}" > "$DESK_OUT/$name.args"
-        echo "client serving=$(grep -c 'serving a service port' "$DESK_OUT/mach-relay.log" 2>/dev/null)" >> "$DESK_OUT/steps" ;;
+        echo "client serving=$(cat "$DESK_OUT"/{mach-relay,render-server}.log 2>/dev/null | wc -l | tr -d ' ')" >> "$DESK_OUT/steps" ;;
 esac
 STUB
 chmod +x "$desk/bin/darling" "$desk/no-sleep/sleep"
@@ -479,34 +518,28 @@ run_desktop() { # NAME=VALUE...: the output is in $desk/out, the status in $desk
 }
 run_desktop
 [[ $desktop_status == 0 && $compositor == up ]] || fail "the desktop script failed: $(cat "$desk/out")"
-[[ $(cat "$dlogs/steps") == $'boot relay=yes layout=yes\nclient serving=1\nclient serving=1' ]] || fail "the order of the desktop's steps: $(cat "$dlogs/steps")"
+[[ $(cat "$dlogs/steps") == $'boot relay=yes render=yes layout=yes\nclient serving=2\nclient serving=2' ]] || fail "the order of the desktop's steps: $(cat "$dlogs/steps")"
 grep -q '^KEYBOARD_LAYOUT layout=de source=com.apple.keylayout.German$' "$desk/out" || fail "the apps' layout is not the one given: $(cat "$desk/out")"
-# Finder and Dock are on Apple's SkyLight, with what the readback library needs. Calculator, which
-# RunningBoard starts, logs in its own directory.
+# Finder and Dock are on Apple's SkyLight, with the libraries that every app gets. Calculator, which
+# RunningBoard starts, has its output in its own directory.
 apple_images=/System/Library/PrivateFrameworks/SkyLight.framework/Versions/A/SkyLight:/System/Library/PrivateFrameworks/WatchdogClient.framework/Versions/A/WatchdogClient:/System/Library/PrivateFrameworks/login.framework/login
 inserts=/usr/lib/libdarling_crash_trace.dylib:/usr/lib/libaqua-app-metadata-test.dylib
-readback=/usr/lib/libsugarplum-layer-readback.dylib:/usr/lib/libsugarplum-preference-access.dylib:/usr/lib/libsugarplum-mounted-volumes.dylib:/usr/lib/libsugarplum-software-opencl.dylib:/usr/lib/libsugarplum-system-gaps.dylib
-socket=/Volumes/SystemRoot$desk/ws.sock
+app_inserts=/usr/lib/libsugarplum-preference-access.dylib:/usr/lib/libsugarplum-mounted-volumes.dylib:/usr/lib/libsugarplum-software-opencl.dylib:/usr/lib/libsugarplum-system-gaps.dylib
 # A client's whole command line, but for the start of its image list.
-expect_client() { # NAME LOG IMAGES INSERTS [ARGUMENT...]
-    local name=$1 log=$2 images=$3 more=$4
-    shift 4
+expect_client() { # NAME IMAGES INSERTS [ARGUMENT...]
+    local name=$1 images=$2 more=$3
+    shift 3
     sed "s|^\\(DARLING_DYLD_CACHE_PROBE_IMAGE\\)=.*\\(:/A/One:/B/Two:$images\\)\$|\\1=...\\2|" "$dlogs/$name.args" > "$desk/client"
     {
         cat <<ARGS
 DYLD_PRINT_LIBRARIES=1
-SUGARPLUM_LOG=info,$log
-SUGARPLUM_LAYER_READBACK_SOCKET=$socket
-SUGARPLUM_LAYER_READBACK_LOG_FILE=/Volumes/SystemRoot$dlogs/$name/layer-readback.log
 DYLD_SHARED_REGION=private
 DYLD_SHARED_CACHE_DIR=/Volumes/SystemRoot/opt/apple/dyld
 DARLING_DYLD_CACHE_PROBE_IMAGE=...:/A/One:/B/Two:$images
 OBJC_DISABLE_PREOPTIMIZATION=YES
-DYLD_INSERT_LIBRARIES=$inserts$more:$readback
+DYLD_INSERT_LIBRARIES=$inserts$more:$app_inserts
 DARLING_DSMOS_KEY=$(cat "$desk/dsmos-key")
 /System/Library/CoreServices/$name.app/Contents/MacOS/$name
--NSWindowHostsLayersInWindowServer
-NO
 -NSUseRemoteSavePanel
 NO
 -ApplePersistenceIgnoreState
@@ -516,9 +549,9 @@ ARGS
     } | diff - "$desk/client" || fail "$name's command line is not the one expected"
 }
 libexec=/usr/local/libexec
-expect_client Finder sugarplum_layer_readback=debug "/F/Finder:$apple_images" ":$libexec/libapple-db-shim.dylib" -QuitMenuItem YES
-# Not every frame of Dock's in a file, and its own shims before the readback library.
-expect_client Dock sugarplum_layer_readback=debug,sugarplum_layer_readback::bitmap=info "/F/Finder:/D/Dock:$apple_images" \
+expect_client Finder "/F/Finder:$apple_images" ":$libexec/libapple-db-shim.dylib" -QuitMenuItem YES
+# Dock has its own shims before those.
+expect_client Dock "/F/Finder:/D/Dock:$apple_images" \
     ":$libexec/libapple-db-shim.dylib:$libexec/libapple-icons-cache.dylib:$libexec/libapple-dock-prefs-shim.dylib"
 # SystemUIServer and ControlCenter, which the desktop test starts by these two lines, one after the other. Both are on
 # Apple's SkyLight.
@@ -526,7 +559,7 @@ starts=$(grep -E '^ *start_desktop_client (SystemUIServer|ControlCenter) ' "$her
 [[ $(wc -l <<< "$starts") -eq 2 ]] || fail "how the desktop test starts SystemUIServer and ControlCenter: $starts"
 (
     export "${desk_env[@]}" DPREFIX="$dprefix"
-    logs=$dlogs sock=$desk/ws.sock
+    logs=$dlogs
     dsmos_key=$(cat "$desk/dsmos-key")
     images=/C/Cache:/A/One:/B/Two:/S/Images paths='"/M/Eject.menu"'
     source "$dpayload/runtime/apps.sh"
@@ -534,11 +567,11 @@ starts=$(grep -E '^ *start_desktop_client (SystemUIServer|ControlCenter) ' "$her
     eval "$starts"
     wait
 )
-expect_client SystemUIServer sugarplum_layer_readback=debug "/S/Images:$apple_images" ":$libexec/libapple-db-shim.dylib" -menuExtras '("/M/Eject.menu")'
+expect_client SystemUIServer "/S/Images:$apple_images" ":$libexec/libapple-db-shim.dylib" -menuExtras '("/M/Eject.menu")'
 # ControlCenter also gets STUB_VERBOSE, and TZ where the machine has a zone.
 grep -qxF STUB_VERBOSE=1 "$dlogs/ControlCenter.args" || fail "ControlCenter's environment lacks STUB_VERBOSE=1"
 sed -i.bak -E '/^(STUB_VERBOSE|TZ)=/d' "$dlogs/ControlCenter.args"
-expect_client ControlCenter sugarplum_layer_readback=debug "/S/Images:$apple_images" ":$libexec/libapple-db-shim.dylib"
+expect_client ControlCenter "/S/Images:$apple_images" ":$libexec/libapple-db-shim.dylib"
 grep -qxF "SUGARPLUM_RBS_CHILD_LOG=/Volumes/SystemRoot$dlogs/calculator/app.log" "$dprefix/var/db/sugarplum-runningboard.env" || fail "Calculator's output does not go to calculator/app.log"
 # What names a user names carol, and nobody else has a home there.
 for each in HOME=/Users/carol USER=carol LOGNAME=carol; do
@@ -551,10 +584,19 @@ env = plistlib.load(open(sys.argv[1], "rb"))["EnvironmentVariables"]
 got = [env["SUGARPLUM_MACH_RELAY_SOCKET"], env["SUGARPLUM_MACH_RELAY_LOG_FILE"]]
 sys.exit(got != ["/Volumes/SystemRoot" + path for path in sys.argv[2:]])
 PY
+# What RunningBoard gives the apps that it starts: the same libraries, and a log filter for none of them.
+rbs=$dprefix/var/db/sugarplum-runningboard.env
+grep -qxF "DYLD_INSERT_LIBRARIES=$inserts:$libexec/libapple-db-shim.dylib:$app_inserts" "$rbs" || fail "the libraries of the apps that RunningBoard starts: $(cat "$rbs")"
+if grep '^SUGARPLUM_' "$rbs" | grep -v '^SUGARPLUM_RBS_CHILD_LOG=' >&2; then fail 'RunningBoard gives its apps settings that none of them reads'; fi
+# Without a render server nothing can be drawn, so the session ends, and no client is started.
+run_desktop DESK_NO_RENDER=1 PATH="$desk/no-sleep:$desk/bin:$PATH"
+[[ $desktop_status != 0 && $compositor == stopped ]] || fail "a render server that does not start leaves the session up (status $desktop_status)"
+grep -q 'the render server did not start' "$desk/out" || fail "a render server that does not start is not reported: $(cat "$desk/out")"
+[[ $(cat "$dlogs/steps") == 'boot relay=yes render=yes layout=yes' ]] || fail 'a client was started without the render server'
 run_desktop DESK_NO_RELAY=1 PATH="$desk/no-sleep:$desk/bin:$PATH"
 [[ $desktop_status != 0 && $compositor == stopped ]] || fail "a relay that does not start leaves the session up (status $desktop_status)"
 grep -q 'the Mach relay did not start' "$desk/out" || fail 'a relay that does not start is not reported'
-[[ $(cat "$dlogs/steps") == 'boot relay=yes layout=yes' ]] || fail 'a client was started without the relay'
+[[ $(cat "$dlogs/steps") == 'boot relay=yes render=yes layout=yes' ]] || fail 'a client was started without the relay'
 echo 'desktop clients ok'
 
 # 6. The runner leaves the layout as a file for the launcher, or removes it, once finish() and the watchdog are there to
@@ -588,7 +630,7 @@ session_of_user() { # NAME=VALUE...
 [[ $(session_of_user) == 'carol 123456 uid of carol /home/carol/.local/share/sugarplum/prefix /home/carol/.local/state/sugarplum/session/windowserver.sock ' ]] || fail "the runner's own session: $(session_of_user)"
 [[ $(session_of_user SUGARPLUM_HARNESS_SESSION_USER=dave SUGARPLUM_HARNESS_SESSION_PASSWORD=pw) == 'dave pw uid of dave /home/dave/.local/share/sugarplum/prefix /home/dave/.local/state/sugarplum/session/windowserver.sock sudo -A -u dave -H' ]] ||
     fail "another user's session: $(session_of_user SUGARPLUM_HARNESS_SESSION_USER=dave)"
-finish_run() { # [RM-STATUS]: the steps of finish() in a run with a session, and its last line
+finish_run() { # [RM-STATUS [WSLOG-LINE]]: the steps of finish() in a run with a session, and its last line
     set +o pipefail # the caller looks at the output only
     (
         set -e # as in the runner; $() turns it off
@@ -596,6 +638,9 @@ finish_run() { # [RM-STATUS]: the steps of finish() in a run with a session, and
         ws_logdir='' work=$HOME/sugarplum-work as_user=() watchdog_file=$tmp/no-watchdog stock=stock before_dyld=same results=()
         mkdir -p "$session" "$logs"
         echo de > "$session/keyboard-layout"
+        rm -rf "$logs/session"
+        if [[ -n ${2:-} ]]; then mkdir "$logs/session"; echo "$2" > "$logs/session/windowserver.log"; fi
+        session_verdict() { :; }
         log() { :; }
         sleep() { :; }
         ws_alive() { return 1; }
@@ -615,9 +660,14 @@ finish_run() { # [RM-STATUS]: the steps of finish() in a run with a session, and
 }
 got=$(finish_run)
 [[ $got == "ended state.conf kde rm -f $tmp/runner-session/keyboard-layout SDDM_SESSION_CHECK PASS" ]] || fail "finish(): $got"
-[[ ! -e $tmp/runner-session/keyboard-layout ]] || fail 'finish() leaves the layout file'
+[[ -z $(ls "$tmp/runner-session") ]] || fail "finish() leaves $(ls "$tmp/runner-session")"
 got=$(finish_run 1)
 [[ $got == *'keyboard-layout SDDM_SESSION_CHECK PASS' ]] || fail "finish() stops when the layout file cannot be removed: $got"
+# A session that ended because its render server stopped fails the run. At a logout the compositor's log ends in another way.
+got=$(finish_run 0 'INFO x: exiting reason=SIGTERM')
+[[ $got == *'SDDM_SESSION_CHECK PASS' ]] || fail "finish() after a logout: $got"
+got=$(finish_run 0 'ERROR x: the render server stopped: ending the session')
+[[ $got == *'FAIL the render server stopped during the session'*'SDDM_SESSION_CHECK FAIL (rc=1)' ]] || fail "finish() after the render server stopped: $got"
 # The watchdog of a runner that is gone, with a state.conf that cannot be restored and no KDE session to return to.
 (
     session=$tmp/runner-session saved=$tmp/state.conf.saved
@@ -630,7 +680,7 @@ got=$(finish_run 1)
     wait "$gone"
     bash -c "$(sed -n "/^setsid bash -c '$/,/^' watchdog /p" "$runner" | sed '1d;$d')" watchdog "$tmp/watchdog.pid" "$gone" 0 "$saved" state.conf "$session" "$tmp/out/sudo" '' || true
     [[ $(cat "$tmp/out/sudo") == *"$saved state.conf" ]] || fail 'the watchdog does not restore state.conf'
-    [[ ! -e $session/keyboard-layout ]] || fail 'the watchdog leaves the layout file'
+    [[ -z $(ls "$session") ]] || fail "the watchdog leaves $(ls "$session")"
 )
 [[ $(sed -n '/^step_e() {/,/^}/p' "$runner" | grep -oE 'wait_for .the Mach relay. .*relay_serving|aqua_check_binaries' | awk '{print $1}' | xargs) == 'wait_for aqua_check_binaries' ]] \
     || fail 'the runner checks the binaries before the relay serves'

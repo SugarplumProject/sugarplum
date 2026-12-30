@@ -86,11 +86,11 @@ make_payload() {
     put /D/Dock "$payload/images/dock-images.txt"
     for f in RunningBoard sugarplum-runningboardd libapple-{lsd,db,dock-prefs,filecoordination,icons}-shim.dylib libapple-icons-cache.dylib; do put "our $f" "$payload/shims/$f"; done
     for f in dyld-cache-probe libdyld-cache-probe.dylib; do put "our $f" "$payload/darling/$f"; done
-    for f in sugarplum-windowserver sugarplum-mach-relay; do put "our $f" "$payload/bin/$f"; done
+    for f in sugarplum-windowserver sugarplum-mach-relay sugarplum-render-server; do put "our $f" "$payload/bin/$f"; done
     chmod 755 "$payload/bin/"*
     put 'archive-hash x' "$payload/darling-archive.sha256"
     put version "$payload/overlays/System/Library/CoreServices/SystemVersion.plist"
-    for f in libsugarplum-{layer-readback,preference-access,mounted-volumes,software-opencl,system-gaps} libdarling_crash_trace libaqua-app-metadata-test system/libsystem_eligibility; do
+    for f in libsugarplum-{preference-access,mounted-volumes,software-opencl,system-gaps} libdarling_crash_trace libaqua-app-metadata-test system/libsystem_eligibility; do
         put "our $f" "$payload/overlays/usr/lib/$f.dylib"
         chmod 755 "$payload/overlays/usr/lib/$f.dylib"
     done

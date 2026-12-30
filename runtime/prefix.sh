@@ -32,8 +32,8 @@ prefix_own=(
     '.*' var
     # What the running system and the apps write.
     'Library/Caches/*' 'System/Library/Caches/*' 'Library/Preferences/*'
-    # The jobs that daemons.sh and relay.sh put in a prefix.
-    System/Library/LaunchDaemons/{com.apple.runningboard,com.apple.iconservices.iconservicesagent,org.sugarplum.mach-relay}.plist
+    # The jobs that daemons.sh, relay.sh and render-server.sh put in a prefix.
+    System/Library/LaunchDaemons/{com.apple.runningboard,com.apple.iconservices.iconservicesagent,org.sugarplum.{mach-relay,render-server}}.plist
 )
 
 prefix_log() { printf 'prefix: %s\n' "$*" >&2; }

@@ -19,13 +19,14 @@ if [[ ! -s $payload/runtime/paths.sh ]]; then echo "Sugarplum is not installed o
 # shellcheck source=runtime/paths.sh
 source "$payload/runtime/paths.sh"
 export SUGARPLUM_RUNTIME_OS_LOG_DEBUG=${SUGARPLUM_HARNESS_OS_LOG_DEBUG:-0}
-if [[ -n ${SUGARPLUM_HARNESS_APP_LOG:-} ]]; then export SUGARPLUM_RUNTIME_APP_LOG=$SUGARPLUM_HARNESS_APP_LOG; fi
 # shellcheck source=runtime/prefix.sh
 source "$payload/runtime/prefix.sh"
 # shellcheck source=runtime/daemons.sh
 source "$payload/runtime/daemons.sh"
 # shellcheck source=runtime/relay.sh
 source "$payload/runtime/relay.sh"
+# shellcheck source=runtime/render-server.sh
+source "$payload/runtime/render-server.sh"
 launchservicesd_extra_images=${SUGARPLUM_HARNESS_LSD_EXTRA_IMAGES:-}
 # shellcheck source=harness/tests/sugarplum-vm-trace.sh
 source "$stage/sugarplum-vm-trace.sh"
@@ -47,9 +48,10 @@ harness_prefix() { # NAME
     mask=$(umask)
     umask 022
     prefix_ensure "$DPREFIX" || return 1
-    # A run that was killed leaves its Darling, and the job of its Mach relay.
+    # A run that was killed leaves its Darling, and the jobs of its Mach relay and its render server.
     prefix_shutdown "$DPREFIX" > /dev/null 2>&1 || true
     relay_remove "$DPREFIX"
+    render_server_remove "$DPREFIX"
     prefix_prepare "$DPREFIX" || return 1
     umask "$mask"
     echo "PREFIX $DPREFIX is ready"

@@ -3,12 +3,14 @@
 # Runs as the user inside the logind session SDDM created, and needs no environment. First it gets the user's prefix ready
 # (prepare.sh), which takes a while at the first login. If that fails, there is no session. Then it starts the
 # sugarplum-windowserver DRM compositor on that session's seat (LIBSEAT_BACKEND=logind) in the foreground and ends when
-# the compositor exits, which returns SDDM to the greeter. Ctrl+Alt+Backspace in the compositor exits it.
+# the compositor exits, which returns SDDM to the greeter. Ctrl+Alt+Backspace in the compositor exits it. It also exits, with the
+# status 4, when the render server stops. This ends with the compositor's status, after the same cleanup. At a logout the compositor
+# exits first, with 0, and only then does this stop Darling with the render server.
 # paths.sh says where everything is ($state below is its SUGARPLUM_RUNTIME_STATE).
 # If the file $state/session/os-log-debug exists, the Mac apps have debug-level os_log (SUGARPLUM_RUNTIME_OS_LOG_DEBUG=1).
 # The apps' keyboard layout is that of the file $state/session/keyboard-layout, which a test run writes and
 # removes at its end, else SUGARPLUM_RUNTIME_KEYBOARD_LAYOUT, else XKB_DEFAULT_LAYOUT with XKB_DEFAULT_VARIANT, else us.
-# The desktop clients install the Mach relay in the prefix. It is removed again after Darling has shut down.
+# The desktop clients install the Mach relay and the render server in the prefix. Both are removed again after Darling has shut down.
 # Layout: $state/logs/session-<stamp>.XXXXXX/{session.log,wayland.log,windowserver.log}, symlink $state/session/current
 # pointing at it, socket $state/session/windowserver.sock, pid $state/session/windowserver.pid, and $state/session/lock.
 # Two files are locked for as long as this runs. What it starts gets neither descriptor, but for the exceptions below, or a daemon
@@ -91,9 +93,7 @@ fi
 
 slog "session start pid=$$ user=$(id -un)"
 slog "XDG_SESSION_ID=${XDG_SESSION_ID:-} XDG_VTNR=${XDG_VTNR:-} XDG_SESSION_TYPE=${XDG_SESSION_TYPE:-} XDG_SEAT=${XDG_SEAT:-}"
-cmd=("$bin" --backend drm --socket "$sock" --width 1280 --height 800 --screenshot-dir "$logdir")
 slog "keyboard layout=$keyboard_layout"
-slog "command: env -u DISPLAY -u WAYLAND_DISPLAY LIBSEAT_BACKEND=logind SUGARPLUM_WINDOWSERVER_LOG_FILE=$logdir/windowserver.log SUGARPLUM_LOG=info,sugarplum_windowserver=debug,sugarplum_windowserver_base=debug ${cmd[*]}"
 
 ws_pid=
 prepare=
@@ -146,6 +146,16 @@ if [[ -n $stopped || $rc != 0 ]]; then
 fi
 slog 'the prefix is ready'
 
+# The compositor takes this program for the render server and no other. Its path is only known now that there is a prefix.
+# shellcheck source=/dev/null
+if ! render_server=$(source "$runtime/render-server.sh" && render_server_program "$DPREFIX" 2>> "$log"); then
+    slog 'refusing to start: no path of the render server'
+    echo "sugarplum-session: could not find the render server, see $log" >&2
+    slog 'session end status=1'
+    exit 1
+fi
+cmd=("$bin" --backend drm --socket "$sock" --width 1280 --height 800 --screenshot-dir "$logdir" --render-server "$render_server")
+slog "command: env -u DISPLAY -u WAYLAND_DISPLAY LIBSEAT_BACKEND=logind SUGARPLUM_WINDOWSERVER_LOG_FILE=$logdir/windowserver.log SUGARPLUM_LOG=info,sugarplum_windowserver=debug,sugarplum_windowserver_base=debug ${cmd[*]}"
 env -u DISPLAY -u WAYLAND_DISPLAY LIBSEAT_BACKEND=logind \
     SUGARPLUM_WINDOWSERVER_LOG_FILE="$logdir/windowserver.log" SUGARPLUM_LOG=info,sugarplum_windowserver=debug,sugarplum_windowserver_base=debug \
     "${cmd[@]}" > "$logdir/wayland.log" 2>&1 8<&- &
@@ -161,6 +171,12 @@ slog "windowserver exited status=$rc"
 if [[ -n $killer ]]; then
     kill "$killer" 2>/dev/null || true
     wait "$killer" 2>/dev/null || true
+    # When every process of the session gets the signal at once, the render server can stop before the compositor has read its own
+    # signal. The session was ending already, so that is no failure.
+    if [[ $rc == 4 ]]; then
+        slog 'the render server stopped while the session was being ended'
+        rc=0
+    fi
 fi
 trap '' TERM HUP INT
 kill -TERM "$desktop" 2>/dev/null || true
@@ -170,7 +186,7 @@ timeout -k 2 10 darling shutdown </dev/null >> "$log" 2>&1 8<&- 9>&-
 shutdown_rc=$?
 slog "cleanup: darling shutdown status=$shutdown_rc"
 if [[ $rc == 0 ]]; then rc=$shutdown_rc; fi
-# A later boot of the prefix must not load a relay job that points at this session's socket. It does not change the status.
+# A later boot of the prefix must not load jobs that point at this session's socket. This does not change the status.
 # shellcheck disable=SC2154 # relay_errlog comes from relay.sh
 (
     # shellcheck source=/dev/null
@@ -179,6 +195,14 @@ if [[ $rc == 0 ]]; then rc=$shutdown_rc; fi
     relay_remove "$DPREFIX"
 ) >> "$log" 2>&1
 slog "cleanup: Mach relay removal status=$?"
+# shellcheck disable=SC2154 # render_server_errlog comes from render-server.sh
+(
+    # shellcheck source=/dev/null
+    source "$runtime/render-server.sh" || exit 1
+    if [[ -f $DPREFIX$render_server_errlog ]]; then cp -f "$DPREFIX$render_server_errlog" "$logdir/render-server-launchd.log"; fi
+    render_server_remove "$DPREFIX"
+) >> "$log" 2>&1
+slog "cleanup: render server removal status=$?"
 rm -f "$sock" "$pidfile"
 slog "cleanup: removed $sock"
 slog "session end status=$rc"

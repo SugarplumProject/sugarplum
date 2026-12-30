@@ -192,6 +192,28 @@ run drm 'MARK=hi aqua_backend_exec '"$tmp"'/bin/compositor --socket /s > /dev/nu
 grep -q "env=hi args=--socket /s --backend drm --screenshot-dir $logs\$" "$tmp/out" || fail "drm args: $(cat "$tmp/out")"
 echo "ok exec"
 
+# A compositor that ended during a run fails it, and the reason is the one in its log. One that still runs, was never started or was
+# ended on purpose says nothing.
+ran() { run winit "$1"' aqua_compositor_ran "$pid" "$logs/ws.log" && echo fine; { kill "$pid"; wait "$pid"; } 2> /dev/null || true'; }
+echo 'INFO x: Smithay DRM compositor started' > "$logs/ws.log"
+[[ $(ran 'sleep 60 > /dev/null & pid=$!;') == fine ]] || fail "a compositor that runs: $(ran 'sleep 60 > /dev/null & pid=$!;')"
+[[ $(ran 'pid=;') == fine ]] || fail 'no compositor'
+[[ $(ran '(exit 101) & pid=$!; sleep .3;') == 'COMPOSITOR_DIED status=101: see ws.log' ]] || fail "a compositor that crashed: $(ran '(exit 101) & pid=$!; sleep .3;')"
+[[ $(ran 'true & pid=$!; sleep .3;') == 'COMPOSITOR_DIED status=0: see ws.log' ]] || fail 'a compositor that exited with 0'
+echo 'ERROR x: the render server stopped: ending the session' >> "$logs/ws.log"
+[[ $(ran '(exit 4) & pid=$!; sleep .3;') == 'COMPOSITOR_DIED status=4: the render server stopped (see render-server-launchd.log)' ]] || fail "a compositor without its render server: $(ran '(exit 4) & pid=$!; sleep .3;')"
+# In a runner's cleanup it turns a passing run into a failure, and keeps the status of one that failed.
+cleanup_of() { # RUNNER STATUS: the first steps of cleanup() with a compositor that is gone
+    local first
+    first=$(sed -n '/^cleanup() {/,/^}/p' "$here/$1" | grep -B 5 -m 1 '^    aqua_compositor_ran ')
+    run winit "(exit 4) & ws=\$! ws_pid=\$!; sleep .3; $first"$'\n''echo "rc=$rc"; }; trap cleanup EXIT; exit '"$2"
+}
+for runner in sugarplum-vm-native-events.sh sugarplum-vm-finder.sh sugarplum-vm-dock.sh; do
+    [[ $(cleanup_of "$runner" 0) == COMPOSITOR_DIED*rc=1 ]] || fail "$runner passes without its compositor: $(cleanup_of "$runner" 0)"
+    [[ $(cleanup_of "$runner" 130) == COMPOSITOR_DIED*rc=130 ]] || fail "$runner loses the status of a run that failed: $(cleanup_of "$runner" 130)"
+done
+echo "ok compositor that ended"
+
 # The KDE shortcut block: asked for and lifted over D-Bus. A failed restore says so and leaves the flag for the exit path.
 [[ $(run winit 'block_kde_shortcuts true') == *'org.kde.KGlobalAccel.blockGlobalShortcuts true' ]] || fail "shortcut block"
 out=$(run winit 'kde_shortcuts_need_restore=1; restore_kde_shortcuts; echo "need=$kde_shortcuts_need_restore"')

@@ -21,8 +21,10 @@ unset "${!SUGARPLUM_@}"
 r=$T/repo
 mkdir -p "$r"/{harness/{vm,tools,tests,probes,macos-probe},runtime/{image,session/sddm},compat/{src,shims},rust/{crates/ws/src,scripts},scripts,config/cache-allowlists,docs}
 cp "$repo"/harness/vm/*.sh "$r/harness/vm/"
-cp "$repo/harness/tools/tree-sig.py" "$r/harness/tools/"
+cp "$repo"/harness/tools/{tree-sig.py,media.sh} "$r/harness/tools/"
 cp "$repo"/scripts/{in-submodule,submodule-pin}.sh "$r/scripts/"
+mkdir "$r/scripts/lib"
+cp "$repo/scripts/lib/builds.sh" "$r/scripts/lib/"
 cp "$here/sugarplum-vm-binaries.sh" "$r/harness/tests/"
 printf '%s\n' SUGARPLUM_HARNESS_DEBIAN_VM_USER=tester "SUGARPLUM_HARNESS_DEBIAN_VM_PASSWORD=\"a pass'word\"" SUGARPLUM_HARNESS_DEBIAN_VM_PORT=1 > "$r/.env"
 echo 'one' > "$r/rust/crates/ws/src/main.rs"
@@ -48,15 +50,17 @@ builder() { # SCRIPT NAME OUTPUT...
 builder rust/scripts/build-windowserver.sh windowserver dist/windowserver/sugarplum-windowserver
 builder compat/build-overlays.sh overlays dist/overlays/System/Library/CoreServices/SystemVersion.plist \
     dist/overlays/usr/lib/lib{sugarplum-preference-access,sugarplum-mounted-volumes,sugarplum-software-opencl,sugarplum-system-gaps}.dylib
-builder rust/scripts/build-mach-o.sh mach-o dist/mach-o/{libsugarplum-layer-readback.dylib,sugarplum-mach-relay}
-builder harness/probes/build.sh probes dist/probes/{memory-entry-probe,skylight-client-probe,freadlink-probe,finder-services-probe,window-buffer-probe}
+builder rust/scripts/build-mach-o.sh mach-o dist/mach-o/{sugarplum-mach-relay,sugarplum-render-server}
+builder harness/probes/build.sh probes dist/probes/{memory-entry-probe,skylight-client-probe,freadlink-probe,finder-services-probe,window-buffer-probe,render-server-probe}
 # The overlay build first removes what an earlier one left, by the real script's own line.
 clean=$(grep '^rm -rf "${overlay_dir:?}"/' "$repo/compat/build-overlays.sh")
 sed -i.bak "2a\\
 overlay_dir=dist/overlays; $clean" "$r/compat/build-overlays.sh"
 builder compat/shims/build-finder-compat.sh finder dist/overlays/finder/{libsystem_eligibility,libfinder-page-trace}.dylib
 builder compat/shims/build-apple-lsd.sh apple-lsd dist/apple-lsd/lsd/{RunningBoard,libapple-lsd-shim.dylib}
-builder harness/tools/apple-daemons.sh apple-daemons dist/apple-daemons/{launchservicesd,lsd,filecoordinationd,iconservicesd}
+# Apple's files, as `just extract-media` leaves them.
+mkdir -p "$r"/media/20G1443/{dyld,daemons,ui,opencl,core,finder-icons,apps,extras}
+for f in launchservicesd lsd filecoordinationd iconservicesd; do echo "$f" > "$r/media/20G1443/daemons/$f"; done
 builder compat/shims/build-apple-lsd-list.sh apple-lsd-list dist/apple-lsd/list/apple-lsd-list
 builder compat/shims/build-apple-db.sh apple-db dist/apple-lsd/db/libapple-db-shim.dylib
 builder compat/shims/build-apple-filecoordination.sh apple-filecoordination dist/apple-lsd/filecoordination/libapple-filecoordination-shim.dylib
@@ -120,12 +124,12 @@ import hashlib, json, pathlib, shutil, sys
 root = pathlib.Path(sys.argv[1])
 def digest(path): return hashlib.sha256(path.read_bytes()).hexdigest()
 inputs = {f"payload:{name}": digest(root / "payload" / name) for name in (
-    "darling/darling.tar.zst", "darling/dyld-cache-probe", "overlays/usr/lib/libsugarplum-layer-readback.dylib")}
+    "darling/darling.tar.zst", "darling/dyld-cache-probe", "overlays/usr/lib/libsugarplum-system-gaps.dylib")}
 inputs |= {"apple:daemons/lsd": digest(root / "apple/20G1443/daemons/lsd"), "apple:ui": "a tree of Apple's"}
 name = hashlib.sha256(json.dumps(inputs).encode()).hexdigest()[:16]
 system = root / "images" / name / "libexec/darling"
 paths = {f"libexec/darling/{folder}": {"type": "folder"} for folder in ("private", "private/var", "usr", "usr/lib")}
-for path, source in {"usr/lib/dyld": "darling/dyld-cache-probe", "usr/lib/libsugarplum-layer-readback.dylib": "overlays/usr/lib/libsugarplum-layer-readback.dylib"}.items():
+for path, source in {"usr/lib/dyld": "darling/dyld-cache-probe", "usr/lib/libsugarplum-system-gaps.dylib": "overlays/usr/lib/libsugarplum-system-gaps.dylib"}.items():
     (system / path).parent.mkdir(parents=True, exist_ok=True)
     shutil.copyfile(root / "payload" / source, system / path)
     paths[f"libexec/darling/{path}"] = {"type": "file", "sha256": digest(system / path), "from": f"payload:{source}"}
@@ -170,7 +174,7 @@ ran() { ((status == 0)) && said installed && said RAN; }
 # The run stopped before the test: the runner's command never reached the VM.
 stopped() { ((status != 0)) && ! grep -q '^export SUGARPLUM_HARNESS_VM_LOCK_TOKEN=' "$T/ssh"; }
 ws=$vm/sugarplum-work/stage/payload/bin/sugarplum-windowserver
-all='apple-daemons apple-db apple-filecoordination apple-icons apple-lsd apple-lsd-list dyld-cache-probe finder mach-o overlays probes windowserver'
+all='apple-db apple-filecoordination apple-icons apple-lsd apple-lsd-list dyld-cache-probe finder mach-o overlays probes windowserver'
 
 # --- current --------------------------------------------------------------------------------------------------------
 vm_test
@@ -280,14 +284,17 @@ echo old > "$r/dist/windowserver/sugarplum-windowserver"
 vm_test
 ran && [[ $(builds) == windowserver && $(cat "$ws") == *untracked* ]] || fail "another file in dist/: built '$(builds)'"
 
-# Two libraries that the overlay build made once. The second is another build's now, so the old copy must not replace it.
-strays=(System/Library/PrivateFrameworks/SkyLight.framework/Versions/A/SkyLight usr/lib/libsugarplum-layer-readback.dylib)
-for f in "${strays[@]}"; do mkdir -p "$r/dist/overlays/${f%/*}"; echo old > "$r/dist/overlays/$f"; done
+# Libraries that a build made once: in the folders of both builds, and on the VM. None of them gets into what an image is made from.
+strays=(System/Library/PrivateFrameworks/SkyLight.framework/Versions/A/SkyLight usr/lib/libsugarplum-gone.dylib)
+for f in "${strays[@]}"; do
+    mkdir -p "$r/dist/overlays/${f%/*}" "$vm/sugarplum-work/stage/payload/overlays/${f%/*}"
+    echo old | tee "$r/dist/overlays/$f" > "$vm/sugarplum-work/stage/payload/overlays/$f"
+done
+echo old > "$r/dist/mach-o/libsugarplum-gone.dylib"
 vm_test
 ran && [[ $(builds) == overlays && ! -e $r/dist/overlays/${strays[0]} && ! -e $r/dist/overlays/${strays[1]} && \
-    ! -e $vm/sugarplum-work/stage/payload/overlays/${strays[0]} ]] || fail "a library in dist/ that is not built any more: built '$(builds)', staged '$(staged)'"
-cmp -s "$r/dist/mach-o/libsugarplum-layer-readback.dylib" "$vm/sugarplum-work/stage/payload/overlays/usr/lib/libsugarplum-layer-readback.dylib" \
-    || fail 'the readback library on the VM is not the one in dist/mach-o'
+    ! -e $vm/sugarplum-work/stage/payload/overlays/${strays[0]} && -z $(find "$vm/sugarplum-work/stage" "$opt" -name '*sugarplum-gone*') ]] || fail "a library in dist/ that is not built any more: built '$(builds)', staged '$(staged)'"
+rm "$r/dist/mach-o/libsugarplum-gone.dylib"
 
 # Each source rebuilds only what is made from it.
 echo changed >> "$r/compat/src/a.c"
@@ -299,14 +306,18 @@ ran && [[ $(builds) == 'apple-db apple-filecoordination apple-icons apple-lsd ap
 echo changed >> "$r/harness/probes/a.c"
 vm_test
 ran && [[ $(builds) == probes ]] || fail "a changed test program: built '$(builds)'"
-# Nothing runs without Apple's daemons.
-cp -p "$r/harness/tools/apple-daemons.sh" "$T/daemons.sh"
-printf '#!/bin/sh\nexit 1\n' > "$r/harness/tools/apple-daemons.sh"
+# Nothing runs without Apple's files, or with those of the scripts before `sugarplum extract`.
+mv "$r/media/20G1443/daemons" "$T/daemons"
 vm_test
-stopped && [[ -z $(builds) ]] && said 'the build of apple-daemons failed' || fail "no launchservicesd: built '$(builds)'"
-mv "$T/daemons.sh" "$r/harness/tools/apple-daemons.sh"
+stopped && [[ ! -s $T/ssh ]] && said 'media/20G1443 lacks daemons.' || fail "no daemons: status $status"
+mkdir "$r/media/20G1443/root"
 vm_test
-ran && [[ $(builds) == apple-daemons ]] || fail "launchservicesd is back: built '$(builds)'"
+stopped && [[ ! -s $T/ssh ]] && said 'just extract-media INSTALLER' && said 'Remove media/20G1443 (' || fail "the old layout: status $status"
+rmdir "$r/media/20G1443/root"
+mv "$T/daemons" "$r/media/20G1443/daemons"
+echo changed >> "$r/media/20G1443/daemons/lsd"
+vm_test
+ran && [[ -z $(builds) && $(staged) == 'lsd manifest.sha256' ]] || fail "another lsd: built '$(builds)', staged '$(staged)'"
 
 hook() { echo "$1" > "$T/hook-build"; echo "$2" > "$T/hook"; } # NAME COMMANDS: what the build NAME does first
 echo three > "$r/rust/crates/ws/src/main.rs"

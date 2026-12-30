@@ -22,10 +22,13 @@ if [[ ${1:-} == work ]]; then
     source "${BASH_SOURCE[0]%/*}/daemons.sh"
     # shellcheck source=runtime/relay.sh
     source "${BASH_SOURCE[0]%/*}/relay.sh"
+    # shellcheck source=runtime/render-server.sh
+    source "${BASH_SOURCE[0]%/*}/render-server.sh"
     prefix_ensure "$prefix"
-    # A session that was killed leaves Darling running, and the job of its Mach relay behind.
+    # A session that was killed leaves Darling running, and the jobs of its Mach relay and its render server behind.
     prefix_shutdown "$prefix" >/dev/null 2>&1 || true
     relay_remove "$prefix"
+    render_server_remove "$prefix"
     prefix_prepare "$prefix"
     exit 0
 fi

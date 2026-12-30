@@ -4,7 +4,7 @@ import struct
 from pathlib import Path
 from uuid import UUID
 
-cache = Path(__file__).resolve().parents[1] / "media/20G1443/dyld/dyld_shared_cache_x86_64"
+cache = Path(__file__).resolve().parents[2] / "media/20G1443/dyld/dyld_shared_cache_x86_64"
 with cache.open("rb") as source:
     source.seek(88)
     if UUID(bytes=source.read(16)) != UUID("189a6052-c484-3fd5-80ef-60e6747735c8"):

@@ -48,7 +48,7 @@ As a test: could a Mac program, or a person using it, tell this apart from Big S
 
 These do not count:
 
-- **How we get the result**: the Mach relay, our crates, the software readback, Darling's internals. If such a choice leaks out, the leak counts.
+- **How we get the result**: the Mach relay, our crates, the software rendering, Darling's internals. If such a choice leaks out, the leak counts.
 - **Values that vary on Big Sur too**: exact window IDs, pids, timestamps. Their rules do count, such as whether IDs are reused.
 - **Correct differences in setup**: reporting the real display instead of the reference VM's is parity.
 - **Speed alone**, unless it changes the outcome, such as a dropped click or a timeout.

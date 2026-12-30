@@ -119,10 +119,13 @@ job darling:/System/Library/LaunchDaemons/com.apple.runningboard.plist /usr/shar
 # For the Dock's preferences.
 file payload:shims/libapple-dock-prefs-shim.dylib /usr/local/libexec/libapple-dock-prefs-shim.dylib 0755
 
-# --- the Mach relay ------------------------------------------------------------------------------------------------
+# --- the Mach relay and the render server --------------------------------------------------------------------------
 # Its job is of one run, and so in the prefix (relay.sh).
 file payload:bin/sugarplum-mach-relay /usr/local/libexec/sugarplum-mach-relay 0755
 file payload:runtime/image/sugarplum-mach-relay.sh /usr/local/libexec/sugarplum-mach-relay.sh 0644
+# The render server, whose job is of one run too (render-server.sh).
+file payload:bin/sugarplum-render-server /usr/local/libexec/sugarplum-render-server 0755
+file payload:runtime/image/sugarplum-render-server.sh /usr/local/libexec/sugarplum-render-server.sh 0644
 
 # --- checks --------------------------------------------------------------------------------------------------------
 # The apps list Apple's SkyLight in the cache. What does not, such as launchservicesd, gets Darling's stock one, only as a link-time

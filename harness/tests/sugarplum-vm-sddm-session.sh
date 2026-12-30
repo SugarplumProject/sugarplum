@@ -381,6 +381,11 @@ finish() {
             rc=1
         fi
     fi
+    # The end of the session stops the compositor before Darling and its render server, so it never ends for this at a logout.
+    if grep -q 'the render server stopped: ending the session' "$logs/session/windowserver.log" 2>/dev/null; then
+        echo 'FAIL the render server stopped during the session, which ended it (see session/render-server-launchd.log)'
+        [[ $rc != 0 ]] || rc=1
+    fi
     if [[ -d $logs/session ]]; then
         (session_verdict) || { echo "FAIL the verdict on the apps on Apple's SkyLight"; [[ $rc != 0 ]] || rc=1; }
     fi
@@ -440,8 +445,8 @@ setsid bash -c '
     </dev/null >/dev/null 2>&1 &
 log "watchdog started deadline=$((deadline + prepare_limit))s+30"
 
-# The launcher gets the keyboard layout as a file too. finish() and the watchdog remove it, so it is only written now that both
-# are there.
+# The launcher gets the keyboard layout as a file too. finish() and the watchdog remove it, so it is only written now that both are
+# there.
 session_file keyboard-layout "${SUGARPLUM_HARNESS_KEYBOARD_LAYOUT:-}"
 
 # True if neither the runner's user nor the session's has a ~/sugarplum-work.

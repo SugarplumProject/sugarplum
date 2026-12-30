@@ -1,0 +1,14 @@
+#!/bin/sh
+# After the package's files are in place. It installs nothing of Sugarplum itself: `sugarplum setup` does that, which asks for the macOS
+# installer and the key. It can run again at any time.
+set -e
+
+if [ "$1" = configure ]; then
+    systemd-sysusers sugarplum-setup.conf
+    if [ -d /run/systemd/system ]; then systemctl daemon-reload; fi
+    if [ -e /opt/sugarplum/payload ]; then
+        echo "Run 'sugarplum update' to finish the update of Sugarplum."
+    else
+        echo "Run 'sugarplum setup' to set up Sugarplum."
+    fi
+fi

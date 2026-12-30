@@ -200,18 +200,18 @@ if [[ ${2:-} == systemuiserver || ${2:-} == controlcenter ]]; then
             status_item "$owner" "${extra_title[$extra]}"
             case $extra in
                 Eject) check_region "$image" "38x24+$item_x+0" \
-                    1b0e2e70ed681b6ebeaffa56bb25f9e7bf69af979713827eee4202e8c551e766 \
-                    019eff9a9d3a5bc9e772ff3fca382e5467893760434dd7d5c22c8a0913276c5b ;;
+                    no-reference-at-1x \
+                    c9382e2589c45cca8d39b6276eafd069bede2912ba85232842dbfbd2514d29d9 ;;
                 TimeMachine) check_region "$image" "38x24+$item_x+0" \
-                    b3861bf2e81d82ef070c371ea01b133963295f655f95d12f28ddafe67251fa0b \
-                    a430c7362e3ab56b4a973361b349a2b5e3e97b5749f5cf6973d9897a944027dc ;;
+                    no-reference-at-1x \
+                    a9b4c1efc343e2be6e38d5a202a6439837cb48728dafa01925b5f08e7a68e5de ;;
             esac
         done
         # The 1x reference of this region is from before Finder moved to Apple's SkyLight. It has not been recorded again, because
         # the session runs at 2x on our VM.
         check_region "$image" 260x106+1020+24 \
-            6d47d1a8ab7d7c4df5a8e4f10078ed8b245c65a2e2bb095169bd1133c4f9f532 \
-            4cbc441010487f7ea473ee3c133b5f6413f44505f59c42131528bf68fb585e7d
+            no-reference-at-1x \
+            1614c4bc2016d8a106d2656982a9e6437c02cc090570196b742805761b48c5e1
     }
     check_extras systemuiserver
 fi
@@ -310,7 +310,7 @@ if [[ ${2:-} == systemuiserver || ${2:-} == controlcenter ]]; then
             Eject) check_region "$open_snap" "$menu_inside" unrecorded-eject-1x \
                 c95de70f685eee8765221fea32301532b7d0c5774d5e73d87c65da29ce4b1bdd ;;
             TimeMachine) check_region "$open_snap" "$menu_inside" unrecorded-timemachine-1x \
-                f1da62d1acb5dd60c0959de2ab251d10fc3e6c6414ea24c85ebbf9eb78282228 ;;
+                8219f7e53daf56d97d5d025758eadac6732f22528f6bca77fbab08d017f51571 ;;
         esac
         front finder "tracking-$name"
         mouse "$x,12"
@@ -403,7 +403,6 @@ display_region="52x42+$((x+175))+$((y+30))"
 check_menu_frame calculator
 menu_action scientific "$calc_pid" 245,12 266,59
 menu_action basic "$calc_pid" 245,12 260,36
-SUGARPLUM_RUNTIME_APP_LOG=${SUGARPLUM_HARNESS_APP_LOG:-sugarplum_layer_readback=debug}
 # TextEdit first draws its document window at 586x476 and then makes it 601x491.
 menu_launch textedit /System/Applications/TextEdit.app/Contents/MacOS/TextEdit "$selection:$apple_skylight" 'window flushed.*pos=\(118,54\).*601x491'
 sleep 1

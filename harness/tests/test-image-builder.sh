@@ -56,6 +56,7 @@ is System/Library/CoreServices/Finder.app/Contents/MacOS/Finder Finder 644
 is System/Applications/Calculator.app/Contents/MacOS/Calculator Calculator 755
 is usr/share/sugarplum/images/calculator-boundary-selection.txt "$(cat "$payload/images/calculator-boundary-selection.txt")" 644
 is usr/local/libexec/sugarplum-mach-relay 'our sugarplum-mach-relay' 755
+is usr/local/libexec/sugarplum-render-server 'our sugarplum-render-server' 755
 for f in CoreServices/{launchservicesd,iconservicesd,iconservicesagent}; do cmp "$a/System/Library/$f" "$tmp/thin/${f##*/}.thin" || fail "$f is not the Intel part"; done
 cmp "$a/usr/libexec/lsd" "$tmp/thin/lsd.thin" && cmp "$a/usr/sbin/filecoordinationd" "$tmp/thin/filecoordinationd.thin" || fail 'lsd or filecoordinationd'
 for each in a/lib/libdarling.so a/image.json; do [[ $(stat -c %a "$tmp/$each") == 644 ]] || fail "the mode of $each"; done
@@ -178,6 +179,23 @@ build "$tmp/f" --previous "$tmp/broken"
 rm "$tmp/broken/image-inputs.json"
 build "$tmp/g" --previous "$tmp/broken"
 [[ $status == 0 && $(names "$tmp/g") == "$(names "$tmp/b2")" ]] || fail 'without image-inputs.json'
+# Its folders, links and modes would be taken as they are, and the new image would say that they are right. So it is only used unchanged.
+rm -rf "$tmp/broken"
+cp -a "$tmp/a" "$tmp/broken"
+python3 -I - "$tmp/broken/image-inputs.json" <<'PY'
+import json, sys
+inputs = json.load(open(sys.argv[1]))
+links = [entry for listing in inputs["listings"].values() for entry in listing["entries"].values() if entry["type"] == "link"]
+assert links
+for link in links:
+    link["target"] = "nowhere"
+json.dump(inputs, open(sys.argv[1], "w"))
+PY
+if builder verify "$tmp/broken" > "$tmp/out" || [[ $(cat "$tmp/out") != 'image-inputs.json: has another content' ]]; then fail 'verify does not see a changed image-inputs.json'; fi
+build "$tmp/h" --previous "$tmp/broken"
+[[ $status == 0 && $(names "$tmp/h") == "$(names "$tmp/b2")" ]] || fail 'links are taken from a changed image-inputs.json'
+rm -rf "$tmp/h"
+[[ $(builder verify "$tmp/a" --progress | tail -n 1) =~ ^progress\ ([0-9]+)\ ([0-9]+)$ && ${BASH_REMATCH[1]} == "${BASH_REMATCH[2]}" ]] || fail 'the progress of verify'
 # Damage that neither the size nor the mode shows, in a file of each kind of input.
 job=System/Library/LaunchDaemons/com.apple.coreservices.launchservicesd.plist
 damage() { # FILE...: other bytes in a copy of the first image
@@ -368,6 +386,8 @@ wrappers() { # MORE-IMAGES OS-LOG [OS-LOG-OF-THE-ICON-SERVICES]
     # The agent draws, and must not have libquarantine.
     expect iconservicesagent "$services/iconservicesagent" "$services/iconservicesagent" \
         "$trace:$in/libapple-icons-shim.dylib:$in/libapple-icons-cache.dylib:/usr/lib/libsugarplum-software-opencl.dylib" "$base:/A/One:/B/Two$1:/usr/lib/libFosl_dynamic.dylib" "${3:-$2} "
+    # It has Apple's SkyLight as an app has it.
+    expect sugarplum-render-server '' "$in/sugarplum-render-server" "$trace" "$all:/usr/lib/libFosl_dynamic.dylib:$(source "$here/../../runtime/skylight.sh"; echo "$apple_skylight")" "$2 "
     expect sugarplum-mach-relay '' "$in/sugarplum-mach-relay" '' "/A/One:$quarantine:/B/Two" ' '
 }
 wrappers '' ''

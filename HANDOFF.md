@@ -8,7 +8,7 @@ Pick work from the [project board](https://github.com/orgs/SugarplumProject/proj
 
 ## What runs
 
-- **Apps:** Calculator, TextEdit, Finder, Dock, SystemUIServer and ControlCenter from Big Sur run on Apple's SkyLight, in every test mode and in the SDDM desktop session. SkyLight's Mach messages reach our compositor through [`sugarplum-mach-relay`](https://github.com/SugarplumProject/rust/blob/main/crates/mach-relay/src/relay.rs) and are answered in [`sugarplum-windowserver-base`](https://github.com/SugarplumProject/rust/blob/main/crates/windowserver-base/src/skylight.rs). An inserted [library](https://github.com/SugarplumProject/rust/blob/main/crates/layer-readback/src/lib.rs) reads the pixels back in each app.
+- **Apps:** Calculator, TextEdit, Finder, Dock, SystemUIServer and ControlCenter from Big Sur run on Apple's SkyLight, in every test mode and in the SDDM desktop session. SkyLight's Mach messages reach our compositor through [`sugarplum-mach-relay`](https://github.com/SugarplumProject/rust/blob/main/crates/mach-relay/src/relay.rs) and are answered in [`sugarplum-windowserver-base`](https://github.com/SugarplumProject/rust/blob/main/crates/windowserver-base/src/skylight.rs). Apple's CoreAnimation render server, in a [process of its own](https://github.com/SugarplumProject/rust/blob/main/crates/render-server/src/main.rs), draws the windows of all apps. When it stops, the session ends.
 - **Apple's daemons:** `launchservicesd`, `lsd`, the icon services and `filecoordinationd`, with [shims](https://github.com/SugarplumProject/compat/blob/main/README.md). `runningboardd` is our replacement ([#145](https://github.com/SugarplumProject/sugarplum/issues/145)), and `revisiond` does not run ([#168](https://github.com/SugarplumProject/sugarplum/issues/168)).
 - **Display:** 1280×800 points at 1× or 2×, on DRM/KMS or nested in KDE (winit).
 - **Repositories:** the code is in [submodules](AGENTS.md#repository-layout), and our Darling changes are commits in [forks](docs/DARLING_FORKS.md).
@@ -41,8 +41,9 @@ Run `just` from the repository root for the [recipe list](Justfile):
 - `just build-windowserver` — cross-compiles `sugarplum-windowserver` to `dist/windowserver/sugarplum-windowserver`.
 - `just build-windowserver --check` — Linux Clippy and rustdoc, plus test binaries in `dist/windowserver/tests/` to run on the VM. `just check` cannot build the compositor, so run this after changing it.
 - `just build-darling` — cross-builds Darling for the system image via `scripts/cross-build-darling.sh`.
-- `just build-overlays` — builds the overlay libraries into `dist/overlays/`, the readback library and the Mach relay into `dist/mach-o/`, and the test programs into `dist/probes/`.
-- `just extract-media --media InstallAssistant.pkg` — extracts Big Sur `20G1443` media into `media/20G1443/`.
+- `just build-overlays` — builds the overlay libraries into `dist/overlays/`, the Mach relay and the render server into `dist/mach-o/`, and the test programs into `dist/probes/`.
+- `just build-package` — builds the [Debian package](docs/PACKAGE.md) into `dist/packages/` and checks that it has nothing of Apple's. `just test-package` tries it in a container.
+- `just extract-media [INSTALLER]` — extracts Big Sur `20G1443` media into `media/20G1443/`.
 - `just deploy` — makes the VM's files current, then installs the SDDM session from them for every user of the VM. The next login updates the user's prefix.
 - `just vm-bootstrap [--check] [--prefixes]` — idempotent clean-VM setup from the Big Sur installer (`SUGARPLUM_HARNESS_INSTALLER`).
 - `just vm-stage` — builds and copies whatever is out of date without running a test. `just vm-test` does this itself.
@@ -52,9 +53,9 @@ Run `just` from the repository root for the [recipe list](Justfile):
 ## Build and packaging
 
 - Darling cross-build archive: `dist/darling-9898db4b29af-x86_64-debian13-opt-sugarplum-current.tar.zst` (~173 MB, rooted at `opt/sugarplum/current`, built December 28 from [our forks](docs/DARLING_FORKS.md), sha256 `efae75376ff3e36b3fc6d81b49d33d78319287cbe0511f30f6600460fe165d97`). Builds are not byte-reproducible, and the first configure of a build folder leaves unused `/work/build` search paths in the libraries that a later one does not.
-- OrbStack reuses the source, build and ccache volumes `aqua4darling-src`, `aqua4darling-build-opt-sugarplum-current` and `aqua4darling-ccache`. `just build-dyld-probe` still reads `aqua4darling-build`, from a build without `--prefix`.
+- OrbStack reuses the source, build and ccache volumes `aqua4darling-src`, `aqua4darling-build-opt-sugarplum-current` and `aqua4darling-ccache`. `just build-dyld-probe` uses the same.
 
 ## Extracted Big Sur media
 
-- Any Big Sur 11.7.11 (`20G1443`) installer works: `InstallAssistant.pkg`, a createinstallmedia ISO, `SharedSupport.dmg` or the OTA zip ([ota-source.sh](harness/tools/ota-source.sh)). [extract-bootstrap-media.sh](harness/tools/extract-bootstrap-media.sh) extracts everything the prefixes need with one mount.
-- `media/20G1443/` holds the 2.45 GB Intel dyld shared cache, complete bundles for Calculator, TextEdit, Finder, Dock, SystemUIServer, ControlCenter, and WindowServer, and the UI, ICU and icon resources; `media/lsd-probe` and `media/icons` hold `lsd` and IconServices. Keep all Apple files local and gitignored.
+- Any Big Sur 11.7.11 (`20G1443`) installer works: `InstallAssistant.pkg`, `SharedSupport.dmg`, or a USB stick or image made by createinstallmedia. `just extract-media` ([media.sh](harness/tools/media.sh)) extracts everything with `sugarplum extract`, which compares it with what Apple shipped.
+- `media/20G1443/` holds the 2.45 GB Intel dyld shared cache (`dyld`), `daemons`, the resources of the system image (`ui`, `opencl`, `core`, `finder-icons`), Calculator and TextEdit (`apps`), and what only the harness uses (`extras`: SystemUIServer, ControlCenter, menu extras, WindowServer). A `media/` with `root/` or `ui-resources/` is from before and has to be extracted again; the scripts say what to remove. Keep all Apple files local and gitignored.

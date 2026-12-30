@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # TextEdit and Calculator on Apple's own SkyLight against our compositor (just vm-test MODE), in prefix-native-events. The Mach
-# relay job (sugarplum-vm-relay.sh) carries the apps' messages, the readback library presents their pixels, and SkyLight,
-# WatchdogClient and login are in their image lists.
+# relay job (sugarplum-vm-relay.sh) carries the apps' messages, Apple's render server draws their windows
+# (runtime/render-server.sh), and SkyLight, WatchdogClient and login are in their image lists.
 #
 # SUGARPLUM_HARNESS_MODE:
 #   paired (default)  both apps: typing, a held Shift and Caps Lock across the apps, resize, close, and back to Calculator.
@@ -19,9 +19,9 @@
 #     101, a menu, is on screen, which must be yes, no, yes, no. A click, key or menu that fails shows in the result line and
 #     the screenshots but does not change the exit status; a Calculator that does not start or is gone at the end does.
 #     SUGARPLUM_HARNESS_CALCULATOR_CLICKS=0 skips all of it, and the menus are then not required.
-#     SUGARPLUM_HARNESS_COMPOSITOR_EXIT=1 (opt-in) then stops the compositor once the window is drawn, waits 3 s and prints
-#     `APPLE_SKYLIGHT_APP_SURVIVES_COMPOSITOR_EXIT=yes|no` from whether the app is still running: what a write to the gone
-#     compositor's socket does under Darling (SO_NOSIGPIPE), seen from outside. (`skipped` if the window never got drawn.)
+#     Last it has another program ask to be the render server, and then kills the render server, which has to end the session
+#     (sugarplum-vm-render-stop.sh). It prints `RENDER_SERVER_STOP impostor=refused|accepted|unknown session=ended|alive status=N`
+#     and fails unless that is refused, ended and 4.
 #   layout-de  TextEdit alone with the de layout: types the keys q w e r t y space z shift+2 space. It fails unless TextEdit has
 #     the German layout (the APPLE_SKYLIGHT_LAYOUT line) and shows the text qwertz y" (`PASS|FAIL text layout-de`), by the
 #     pixels of layout-de-typed.png, which is the compositor's own screenshot on either backend. A wrong text does not stop the
@@ -45,6 +45,8 @@
 #     phases=... expected=...`, from the compositor's log: an event for each notch of the wheel, one gesture that began, changed
 #     and ended for the fingers, about as far as they should scroll, and all for TextEdit's window. A FAIL does not stop the
 #     sequence, but the run then exits nonzero. Only an app that dies stops it, with one line `FAIL scroll LABEL: APP died`.
+# For each app of the mode the run prints `RENDER_SERVER app=... frames=N`, and fails if the render server drew no frame of its window.
+# It also fails, with a line COMPOSITOR_DIED, if the compositor ended before the end of the run, as it does when the render server stops.
 # The other modes use the keyboard layout of SUGARPLUM_HARNESS_KEYBOARD_LAYOUT (default us). The runner writes it to the
 # prefix's HIToolbox preferences before Darling starts, where the apps get theirs from.
 #
@@ -146,6 +148,7 @@ apple_skylight_menu_line() {
 cleanup() {
     local rc=$?
     trap - EXIT
+    aqua_compositor_ran "$ws_pid" "$logs/windowserver.log" || { [[ $rc != 0 ]] || rc=1; }
     if [[ ${kde_shortcuts_need_restore:-0} == 1 ]]; then restore_kde_shortcuts || rc=1; fi
     if [[ $(aqua_backend) == drm ]]; then
         for pid in "${app_pids[@]}"; do
@@ -172,14 +175,19 @@ cleanup() {
     rm -f "$sock"
     rmdir "$run"
     cp -f "$DPREFIX$relay_errlog" "$logs/relay-launchd.log" 2>/dev/null || true
+    cp -f "$DPREFIX$render_server_errlog" "$logs/render-server-launchd.log" 2>/dev/null || true
     if [[ $mode == textedit-windows ]]; then cp "$DPREFIX/var/log/apple-db.stderr" "$logs/apple-db.stderr" || rc=1; fi
     # launchd makes it when an app first needs the daemon.
     if [[ -f $DPREFIX/var/log/apple-filecoordination.stderr ]]; then
         cp "$DPREFIX/var/log/apple-filecoordination.stderr" "$logs/" || rc=1
     fi
-    # The job's plist does not stay in the prefix: its socket is gone with this run.
+    # The jobs' plists do not stay in the prefix: their socket is gone with this run.
     relay_remove "$DPREFIX"
+    render_server_remove "$DPREFIX"
     apple_skylight_report || true
+    for name in "${apps[@]}"; do
+        render_server_line "$logs/windowserver.log" "$name" || { [[ $rc != 0 ]] || rc=1; }
+    done
     after=$(stat -c '%y' "$stock")
     printf 'Stock dyld mtime before=%s after=%s\n' "$prior" "$after" | tee -a "$logs/setup.log"
     [[ $prior == "$after" ]] || rc=1
@@ -216,8 +224,10 @@ darling_setup() {
 apple_skylight_forget_windows com.apple.calculator com.apple.TextEdit
 apple_skylight_keyboard_layout "$keyboard_layout"
 relay_install "$DPREFIX" "$sock" "$logs/mach-relay.log"
+render_server_install "$DPREFIX" "$sock" "$logs/render-server.log"
+render_program=$(render_server_program "$DPREFIX")
 aqua_backend_enter "$logs/compositor.pid"
-SUGARPLUM_WINDOWSERVER_LOG_FILE="$logs/windowserver.log" SUGARPLUM_LOG=info,sugarplum_windowserver=debug,sugarplum_windowserver_base=debug aqua_backend_exec "$windowserver" --socket "$sock" --width 1280 --height 800 > "$ws" 2>&1 &
+SUGARPLUM_WINDOWSERVER_LOG_FILE="$logs/windowserver.log" SUGARPLUM_LOG=info,sugarplum_windowserver=debug,sugarplum_windowserver_base=debug aqua_backend_exec "$windowserver" --socket "$sock" --width 1280 --height 800 --render-server "$render_program" > "$ws" 2>&1 &
 ws_pid=$!
 echo "$ws_pid" > "$logs/compositor.pid"
 start_checks=50
@@ -228,13 +238,13 @@ for ((i=0; i<start_checks; i++)); do
     sleep .2
 done
 test -S "$sock"
-# The relay connects to the compositor as launchd loads its job, so Darling boots after the compositor.
+# The relay and the render server connect to the compositor as launchd loads their jobs, so Darling boots after the compositor.
 darling_setup
 relay_wait "$logs/mach-relay.log" || { echo "the relay did not start (see relay-launchd.log)"; exit 1; }
+render_server_wait "$logs/render-server.log" || { echo "the render server did not start (see render-server-launchd.log)"; exit 1; }
 aqua_check_binaries "$ws_pid" "$DPREFIX"
 # shellcheck source=runtime/apps.sh
 source "$payload/runtime/apps.sh"
-export SUGARPLUM_RUNTIME_APP_LOG=${SUGARPLUM_HARNESS_APP_LOG:-sugarplum_layer_readback=debug}
 # shellcheck source=harness/sugarplum-vm-readiness.sh
 source "$stage/sugarplum-vm-readiness.sh"
 # shellcheck source=harness/sugarplum-vm-input.sh
@@ -248,32 +258,6 @@ snapshot_windows_and_screen() {
     local label=$1
     timeout -k 2 12 "$windowserver" window-list "$sock" "aw-$label.json" --timeout 8 || echo "window list unavailable ($label)"
     aqua_snap "$sock" "apple-skylight-$label" || echo "screenshot unavailable ($label)"
-}
-# SUGARPLUM_HARNESS_COMPOSITOR_EXIT=1: once the window is drawn, stop the compositor, wait 3 s and say whether the app (the
-# `timeout ... darling shell` job that launch() started, which ends with the app) is still running. A write of the readback
-# library to the gone compositor's socket must fail with EPIPE, not kill the app with SIGPIPE: SO_NOSIGPIPE under Darling.
-apple_skylight_compositor_exit() {
-    local line survives=no pid i state
-    line=$(apple_skylight_window_line "$logs/windowserver.log" calculator)
-    if [[ $line != *' drawn=yes '* ]]; then
-        echo 'APPLE_SKYLIGHT_APP_SURVIVES_COMPOSITOR_EXIT=skipped (the window was not drawn)'
-        return 0
-    fi
-    echo "stopping the compositor (pid $ws_pid) to see whether the app survives"
-    kill -TERM "$ws_pid" 2>/dev/null || true
-    # The compositor is this shell's child: it stays a zombie (kill -0 succeeds) until it is waited for.
-    for ((i = 0; i < 20; i++)); do
-        state=$(ps -o stat= -p "$ws_pid" 2>/dev/null || true)
-        [[ -z $state || $state == Z* ]] && break
-        sleep .25
-    done
-    kill -KILL "$ws_pid" 2>/dev/null || true
-    wait "$ws_pid" 2>/dev/null || true
-    sleep 3
-    for pid in "${app_pids[@]}"; do
-        if kill -0 "$pid" 2>/dev/null; then survives=yes; else survives=no; break; fi
-    done
-    echo "APPLE_SKYLIGHT_APP_SURVIVES_COMPOSITOR_EXIT=$survives"
 }
 capture_startup() {
     local label=$1 host_pid
@@ -414,13 +398,13 @@ check_menu() { # LABEL yes|no
 raise_calculator() {
     mouse "$((calc_x+116)),$((calc_y+1))"
 }
-# layout-de: check that TextEdit shows qwertz y" by the pixels of that text. The references are for 1x and 2x.
-layout_de_text=(af1df8acca69785ae83a136b97ecb7a305121f6abbdb49615f33ec05c59a323a
-    08338dbabc4f2474b1b51ebdc10ec47d2aa669efca25033fb2ab1c359952ff2b)
+# layout-de: check that TextEdit shows qwertz y" by the pixels of that text. There is a reference for 2x only.
+layout_de_text=(no-reference-at-1x
+    4b891f735f78f66be91cc8a26fe2480957d4685e59b49185893aa85312f5a42f)
 check_layout_text() {
     # Report mode would take a wrong text for a right one.
     if aqua_desktop_snap "$sock" layout-de-typed \
-        && SUGARPLUM_HARNESS_PIXEL_REPORT='' check_region layout-de-typed 51x16+122+141 "${layout_de_text[@]}"; then
+        && SUGARPLUM_HARNESS_PIXEL_REPORT='' check_text layout-de-typed 51x16+122+141 "${layout_de_text[@]}"; then
         echo 'PASS text layout-de'
     else
         echo 'FAIL text layout-de'
@@ -465,7 +449,9 @@ if [[ $mode == calculator ]]; then
     snapshot_windows_and_screen deadline
     [[ -f $logs/calculator-1/failed-processes.txt ]] || snapshot_processes "$logs/calculator-1/failed-processes.txt"
     check_apps
-    if [[ ${SUGARPLUM_HARNESS_COMPOSITOR_EXIT:-0} == 1 ]]; then apple_skylight_compositor_exit; fi
+    # shellcheck source=harness/tests/sugarplum-vm-render-stop.sh
+    source "$stage/sugarplum-vm-render-stop.sh"
+    render_server_stop_check
     exit 0
 fi
 if [[ $mode == layout-de ]]; then

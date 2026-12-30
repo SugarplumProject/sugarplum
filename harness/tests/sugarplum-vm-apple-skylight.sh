@@ -3,10 +3,10 @@
 # sugarplum-vm-dock.sh and the scripts of the SDDM session): runtime/skylight.sh, which selects it, which one an app got, the
 # compositor's window lists, the report on a run and the verdict lines of sugarplum-vm-apple-skylight.py.
 # The caller supplies $stage, $payload and $SUGARPLUM_HARNESS_WINDOWSERVER_BIN (sugarplum-vm-runtime.sh), $logs (with the
-# compositor's windowserver.log and the relay's mach-relay.log), $DPREFIX and $relay_errlog (sugarplum-vm-relay.sh), and for the verdicts $apps (the app names, see sugarplum-vm-apple-skylight.py),
+# compositor's windowserver.log, the relay's mach-relay.log and the render server's render-server.log), $DPREFIX and $relay_errlog (sugarplum-vm-relay.sh), and for the verdicts $apps (the app names, see sugarplum-vm-apple-skylight.py),
 # $mode, $windows_up (1 once the windows the runner waits for are up), $apple_skylight_expected_unhandled,
 # $apple_skylight_expected_letters if the apps' keyboard layout is to be checked and, if Finder was to open a folder,
-# browser_due=1. $app_end says how the apps ended. The app.log, layer-readback.log, stack.log, threads.log and
+# browser_due=1. $app_end says how the apps ended. The app.log, stack.log, threads.log and
 # failed-processes.txt of an app are in $logs or in a directory of its own in there.
 # shellcheck disable=SC2154,SC2034
 # shellcheck source=runtime/skylight.sh
@@ -39,6 +39,41 @@ apple_skylight_window_list() { # SOCKET LABEL
 # screen, drawn? For Finder a second one, for its browser window.
 apple_skylight_window_line() { # WSLOG APP
     python3 -I "$stage/sugarplum-vm-apple-skylight.py" window "$1" "$logs" --app "$2"
+}
+# How many frames of an app's window the render server drew, by the render-server.log beside WSLOG. APP is a name as for the verdicts.
+# Prints `RENDER_SERVER app=APP frames=N`, without the @LABEL of the name, and fails if there is none.
+render_server_line() { # WSLOG APP
+    local wslog=$1 app=$2 wid frames
+    wid=$(apple_skylight_window_line "$wslog" "$app" | sed -nE 's/.* wid=([0-9]+) .*/\1/p' | head -1) || true
+    frames=$(grep -cE "frame presented wid=${wid:-0} " "${wslog%/*}/render-server.log" 2>/dev/null) || true
+    echo "RENDER_SERVER app=${app%%@*} frames=${frames:-0}"
+    [[ ${frames:-0} != 0 ]]
+}
+# The host's pids of the processes in Darling that run a program, one on a line: PROGRAM is the path of its file as the kernel names
+# it, or `*` and how that ends, and USER whose processes count (default: any). /proc/PID/exe is Darling's loader for all of them, and
+# the command line is only what the process says, so this looks for the file among what they can run (/proc/PID/maps). The caller
+# sets the array processes_as to a command in front, such as `sudo -A`, for the processes of other users.
+processes_proc=${processes_proc:-/proc} # the tests have another one
+processes_as=()
+processes_running() { # PROGRAM [USER]
+    "${processes_as[@]}" python3 -I - "$processes_proc" "$@" <<'PY'
+import os, pwd, sys
+proc, program, *user = sys.argv[1:]
+uid = pwd.getpwnam(user[0]).pw_uid if user else None
+for pid in sorted(filter(str.isdigit, os.listdir(proc)), key=int):
+    try:
+        if uid is not None and os.stat(f"{proc}/{pid}").st_uid != uid:
+            continue
+        with open(f"{proc}/{pid}/maps", errors="surrogateescape") as maps:
+            for line in maps:
+                fields = line.rstrip("\n").split(None, 5)
+                if len(fields) == 6 and "x" in fields[1] and (
+                        fields[5].endswith(program[1:]) if program.startswith("*") else fields[5] == program):
+                    print(pid)
+                    break
+    except OSError:
+        pass
+PY
 }
 # Informational: how many wakeups, event fetches and records the server had for an app (no verdict reads it).
 apple_skylight_events_line() { # WSLOG APP
@@ -102,24 +137,27 @@ apple_skylight_verdict() { # WSLOG
         apple_skylight_result_line "$1" || true
     } | tee -a "$logs/apple-skylight-report.txt" || true
 }
-# Remove the apps' saved window state, which AppKit restores at the next launch, from the prefix's home folder. Refuses a
-# folder that is not inside $DPREFIX once links are followed. Call it while Darling is down.
+# Remove what AppKit restores at an app's next launch from the prefix's home folder: the saved window state, and the list of
+# autosaved documents, with which TextEdit opens the unsaved text of an earlier run again. Refuses a folder that is not inside
+# $DPREFIX once links are followed. Call it while Darling is down.
 apple_skylight_forget_windows() { # BUNDLE_ID...
-    local prefix saved id
+    local prefix folder saved id
     [[ -n ${DPREFIX:-} ]] || { echo 'ERROR: DPREFIX is not set: not removing any saved window state' >&2; return 1; }
     prefix=$(cd -P -- "$DPREFIX" && pwd -P) || return 1
-    saved="$prefix/Users/$(id -un)/Library/Saved Application State"
-    [[ -d $saved ]] || return 0
-    saved=$(cd -P -- "$saved" && pwd -P) || return 1
-    if [[ $saved != "$prefix"/?* ]]; then
-        echo "ERROR: $saved is not inside $prefix: not removing any saved window state" >&2
-        return 1
-    fi
-    for id; do rm -rf -- "$saved/$id.savedState"; done
+    for folder in 'Saved Application State' 'Autosave Information'; do
+        saved="$prefix/Users/$(id -un)/Library/$folder"
+        [[ -d $saved ]] || continue
+        saved=$(cd -P -- "$saved" && pwd -P) || return 1
+        if [[ $saved != "$prefix"/?* ]]; then
+            echo "ERROR: $saved is not inside $prefix: not removing any saved window state" >&2
+            return 1
+        fi
+        for id; do rm -rf -- "$saved/$id.savedState" "$saved/$id.plist"; done
+    done
 }
 # The report on the apps, from the compositor's and the relay's logs and the apps' output.
 apple_skylight_report() {
-    local report=$logs/apple-skylight-report.txt wslog=$logs/windowserver.log name dir app dirs=()
+    local report=$logs/apple-skylight-report.txt wslog=$logs/windowserver.log name dir app dirs=() frame_log=$logs/render-server.log
     for dir in "$logs" "$logs"/*/; do
         if [[ -f ${dir%/}/app.log ]]; then dirs+=("${dir%/}"); fi
     done
@@ -162,11 +200,11 @@ print("   %d windows, %d not ordered in, %d not on screen" % (d["count"], sum(no
 for w in d["windows"]:
     b=w["bounds"]; print("   #%d pid=%d conn=%#x level=%d %dx%d@%d,%d ordered_in=%s onscreen=%s tags=%s title=%r" % (w["number"],w["owner_pid"],w["connection"],w["level"],b["w"],b["h"],b["x"],b["y"],w["ordered_in"],w["onscreen"],w["tags"],w["title"]))' "$f" || true
         done
-        echo "== presenter and frames (the readback library's connection and what it committed, per window)"
-        grep -E 'presenter (attached|refused)|presenter message refused' "$wslog" | head -5 || echo "(no presenter attached)"
-        grep -E 'SLSCreateLayerContext|SLSSetWindowLayerContext|presenter|frame presented' "${dirs[@]/%//layer-readback.log}" < /dev/null 2>/dev/null | head -8 || true
-        grep -ohE 'frame presented wid=[0-9]+' "${dirs[@]/%//layer-readback.log}" < /dev/null 2>/dev/null | sort | uniq -c | sed 's/^/   frames: /' || true
-        grep -c 'frame presented' "${dirs[@]/%//layer-readback.log}" < /dev/null 2>/dev/null | sed 's/^/   total frame lines (per log): /' || true
+        echo "== render server and frames (its connection, and what it presented, per window)"
+        grep -E 'render server (attached|refused)|presenter message refused' "$wslog" | head -5 || echo "(no render server attached)"
+        grep -E 'presenter|frame presented' "$frame_log" 2>/dev/null | head -8 || true
+        grep -oE 'frame presented wid=[0-9]+' "$frame_log" 2>/dev/null | sort | uniq -c | sed 's/^/   frames: /' || true
+        grep -c 'frame presented' "$frame_log" 2>/dev/null | sed 's/^/   total frame lines: /' || true
         echo "   screenshots: $(ls "$logs"/*.png 2>/dev/null | tr '\n' ' ')"
         for name in "${apps[@]}"; do apple_skylight_window_line "$wslog" "$name"; done
         echo "== window life in the server log (created / released / disconnected, in order)"
@@ -212,5 +250,5 @@ for w in d["windows"]:
 }
 # The host's Darling processes (pid, parent, state, command) at this moment: which helpers run and under which pid.
 snapshot_processes() {
-    ps -eo pid=,ppid=,stat=,args= | grep -E 'mldr|launchservicesd|runningboard|/lsd|filecoordination|sugarplum-mach-relay|darlingserver|launchd' | grep -v grep > "$1" || true
+    ps -eo pid=,ppid=,stat=,args= | grep -E 'mldr|launchservicesd|runningboard|/lsd|filecoordination|sugarplum-mach-relay|sugarplum-render-server|darlingserver|launchd' | grep -v grep > "$1" || true
 }

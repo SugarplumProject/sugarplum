@@ -31,7 +31,7 @@ Line numbers drift, so items name files and functions. All paths are relative to
 
 - **Software rendering.** The VM boots with `GPU=off` (std VGA, 1280×800). This matches what our stack sees, but some paths differ from real hardware: `kSLSMenuBarReduceTransparency` came out 1 without the user setting it, and the translucent menu bar keys were never sent. Note which boot was used with each result; use `vm-up.sh --vm bigsur -- --gpu` only when hardware behavior is the question.
 - **One display.** Every multi-display question (inactive menu bars, display lists, `SLGetDisplaysWithRect`) needs a second virtual display first. A QEMU second head is untested.
-- **`-NSWindowHostsLayersInWindowServer NO`.** Every one of our runners and the RunningBoard replacement pass it (item S-1). Real apps run without it, so AppKit hosts layers in WindowServer and calls a different set of `SLS*` surface and context functions. A trace taken without the argument describes a different path from ours. For each surface or flush question, trace both ways.
+- **Layers in WindowServer.** Real apps host their layers in WindowServer, and so do ours (item S-1). Traces of our side from before [#255](https://github.com/SugarplumProject/sugarplum/issues/255) were taken with `-NSWindowHostsLayersInWindowServer NO`, which makes AppKit call a different set of `SLS*` surface and context functions. Don't compare those with a trace of Big Sur.
 - **SIP and AMFI off, debugger attached.** DTrace and lldb slow the traced process; the menu timings show warm software-rendered numbers alongside slower DTrace-attached ones. Quote warm, untraced timings for budgets.
 - **Our apps run as `alp` in a Sugarplum session; the VM runs loginwindow's real session.** Session, audit and launchd facts (L-*) depend on that difference.
 - **Posted events are not hardware events.** The probe's `post` (and so `scenario.sh`) creates events with `CGEventCreate*` and posts them at the HID tap. They carry whatever the poster set: the click state, flags with no left/right device bits, the default source's keyboard type and the poster's own key string. They also have no event number, no deltas, and no system-defined event before a press. What WindowServer adds on delivery (routing fields, window, connection, timestamp) and what AppKit reads are real. Fields that hardware fills in need host-driven input (T-5); the menu tracking traces used it.
@@ -54,7 +54,7 @@ Record facts, not Apple code: summaries go into the internals notes as their REA
 | Priority | Items |
 | --- | --- |
 | P0 | A-1 and A-2 (activation events and keys without an active app), E-1 to E-5 (event fields and routing), M-3 and M-4 (menu window properties and repaint) |
-| P1 | W-1 to W-7 (window creation and stacking), E-6, E-8, E-9, E-12, K-2 to K-4 (keyboard), M-5 (menu backdrop), ST-1 to ST-3 (status items), D-1 to D-6 (display, Dock), R-1 to R-5 (rendering and flush), N-1 (notification procs), S-1 to S-4 (launch arguments and environment), L-1 to L-4 (RunningBoard and LaunchServices) |
+| P1 | W-1 to W-7 (window creation and stacking), E-6, E-8, E-9, E-12, K-2 to K-4 (keyboard), ST-1 to ST-3 (status items), D-1 to D-6 (display, Dock), R-2 (flush), N-1 (notification procs), S-2 to S-4 (launch arguments and environment), L-1 to L-4 (RunningBoard and LaunchServices) |
 | P2 | SP-1 to SP-5 (Spaces), C-1 (cursor), D-7 to D-9, X-1 to X-6 (other shims), IDs and limits (W-8) |
 
 ## Rows by side, for goals 27 and 28
@@ -66,7 +66,7 @@ Record facts, not Apple code: summaries go into the internals notes as their REA
 | **Server** | Decided in `sugarplum-windowserver-base`. Goal 27 keeps the handlers and calls them from Apple's messages, so a fix made now carries over. | W-1, W-3, W-4, W-7, W-8, A-1, E-1, E-2, E-3, E-6, E-8, E-12, ST-1, D-4, D-6, SP-1 to SP-5, C-1 |
 | **Overlay, answered by the server later** | Decided in the removed overlay when the row was written. Apple's SkyLight asks WindowServer instead, so the check says what the server must do or reply. | W-2, W-5, W-6, W-9, A-2, E-4, E-5, E-9, K-2, K-3, K-4, M-3, ST-2, ST-3, D-1, D-2, D-3, D-5, D-7, D-8, D-9, N-1, N-2, N-3 |
 | **Overlay only** | Apple's SkyLight does this itself, so the row goes away with the overlay. Check only for a runner. | A-6, N-4 |
-| **Pixel path** | Stays with goal 27's `SLSSetWindowLayerContext` override and readback, and is replaced in goal 28 by Apple's render server. Their checks are goal 28's inventory. | S-1, M-4, M-5, R-1 to R-5 |
+| **Pixel path** | Apple's render server draws the windows. The rows about our own drawing in the apps no longer apply. | S-1, M-4, M-5, R-1 to R-5 |
 | **Outside SkyLight** | Launch path, session and shims. Goal 27 does not touch them. | N-5, S-2 to S-4, L-1 to L-4, X-1 to X-6 |
 
 The SkyLight tracer records `SLS*` calls, not the Mach messages under them; goal 27's inventory adds the message level. T-6 stays useful after the switch: the probe then runs on Apple's SkyLight against our server.
@@ -134,7 +134,7 @@ HIToolbox tracks the bar itself, and WindowServer draws it from `SLSSetMenuBars`
 | --- | --- | --- | --- | --- |
 | M-3 | P0 | `SLSSetWindowProperty` handles `FadeOnOrderOut` and `FadeDuration` only; every other key is dropped, and `FadeOnOrderIn` is not used. | mac for the fade keys; launches set `SpacesUnmovable`, `SetsCursorInBackground`, `kCGSWindowTitle` and `CaptureOnlyEventRegion` **[mac]** | Trace every key apps set with `SLSSetWindowProperty` across the O-1 scenarios, a Dock hover and a status menu, and whether any app fades a window in. |
 | M-4 | P0 | While a menu is open, SkyLight republishes pop-up-level windows and the bar image window on every repaint and the app's other windows only every 250 ms ([`skylight/window.rs`](https://github.com/SugarplumProject/sugarplum/blob/1dfc727/crates/skylight/src/window.rs) `repaint_menu_windows`). | guess | Our own scheduling; check only that no app window that changes during tracking (a progress bar, a clock) visibly lags on macOS, so the 250 ms is a cost we chose rather than a difference anyone sees. |
-| M-5 | P1 | Menu backdrop. The readback library fills in the menu panel's own color (0.9176 grey) behind the labels ([why](https://sugarplumproject.github.io/macos-internals/desktop/layers.html#menus-drawn-in-software)). | mac for the holes and the layer they come from; the translucent material of a real menu is not drawn | Compare the color and corner radius with a menu on the VM's screen, and check a dark menu, whose labels use other blending. |
+| M-5 | – | **No longer applies** ([#255](https://github.com/SugarplumProject/sugarplum/issues/255)): the row was about the grey that our own drawing put behind a menu's labels. Apple's render server draws the menu's own layers. | – | – |
 
 ## 7. Status items
 
@@ -160,15 +160,15 @@ HIToolbox tracks the bar itself, and WindowServer draws it from `SLSSetMenuBars`
 
 ## 9. Rendering, flush and repaint
 
-These are Sugarplum's own design (software readback of the layer tree), so there is no one-to-one macOS behavior; the checks look for what our scheduling assumes about apps.
+Apple's render server draws the windows of our apps, as on macOS. R-1 and R-3 to R-5 were about a library in each app that drew its layers there, which is gone.
 
 | ID | Pri | What we do | Known | Check on the VM |
 | --- | --- | --- | --- | --- |
-| R-1 | P1 | `schedule_repaint` runs `[NSApp updateWindows]`, a CoreAnimation flush and a repaint of every window 8 ms after a request; a run-loop observer at order 2,100,000 repaints surface windows with a 16 ms to 1 s backoff, because Dock never flushes after a commit. | mac for launch: Dock binds one surface per window to a layer context and never flushes, so the observer stands in for WindowServer compositing **[mac]** | Trace `SLSFlushWindow*`, `SLSReenableUpdateTokenWithSeed` and transaction commits for Dock, with and without S-1. If Dock relies on the server to composite its layers when hosting in WindowServer, our observer is the stand-in; document that instead of treating it as an app quirk. |
+| R-1 | – | **No longer applies** ([#255](https://github.com/SugarplumProject/sugarplum/issues/255)): nothing in an app schedules a repaint. The render server draws what the app commits. | – | – |
 | R-2 | P1 | `SLSFlushWindowContentRegion` ignores its region; `SLSReenableUpdateTokenWithSeed` writes seed 1. | guess; callers pass NULL for the seed pointer **[mac]** | Trace the regions and seeds apps pass and the seed values real SkyLight returns. |
-| R-3 | P1 | `SLSCreateLayerContext` returns a local counter ID and port 0, and refuses the capability probe (cid `0x21cef90`) so QuartzCore renders in the app. | binary; mac without S-1: the probe is the only call and returns the cid | With S-1 both ways, trace `SLSCreateLayerContext` returns on the VM to confirm the probe's meaning. |
-| R-4 | P1 | `SLSBindSurface` supports only kind 4; surface opacity, resolution and properties are stored but ignored. | binary | Trace which kinds and properties appear on the VM (with S-1 both ways). |
-| R-5 | P1 | Shadows are dropped from frames drawn while a window changes, then one full frame is drawn after it settles. Blank frames are never published. | run | Visual only. Capture the same window on both systems to compare shadow size and offset once shadows are server-side (W-7). |
+| R-3 | – | **No longer applies** ([#255](https://github.com/SugarplumProject/sugarplum/issues/255)): Apple's `SLSCreateLayerContext` asks WindowServer, and QuartzCore commits to the render server. | – | – |
+| R-4 | – | **No longer applies** ([#255](https://github.com/SugarplumProject/sugarplum/issues/255)): Apple's `SLSBindSurface` tells WindowServer, which tells the render server what each surface shows. | – | – |
+| R-5 | – | **No longer applies** ([#255](https://github.com/SugarplumProject/sugarplum/issues/255)): the row was about the frames that a library in the app drew. | – | – |
 
 ## 10. Spaces
 
@@ -204,7 +204,7 @@ Real apps learn about activation, display, space and window changes through `SLS
 
 | ID | Pri | What we do | Known | Check on the VM |
 | --- | --- | --- | --- | --- |
-| S-1 | P1 | Every app gets **`-NSWindowHostsLayersInWindowServer NO`** from the runners ([`runtime/apps.sh`](../runtime/apps.sh) and the others) and from the RunningBoard replacement ([`sugarplum-runningboardd.m`](https://github.com/SugarplumProject/compat/blob/main/shims/sugarplum-runningboardd.m)). | inferred | `ps -o args=` for Dock-launched and `open`-launched apps (no such argument expected); then T-2 Calculator with and without it. This also gates R-1 to R-4 and M-5. |
+| S-1 | P1 | **Done** ([#255](https://github.com/SugarplumProject/sugarplum/issues/255)). No app gets `-NSWindowHostsLayersInWindowServer NO`, so AppKit hosts its layers in WindowServer. | inferred | – |
 | S-2 | P1 | Every app gets `-ApplePersistenceIgnoreState YES`; Finder gets `-QuitMenuItem YES`. | run | Confirm real launches pass neither, and that Finder reads `QuitMenuItem` from its defaults (`defaults read com.apple.finder QuitMenuItem`). These are fine as session defaults but should move to preferences rather than arguments. |
 | S-3 | P1 | Environment: `HOME`, `USER`, `LOGNAME` and `PATH` fixed to `alp`; the RunningBoard replacement lets its own base file override the caller's `__additionalEnvironment`. | guess | Dump the environment of a Dock-launched app (`ps eww`, `launchctl procinfo`) and record what LaunchServices puts in `__additionalEnvironment`. |
 | S-4 | P1 | Dock and Finder are started directly by our session script with three shim libraries inserted; macOS starts them through `com.apple.Dock.agent` and loginwindow. | gap | `launchctl print gui/501/com.apple.Dock.agent` and the Finder and SystemUIServer jobs: arguments, environment and keep-alive policy, for [goal 10](https://github.com/SugarplumProject/sugarplum/issues/8). |
@@ -244,6 +244,6 @@ So nobody repeats them: the menu bar picture, owner rules and status item layout
 1d. Done December 21: O-1 to O-5 from a reset VM (`reset.sh`) with the probe's raw SkyLight windows (`ordering-raw`) and traced TextEdit and Finder (`ordering-textedit`, `ordering-finder`), DTrace on WindowServer (`ws-ordering.d`) and on TextEdit (`client-transactions.d`); `logs/vm/bigsur/scenarios-20261221/`. Transactions apply at the commit, AppKit orders by window group (all group calls are stubs for us), a window stays hidden until ordered in, and `SLSOrderFrontConditionally` depends on the front process. Filed: #99 (transactions, groups, modes) and #100 (visibility and conditional ordering, blocked by #99).
 1e. Done December 21: K-1 closed. The key character fields (#94) and the pressure, field 52 and 91/92 mismatches (#95) were fixed, and DTrace on TextEdit's `UCKeyTranslate` ([`key-translate.d`](../harness/macos-probe/key-translate.d), scenarios `dead-key` and `layout-key`, `logs/vm/bigsur/scenarios-20261221/k1*`) showed that the app translates keys and composes dead keys itself ([Event fields on delivery](https://sugarplumproject.github.io/macos-internals/desktop/events.html#event-fields-on-delivery)).
 2. The remaining P0 checks in sections 3 and 4: ordering, activation and event fields are what the open menu issues (#62, #67, #68) and every later app depend on.
-3. S-1, because it decides how to read every surface and flush trace.
+3. S-1: done.
 4. P1 checks by subsystem, each closing with an internals note update and an issue for any mismatch worth fixing. For a row on the overlay side ([rows by side](#rows-by-side-for-goals-27-and-28)), name the server handler of goal 27 that has to answer it.
 5. P2 when the goal that needs them starts.
