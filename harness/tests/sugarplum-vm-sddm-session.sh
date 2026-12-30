@@ -1,14 +1,13 @@
 #!/usr/bin/env bash
 # VM side: check the sugarplum SDDM session that is installed (sugarplum-vm-install.sh, which `just vm-test` runs before this). The
 # first install needs a one-time SDDM restart. Run from ~/sugarplum-work/stage.
-#   sugarplum-vm-sddm-session.sh desktop|systemuiserver|controlcenter
-#                                      one login with Finder and Dock; systemuiserver adds Apple's SystemUIServer and
-#                                      menu extras. controlcenter tests both extras with ControlCenter
-#                                      and defaults to a 480 s deadline.
-#   sugarplum-vm-sddm-session.sh check      greeter round trip: SwitchToGreeter, log in through uinput, Calculator
-#                                      2+3=, Ctrl+Alt+Backspace logout, back to KDE's VT (tty1, or tty2 with autologin).
-#   sugarplum-vm-sddm-session.sh login      the same round trip for any user, and with nothing of the harness in the session: the
-#                                      desktop comes up, Calculator is started with a click in the Dock and computes 2+3=
+#   sugarplum-vm-sddm-session.sh desktop        one login with Finder and Dock, which uses Finder, Calculator and TextEdit
+#   sugarplum-vm-sddm-session.sh controlcenter  one login that adds Apple's SystemUIServer with two menu extras, and ControlCenter.
+#                                      Defaults to a 480 s deadline.
+#   sugarplum-vm-sddm-session.sh login  greeter round trip: SwitchToGreeter, log in through uinput, Ctrl+Alt+Backspace logout, back
+#                                      to KDE's VT (tty1, or tty2 with autologin). For any user, and with nothing of the harness in
+#                                      the session: the desktop comes up, Calculator is started with a click in the Dock and
+#                                      computes 2+3
 # SUGARPLUM_HARNESS_SESSION_USER is who logs in, by default the user who runs this. Only login is for somebody else: it reads and
 # stops that session through sudo. SUGARPLUM_HARNESS_SESSION_PASSWORD is their password, by default 123456, that of our VMs. It is
 # typed on a US keyboard, so it can have letters, digits and `/.-_ `.
@@ -24,7 +23,7 @@
 # a session, the run ends with session/apple-skylight-report.txt and the APPLE_SKYLIGHT_* lines (sugarplum-vm-apple-skylight.sh)
 # on those of the six it started. It fails if one loaded another SkyLight, or if Calculator does not have the keyboard layout of
 # the session. A degraded result alone does not change the exit status.
-# check evidence goes to ~/sugarplum-work/logs/sddm-session-<stamp>.XXXXXX/ (harness.log, PNGs, loginctl dumps,
+# The evidence goes to ~/sugarplum-work/logs/sddm-session-<stamp>.XXXXXX/ (harness.log, PNGs, loginctl dumps,
 # a copy of the session logs). Steps a..h print PASS/FAIL/SKIP at the end; exit status is non-zero on any FAIL.
 # The EXIT trap (and a detached watchdog that survives SSH loss) stops the session windowserver, restores
 # /var/lib/sddm/state.conf, removes session/keyboard-layout and returns to KDE's VT. Bounded by SUGARPLUM_HARNESS_SDDM_DEADLINE seconds (default 300).
@@ -68,30 +67,17 @@ if [[ $session_user != "$(id -un)" ]]; then as_user=(sudo -A -u "$session_user" 
 [[ $work == /* ]] || { echo "SUGARPLUM_HARNESS_WORK has to be an absolute path: $work" >&2; exit 2; }
 cd /
 
-menu_bundles=() # what the two modes with menu extras add to the prefix, under System/Library/CoreServices
-case ${1:-} in
-    systemuiserver|controlcenter)
-        mode=$1
-        menu_extra=${SUGARPLUM_HARNESS_MENU_EXTRA:-both}
-        if [[ $mode == controlcenter ]]; then menu_extra=both; fi
-        case $menu_extra in
-            both) menu_bundles=("Menu Extras/Eject.menu" "Menu Extras/TimeMachine.menu") ;;
-            eject) menu_bundles=("Menu Extras/Eject.menu") ;;
-            timemachine) menu_bundles=("Menu Extras/TimeMachine.menu") ;;
-            *) echo "Unsupported SUGARPLUM_HARNESS_MENU_EXTRA: $menu_extra" >&2; exit 2 ;;
-        esac
+menu_bundles=() # what controlcenter adds to the prefix, under System/Library/CoreServices
+mode=${1:-}
+case $mode in
+    desktop|controlcenter)
         if ((${#as_user[@]})); then echo "$mode runs only for the user who runs it" >&2; exit 2; fi
-        menu_bundles+=(SystemUIServer.app)
         if [[ $mode == controlcenter ]]; then
-            menu_bundles+=(ControlCenter.app)
+            menu_bundles=("Menu Extras/Eject.menu" "Menu Extras/TimeMachine.menu" SystemUIServer.app ControlCenter.app)
             deadline=${SUGARPLUM_HARNESS_SDDM_DEADLINE:-480}
         fi ;;
-    check|desktop)
-        mode=$1
-        if ((${#as_user[@]})); then echo "$mode runs only for the user who runs it" >&2; exit 2; fi ;;
-    login) mode=$1 ;;&
     login) [[ $beside != "$session_user" ]] || { echo 'SUGARPLUM_HARNESS_SESSION_BESIDE has to be another user' >&2; exit 2; } ;;
-    *) echo "Usage: $0 {check|login|desktop|systemuiserver|controlcenter}" >&2; exit 2 ;;
+    *) echo "Usage: $0 {login|desktop|controlcenter}" >&2; exit 2 ;;
 esac
 
 # The session launcher has no harness environment, so what is meant for it goes into files that it looks for. The folder is made
@@ -110,7 +96,7 @@ logs=$(mktemp -d "$work/logs/sddm-session-$(date +%Y%m%d-%H%M%S).XXXXXX")
 echo "LOGS=$logs"
 exec > >(tee "$logs/harness.log") 2>&1
 harness_image
-if [[ $mode == desktop || ${#menu_bundles[@]} != 0 ]]; then
+if [[ $mode != login ]]; then
     # What the login would do anyway, but what these modes need has to be in the prefix before that.
     [[ ! -e $session/windowserver.pid ]] || { echo 'a session is running' >&2; exit 1; }
     bash "$payload/runtime/prepare.sh"
@@ -173,7 +159,6 @@ new_id=
 ws_logdir=
 last_logdir=
 state_modified=0
-menu_extra=${menu_extra:-}
 before_dyld=$(stat -c '%y' "$stock")
 declare -a results=()
 declare -A greeters_before=() sessions_before=()
@@ -296,9 +281,8 @@ session_verdict() {
     local apple_skylight_expected_letters='' apple_skylight_expected_unhandled=(HWCaptureWindowListToIOSurface)
     case $mode in
         desktop) due=(calculator@calculator finder@finder textedit@textedit-ready dock@desktop) browser_due=1 ;;
-        check|login) due=(calculator@calculator finder@desktop dock@desktop) ;;
+        login) due=(calculator@calculator finder@desktop dock@desktop) ;;
         controlcenter) due=(finder@desktop dock@desktop systemuiserver@systemuiserver controlcenter@controlcenter) ;;
-        *) due=(finder@desktop dock@desktop systemuiserver@systemuiserver) ;;
     esac
     for app in "${due[@]}"; do
         dir=${app%@*}
@@ -637,33 +621,9 @@ use_apps() {
         [[ -z $beside ]] || log_in_beside
         return
     fi
-    if [[ $mode == desktop || $mode == systemuiserver || $mode == controlcenter ]]; then
-        local step_timeout=190
-        if [[ $mode == controlcenter ]]; then step_timeout=380; fi
-        timeout -k 3 "$step_timeout" bash "$stage/sugarplum-vm-desktop-test.sh" "$ws_logdir" "$mode" "$menu_extra"
-        return $?
-    fi
-    local out calc_pos x y
-    out=$(bash "$stage/sugarplum-vm-session-app.sh" calculator) || { printf '%s\n' "$out"; return 1; }
-    printf '%s\n' "$out" | tee "$logs/session-app.txt"
-    local pid wid
-    pid=$(sed -n 's/.* PID=\([0-9]*\) .*/\1/p' <<< "$out" | tail -1)
-    wid=$(sed -n 's/.* WID=\([0-9]*\) .*/\1/p' <<< "$out" | tail -1)
-    # Calculator moves its window after the first full keypad frame, so take the latest full-keypad flush now, as
-    # calculator_position in sugarplum-vm-native-events.sh does.
-    sleep 1
-    calc_pos=$(sed -nE "s/.*window flushed pid=$pid wid=$wid pos=\\(([0-9]+),([0-9]+)\\) size=232x321 .*/\\1,\\2/p" \
-        "$ws_logdir/wayland.log" | tail -1)
-    [[ -n $calc_pos ]] || { log 'no Calculator position'; return 1; }
-    log "Calculator pid=$pid wid=$wid at $calc_pos"
-    x=${calc_pos%,*} y=${calc_pos#*,}
-    # The click focuses the window (same offsets as the calculator mode of sugarplum-vm-native-events.sh).
-    aqua_input 18 mouse "$ws_logdir/wayland.log" "$((x + 179)),$((y + 45))" || return 1
-    aqua_input 10 keys 3 -3 42 13 -13 -42 4 -4 13 -13 || return 1
-    sleep 1.5
-    snap calculator --cursor || return 1
-    save_window_list calculator || true
-    snap calculator-output --output --cursor
+    local step_timeout=190
+    if [[ $mode == controlcenter ]]; then step_timeout=380; fi
+    timeout -k 3 "$step_timeout" bash "$stage/sugarplum-vm-desktop-test.sh" "$ws_logdir" "$mode"
 }
 
 # After logout SDDM removes a display that SwitchToGreeter created and jumps back to KDE's VT when another session (KDE)

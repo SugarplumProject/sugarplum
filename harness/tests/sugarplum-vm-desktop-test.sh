@@ -149,14 +149,8 @@ alert_y=$(sed -nE 's/.*window flushed .*pos=\(510,([0-9]+)\) size=260x284 .*/\1/
 alert_ok=640,$((alert_y + 250))
 snapshot desktop
 apple_skylight_window_list "$sock" desktop || true
-if [[ ${2:-} == systemuiserver || ${2:-} == controlcenter ]]; then
-    menu_extra=${3:-${SUGARPLUM_HARNESS_MENU_EXTRA:-both}}
-    case $menu_extra in
-        both) extras=(Eject TimeMachine) ;;
-        eject) extras=(Eject) ;;
-        timemachine) extras=(TimeMachine) ;;
-        *) echo "Unsupported menu extra: $menu_extra" >&2; exit 2 ;;
-    esac
+if [[ ${2:-} == controlcenter ]]; then
+    extras=(Eject TimeMachine)
     declare -A extra_title=([Eject]=EjectExtra [TimeMachine]=AppleTimeMachineExtra)
     paths=
     for name in "${extras[@]}"; do
@@ -192,8 +186,7 @@ if [[ ${2:-} == systemuiserver || ${2:-} == controlcenter ]]; then
     sleep 1
     snapshot systemuiserver
     apple_skylight_window_list "$sock" systemuiserver || true
-    # Test the fixed-width status slots separately from the popup. This
-    # works with one or both extras and avoids the ticking clock.
+    # Test the fixed-width status slots separately from the popup, to avoid the ticking clock.
     check_extras() {
         local image=$1 extra
         for extra in "${extras[@]}"; do
@@ -214,8 +207,6 @@ if [[ ${2:-} == systemuiserver || ${2:-} == controlcenter ]]; then
             1614c4bc2016d8a106d2656982a9e6437c02cc090570196b742805761b48c5e1
     }
     check_extras systemuiserver
-fi
-if [[ ${2:-} == controlcenter ]]; then
     mouse "$alert_ok"
     sleep 1
     front finder before-controlcenter
@@ -278,19 +269,15 @@ if [[ ${2:-} == controlcenter ]]; then
         echo "CONTROLCENTER_CRASH=$cc_crash"
     } | tee "$logs/controlcenter-summary.txt"
     [[ $cc_alive == yes && -n $cc_pid ]]
-fi
-if [[ ${2:-} == systemuiserver || ${2:-} == controlcenter ]]; then
-    if [[ $2 == controlcenter ]]; then
-        for title in Clock BentoBox WiFi; do
-            wait_for_event "window titled pid=$cc_pid .*title=\"$title\""
-            wid=$(sed -nE "s/.*window titled pid=$cc_pid wid=([0-9]+) title=\"$title\".*/\1/p" "$log" | tail -1)
-            wait_for_event "status frame pid=$cc_pid wid=$wid x=-?[0-9]+ width=[0-9]+$"
-            status_item "$cc_pid" "$title"
-            # As for the extras above, its frames may all be from before it got its place.
-            wait_for_event "window flushed pid=$cc_pid wid=$item_wid pos=\([-0-9]+,[-0-9]+\) size=${item_w}x24"
-        done
-        check_status_row "$cc_pid:Clock" "$cc_pid:BentoBox" "${extra_items[@]}" "$cc_pid:WiFi"
-    fi
+    for title in Clock BentoBox WiFi; do
+        wait_for_event "window titled pid=$cc_pid .*title=\"$title\""
+        wid=$(sed -nE "s/.*window titled pid=$cc_pid wid=([0-9]+) title=\"$title\".*/\1/p" "$log" | tail -1)
+        wait_for_event "status frame pid=$cc_pid wid=$wid x=-?[0-9]+ width=[0-9]+$"
+        status_item "$cc_pid" "$title"
+        # As for the extras above, its frames may all be from before it got its place.
+        wait_for_event "window flushed pid=$cc_pid wid=$item_wid pos=\([-0-9]+,[-0-9]+\) size=${item_w}x24"
+    done
+    check_status_row "$cc_pid:Clock" "$cc_pid:BentoBox" "${extra_items[@]}" "$cc_pid:WiFi"
     for name in "${extras[@]}"; do
         open_snap=${name,,}-menu
         status_item "$owner" "${extra_title[$name]}"
@@ -304,7 +291,7 @@ if [[ ${2:-} == systemuiserver || ${2:-} == controlcenter ]]; then
         snapshot "$open_snap"
         menu_frame "$owner" "$first" "$x"
         # Without the outer 6 points: the corners are round and transparent, and the desktop icon shows through them where the menu
-        # is in controlcenter mode. The 1x references are not recorded, because the session runs at 2x on our VM.
+        # is. The 1x references are not recorded, because the session runs at 2x on our VM.
         menu_inside=$((width - 12))x$((height - 12))+$((left + 6))+$((top + 6))
         case $name in
             Eject) check_region "$open_snap" "$menu_inside" unrecorded-eject-1x \
@@ -321,12 +308,6 @@ if [[ ${2:-} == systemuiserver || ${2:-} == controlcenter ]]; then
         menu_apps_alive
         front finder "after-$name"
     done
-    if [[ $2 == systemuiserver ]]; then
-        sample_host
-        exit 0
-    fi
-fi
-if [[ ${2:-} == controlcenter ]]; then
     for title in BentoBox WiFi; do
         status_item "$cc_pid" "$title"
         lower=${title,,}

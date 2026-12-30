@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
 # Check the database daemon independently of the launchservicesd process list.
-# Also accepts completed apple-db run directories for offline replay. dock_loads counts a debug-level os_log message
+# Also accepts completed `icons` and `dock-launch` run directories for offline replay. dock_loads counts a debug-level os_log message
 # of Dock, which the Dock runner turns on for the Dock process in database runs (sugarplum-vm-dock.sh).
 set -eu
-run=${1:?Supply an apple-db run directory}
+run=${1:?Supply the run directory of icons or dock-launch}
 trace=$run/db-trace.log
 stderr=$run/apple-db.stderr
 test -s "$trace" && test -s "$stderr" || { echo 'Missing apple-db evidence' >&2; exit 1; }

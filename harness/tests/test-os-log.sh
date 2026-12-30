@@ -40,6 +40,5 @@ for script in "$runtime"/{apps,dock-setup,daemons}.sh "$here"/sugarplum-vm-{find
     grep -q 'os_log_env' "$script" || fail "${script##*/} does not use os_log_env"
 done
 for script in "$runtime"/{apps,daemons}.sh; do helper_of "$script" os-log.sh; done
-# session-app starts its app with launch().
-for script in "$runtime/dock-setup.sh" "$here"/sugarplum-vm-{finder,dock,dock-launch,session-app}.sh; do helper_of "$script" apps.sh; done
+for script in "$runtime/dock-setup.sh" "$here"/sugarplum-vm-{finder,dock,dock-launch}.sh; do helper_of "$script" apps.sh; done
 echo 'os-log: ok'

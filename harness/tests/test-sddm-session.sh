@@ -14,7 +14,7 @@ cleanup() { [[ -z ${pid:-} ]] || kill "$pid" 2>/dev/null || true; rm -rf "$tmp";
 trap cleanup EXIT
 fail() { echo "FAIL: $*" >&2; exit 1; }
 
-scripts=("$runtime/session/sugarplum-session.sh" "$runtime/prepare.sh" "$here/sugarplum-vm-session-login.sh" "$here/sugarplum-vm-session-app.sh" "$here/sugarplum-vm-sddm-session.sh"
+scripts=("$runtime/session/sugarplum-session.sh" "$runtime/prepare.sh" "$here/sugarplum-vm-session-login.sh" "$here/sugarplum-vm-sddm-session.sh"
          "$runtime/desktop.sh" "$here/sugarplum-vm-desktop-test.sh" "$runtime/apps.sh" "$runtime/dock-setup.sh" "$here/stand-ins.sh" "$here/test-sddm-session.sh")
 for f in "${scripts[@]}"; do
     bash -n "$f"
@@ -797,34 +797,28 @@ expect_verdict 'a session with no app started' rc=0
 rm -r "$logs"
 expect_verdict 'no session' rc=0
 # The other modes: Finder by the list of when the desktop came up, SystemUIServer and ControlCenter by those of when their
-# items were there, and Calculator in check.
-ui_images=$'APPLE_SKYLIGHT_IMAGE app=finder skylight=apple \nAPPLE_SKYLIGHT_IMAGE app=dock skylight=apple \nAPPLE_SKYLIGHT_IMAGE app=systemuiserver skylight=apple \n'
-for mode in systemuiserver controlcenter; do
-    ui_apps=(SystemUIServer)
-    if [[ $mode == controlcenter ]]; then
-        ui_apps+=(ControlCenter)
-        ui_images+=$'APPLE_SKYLIGHT_IMAGE app=controlcenter skylight=apple \n'
-    fi
-    for app in "${ui_apps[@]}"; do
-        session_of de Dock Finder "${ui_apps[@]}"
-        window_list desktop Dock Finder
-        window_list systemuiserver Dock Finder SystemUIServer
-        window_list controlcenter Dock Finder SystemUIServer ControlCenter
-        expect_verdict "$mode" "$ui_images"$'APPLE_SKYLIGHT_LAYOUT app=finder expected=none\nAPPLE_SKYLIGHT_RESULT ok reasons=none\nrc=0'
-        # The exact directory: on the Mac's disk, unlike the VM's, controlcenter/ would do as well.
-        logs_read=$(apple_skylight_image_line() { echo "$2"; }; session_verdict)
-        grep -qxF "$session_logs/$app/app.log" <<< "$logs_read" || fail "the verdict in $mode does not read $app/app.log"
-        window_list "${app,,}" Dock Finder
-        [[ $(verdict) == *"RESULT degraded reasons=${app,,}:not-visible,${app,,}:not-drawn"$'\nrc=0' ]] || fail "$app without an item in $mode: $(verdict)"
-        sed -i.bak "s/$apple_skylight_uuid/$other/" "$session_logs/$app/app.log"
-        [[ $(verdict) == *"app=${app,,} skylight=not-apple"*"$failed"'rc=1' ]] || fail "another SkyLight in $app passed in $mode: $(verdict)"
-    done
+# items were there, and Calculator in login.
+ui_images=$'APPLE_SKYLIGHT_IMAGE app=finder skylight=apple \nAPPLE_SKYLIGHT_IMAGE app=dock skylight=apple \nAPPLE_SKYLIGHT_IMAGE app=systemuiserver skylight=apple \nAPPLE_SKYLIGHT_IMAGE app=controlcenter skylight=apple \n'
+mode=controlcenter
+for app in SystemUIServer ControlCenter; do
+    session_of de Dock Finder SystemUIServer ControlCenter
+    window_list desktop Dock Finder
+    window_list systemuiserver Dock Finder SystemUIServer
+    window_list controlcenter Dock Finder SystemUIServer ControlCenter
+    expect_verdict "$mode" "$ui_images"$'APPLE_SKYLIGHT_LAYOUT app=finder expected=none\nAPPLE_SKYLIGHT_RESULT ok reasons=none\nrc=0'
+    # The exact directory: on the Mac's disk, unlike the VM's, controlcenter/ would do as well.
+    logs_read=$(apple_skylight_image_line() { echo "$2"; }; session_verdict)
+    grep -qxF "$session_logs/$app/app.log" <<< "$logs_read" || fail "the verdict in $mode does not read $app/app.log"
+    window_list "${app,,}" Dock Finder
+    [[ $(verdict) == *"RESULT degraded reasons=${app,,}:not-visible,${app,,}:not-drawn"$'\nrc=0' ]] || fail "$app without an item in $mode: $(verdict)"
+    sed -i.bak "s/$apple_skylight_uuid/$other/" "$session_logs/$app/app.log"
+    [[ $(verdict) == *"app=${app,,} skylight=not-apple"*"$failed"'rc=1' ]] || fail "another SkyLight in $app passed in $mode: $(verdict)"
 done
-mode=check
+mode=login
 session_of us Dock Finder calculator
 window_list desktop Dock Finder
 window_list calculator Dock Finder calculator
-expect_verdict check $'APPLE_SKYLIGHT_IMAGE app=calculator skylight=apple \nAPPLE_SKYLIGHT_IMAGE app=finder skylight=apple \nAPPLE_SKYLIGHT_IMAGE app=dock skylight=apple \n'"$us_layout"$'APPLE_SKYLIGHT_RESULT ok reasons=none\nrc=0'
+expect_verdict login $'APPLE_SKYLIGHT_IMAGE app=calculator skylight=apple \nAPPLE_SKYLIGHT_IMAGE app=finder skylight=apple \nAPPLE_SKYLIGHT_IMAGE app=dock skylight=apple \n'"$us_layout"$'APPLE_SKYLIGHT_RESULT ok reasons=none\nrc=0'
 # A mistake in the verdict fails the run, and finish() goes on. Before it come the VT and state.conf.
 session_verdict() { set -u; echo "$no_such_variable"; }
 [[ $(verdict) == "$failed"rc=1 ]] || fail "a verdict that breaks: $(verdict)"
@@ -837,12 +831,12 @@ done
 for label in systemuiserver controlcenter; do
     grep -qE "^    apple_skylight_window_list \"\\\$sock\" $label \|\| true$" "$here/sugarplum-vm-desktop-test.sh" || fail "the desktop test does not save the list $label"
 done
-grep -q '^apple_skylight_window_list "$sock" desktop || true$' "$here/sugarplum-vm-session-app.sh" || fail 'session-app does not save the list desktop'
-grep -q '^    save_window_list calculator || true$' "$runner" || fail 'check does not save the list calculator'
+for label in desktop calculator; do
+    grep -q "^    save_window_list $label || true$" "$here/sugarplum-vm-session-login.sh" || fail "login does not save the list $label"
+done
 sed -n '/^step_f() {/,/^}/p' "$runner" | grep -q '^    snapshot_processes "$logs/failed-processes.txt"$' || fail 'step f does not save the process list'
-# TextEdit and the Calculator of check get Apple's SkyLight.
+# TextEdit gets Apple's SkyLight.
 grep -q '^menu_launch textedit .* "$selection:$apple_skylight" ' "$here/sugarplum-vm-desktop-test.sh" || fail "TextEdit does not get Apple's SkyLight"
-grep -q '^ *images=$calc:$apple_skylight$' "$here/sugarplum-vm-session-app.sh" || fail "session-app does not get Apple's SkyLight"
 # A ControlCenter panel counts where it ended up, by its own lines, whether or not it was drawn again there.
 for function in window_frame panel_frame wait_for_event wait_shown opened_window menu_frame status_item check_status_row; do
     eval "$(sed -n "/^$function() {/,/^}/p" "$here/sugarplum-vm-desktop-test.sh")"
