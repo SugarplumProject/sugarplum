@@ -78,7 +78,8 @@ cache=dyld/dyld_shared_cache_x86_64
 cache_id='2449473536 189a6052c4843fd580ef60e6747735c8'
 # Without these a payload is none.
 payload_files=(runtime/{paths,prepare,desktop}.sh runtime/image.{py,manifest} runtime/session/sugarplum-session.sh
-    runtime/session/sddm/sugarplum{.desktop,-sddm.conf} bin/sugarplum-windowserver bin/sugarplum-mach-relay darling/darling.tar.zst)
+    runtime/session/sddm/sugarplum{.desktop,-sddm.conf} bin/sugarplum-windowserver bin/sugarplum-mach-relay
+    bin/sugarplum-render-server darling/darling.tar.zst)
 root=
 scratch=()
 reader=()

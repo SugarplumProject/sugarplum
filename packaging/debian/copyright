@@ -9,8 +9,8 @@ Copyright: The Sugarplum contributors
 License: MPL-2.0
 Comment:
  The source is in the repositories sugarplum, rust, compat and skylight-protocol at https://github.com/SugarplumProject. The programs
- sugarplum, sugarplum-windowserver and sugarplum-mach-relay and the library libsugarplum-layer-readback.dylib also contain Rust crates
- of others, each under its own licence. The file rust/Cargo.lock lists them.
+ sugarplum, sugarplum-windowserver, sugarplum-mach-relay and sugarplum-render-server also contain Rust crates of others, each under its
+ own licence. The file rust/Cargo.lock lists them.
 
 Files: usr/lib/sugarplum/payload/darling/darling.tar.zst
 Copyright: The Darling developers, Apple Inc. and others

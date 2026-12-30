@@ -8,7 +8,7 @@ Pick work from the [project board](https://github.com/orgs/SugarplumProject/proj
 
 ## What runs
 
-- **Apps:** Calculator, TextEdit, Finder, Dock, SystemUIServer and ControlCenter from Big Sur run on Apple's SkyLight, in every test mode and in the SDDM desktop session. SkyLight's Mach messages reach our compositor through [`sugarplum-mach-relay`](https://github.com/SugarplumProject/rust/blob/main/crates/mach-relay/src/relay.rs) and are answered in [`sugarplum-windowserver-base`](https://github.com/SugarplumProject/rust/blob/main/crates/windowserver-base/src/skylight.rs). An inserted [library](https://github.com/SugarplumProject/rust/blob/main/crates/layer-readback/src/lib.rs) reads the pixels back in each app.
+- **Apps:** Calculator, TextEdit, Finder, Dock, SystemUIServer and ControlCenter from Big Sur run on Apple's SkyLight, in every test mode and in the SDDM desktop session. SkyLight's Mach messages reach our compositor through [`sugarplum-mach-relay`](https://github.com/SugarplumProject/rust/blob/main/crates/mach-relay/src/relay.rs) and are answered in [`sugarplum-windowserver-base`](https://github.com/SugarplumProject/rust/blob/main/crates/windowserver-base/src/skylight.rs). Apple's CoreAnimation render server, in a [process of its own](https://github.com/SugarplumProject/rust/blob/main/crates/render-server/src/main.rs), draws the windows of all apps. When it stops, the session ends.
 - **Apple's daemons:** `launchservicesd`, `lsd`, the icon services and `filecoordinationd`, with [shims](https://github.com/SugarplumProject/compat/blob/main/README.md). `runningboardd` is our replacement ([#145](https://github.com/SugarplumProject/sugarplum/issues/145)), and `revisiond` does not run ([#168](https://github.com/SugarplumProject/sugarplum/issues/168)).
 - **Display:** 1280×800 points at 1× or 2×, on DRM/KMS or nested in KDE (winit).
 - **Repositories:** the code is in [submodules](AGENTS.md#repository-layout), and our Darling changes are commits in [forks](docs/DARLING_FORKS.md).
@@ -41,7 +41,7 @@ Run `just` from the repository root for the [recipe list](Justfile):
 - `just build-windowserver` — cross-compiles `sugarplum-windowserver` to `dist/windowserver/sugarplum-windowserver`.
 - `just build-windowserver --check` — Linux Clippy and rustdoc, plus test binaries in `dist/windowserver/tests/` to run on the VM. `just check` cannot build the compositor, so run this after changing it.
 - `just build-darling` — cross-builds Darling for the system image via `scripts/cross-build-darling.sh`.
-- `just build-overlays` — builds the overlay libraries into `dist/overlays/`, the readback library and the Mach relay into `dist/mach-o/`, and the test programs into `dist/probes/`.
+- `just build-overlays` — builds the overlay libraries into `dist/overlays/`, the Mach relay and the render server into `dist/mach-o/`, and the test programs into `dist/probes/`.
 - `just build-package` — builds the [Debian package](docs/PACKAGE.md) into `dist/packages/` and checks that it has nothing of Apple's. `just test-package` tries it in a container.
 - `just extract-media [INSTALLER]` — extracts Big Sur `20G1443` media into `media/20G1443/`.
 - `just deploy` — makes the VM's files current, then installs the SDDM session from them for every user of the VM. The next login updates the user's prefix.

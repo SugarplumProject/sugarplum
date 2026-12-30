@@ -76,10 +76,11 @@ prepare
 ((status == 0)) || fail "the second login: status $status"
 [[ $(listing) == "$before" ]] || fail "the second login changed $(diff <(echo "$before") <(listing) | head -5)"
 [[ $(sort -u "$FAKE/calls") == 'shutdown .local/share/sugarplum/prefix' ]] || fail "the second login ran Darling: $(cat "$FAKE/calls")"
-# The job of the relay of a session that was killed.
+# The jobs of the relay and the render server of a session that was killed.
 put job "$prefix/$jobs/org.sugarplum.mach-relay.plist"
+put job "$prefix/$jobs/org.sugarplum.render-server.plist"
 prepare
-[[ ! -e $prefix/$jobs/org.sugarplum.mach-relay.plist ]] || fail 'the job of an old relay stays'
+[[ -z $(find "$prefix/$jobs" -name 'org.sugarplum.*') ]] || fail "the jobs of an old session stay: $(ls "$prefix/$jobs")"
 
 # --- 2. another image -----------------------------------------------------------------------------------------------
 round=0

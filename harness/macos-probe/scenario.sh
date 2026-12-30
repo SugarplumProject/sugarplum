@@ -235,8 +235,8 @@ launch_app() {   # launch_app NAME APP_PATH -> sets APP_PID
     local args=(--relaunch)
     [[ $trace -eq 0 ]] || args+=(--trace)
     step "launch $name (trace=$trace)"
-    # --app-arg ARG (repeatable) reaches every app launched here, for example -NSWindowHostsLayersInWindowServer NO,
-    # which our Darling runners pass (audit S-1). launch.sh then starts the binary directly instead of through `open`.
+    # --app-arg ARG (repeatable) reaches every app launched here, for example -NSUseRemoteSavePanel NO,
+    # which our Darling runners pass. launch.sh then starts the binary directly instead of through `open`.
     APP_PID=$("$here/launch.sh" "${args[@]}" "$app" ${app_args[@]+-- "${app_args[@]}"} 2>"$log") || { echo "FAIL: launch.sh $app" >&2; cat "$log" >&2; exit 1; }
     APP_PID=$(printf '%s\n' "$APP_PID" | tail -n 1)
     echo "  $name pid=$APP_PID"

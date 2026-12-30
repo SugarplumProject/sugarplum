@@ -6,10 +6,12 @@
 #     paired passes only with both apps' pids on the relay;
 #  2. sugarplum-vm-thermal.sh: the `THERMAL ... host_thermal=` line, with and without the stream;
 #  3. sugarplum-vm-apple-skylight.py and .sh, and their use in sugarplum-vm-native-events.sh: `drawn=` and
-#     `APPLE_SKYLIGHT_RESULT` with its startup and menu reasons, removing the saved window state inside the prefix only, and
-#     the compositor-exit step; layout-de's check of the typed text; the scroll mode's checks; paired's result line, its front-window and menu
+#     `APPLE_SKYLIGHT_RESULT` with its startup and menu reasons, removing the saved window state inside the prefix only;
+#     layout-de's check of the typed text; the scroll mode's checks; paired's result line, its front-window and menu
 #     checks and its list labels; and textedit-windows' checks of the windows and the file when it saves and opens one, and
-#     that cleanup() removes that file and no other;
+#     that cleanup() removes that file and no other; the check that the session ends when the render server is killed
+#     (sugarplum-vm-render-stop.sh), with the real impostor and a made-up server; and what sugarplum-vm-two-sessions.sh says of
+#     the render servers of two users;
 #  4. sugarplum-vm-memory-entry.sh with a fake `darling` and probe: a Darling that does not boot, or a host file without
 #     pattern B, fails the run.
 # Needs Bash 5.
@@ -34,6 +36,8 @@ export SUGARPLUM_RUNTIME_PAYLOAD=$staged/payload SUGARPLUM_RUNTIME_APPLE=/home/t
 # --- 1. the Mach relay runner's checks ------------------------------------------------------------------------------
 # shellcheck source=harness/tests/sugarplum-vm-relay.sh
 source "$here/sugarplum-vm-relay.sh"
+# shellcheck source=runtime/render-server.sh
+source "$runtime/render-server.sh"
 
 cat > "$tmp/probe.log" <<'LOG'
 PROBE loaded /System/Library/PrivateFrameworks/SkyLight.framework/SkyLight
@@ -125,6 +129,30 @@ relay_program() { # PREFIX: the job's program and arguments
 relay_remove "$tmp/prefix-keep"
 [[ ! -e $tmp/prefix-keep/$relay_plist ]] || fail 'relay_remove left the plist'
 relay_remove "$tmp/never-installed" # nothing to remove is not an error
+# The render server's job is installed and removed in the same way. launchd has the name that apps look for.
+render_server_install "$tmp/prefix-render" "$tmp/s.sock" "$tmp/r.log"
+python3 -I - "$tmp/prefix-render/$render_server_plist" "$tmp" <<'PY' || fail 'the job of the render server'
+import plistlib, sys
+job, tmp = plistlib.load(open(sys.argv[1], "rb")), sys.argv[2]
+assert job["ProgramArguments"] == ["/bin/bash", "/usr/local/libexec/sugarplum-render-server.sh"]
+assert job["MachServices"] == {"com.apple.CARenderServer": True}
+assert job["KeepAlive"] is False
+env = job["EnvironmentVariables"]
+assert env["SUGARPLUM_RENDER_SERVER_SOCKET"] == f"/Volumes/SystemRoot{tmp}/s.sock"
+assert env["SUGARPLUM_RENDER_SERVER_LOG_FILE"] == f"/Volumes/SystemRoot{tmp}/r.log"
+PY
+if render_server_wait "$tmp/r.log" 1; then fail 'a render server without a log is ready'; fi
+echo 'INFO sugarplum_render_server::host: render server started socket=/x' > "$tmp/r.log"
+if render_server_wait "$tmp/r.log" 1; then fail 'a render server that WindowServer did not take yet is ready'; fi
+echo 'INFO sugarplum_render_server::host: render server ready' >> "$tmp/r.log"
+render_server_wait "$tmp/r.log" 1 || fail 'the render server is not ready'
+render_server_remove "$tmp/prefix-render"
+[[ ! -e $tmp/prefix-render/$render_server_plist ]] || fail 'render_server_remove left the plist'
+render_server_remove "$tmp/never-installed"
+# The program's name has no links in it, as the kernel's has none. The host does not have the file itself.
+ln -s prefix-render "$tmp/prefix-link"
+[[ $(render_server_program "$tmp/prefix-link") == "$(cd -P "$tmp" && pwd -P)/prefix-render/usr/local/libexec/sugarplum-render-server" ]] || fail "the program of the render server: $(render_server_program "$tmp/prefix-link")"
+if render_server_program "$tmp/no/such/prefix" 2> /dev/null; then fail 'a prefix that is not there has a render server'; fi
 # Every runner that installs the relay removes it in its cleanup function, which its EXIT trap runs. For the desktop session the
 # launcher does it (test-sddm-session.sh).
 for runner in $(grep -lE '^ *relay_install ' "$here"/sugarplum-vm-*.sh); do
@@ -136,15 +164,25 @@ done
 for runner in sugarplum-vm-mach-relay.sh sugarplum-vm-native-events.sh sugarplum-vm-finder.sh sugarplum-vm-dock.sh; do
     [[ $(grep -c '^relay_install ' "$here/$runner") == 1 ]] || fail "$runner does not install the relay in exactly one place"
 done
+# Those that start apps have the render server too, and tell the compositor which one is right. It is there before the first app, its
+# output is kept, and it is removed again. A compositor that ended during the run is noticed before the cleanup stops anything.
+for runner in sugarplum-vm-native-events.sh sugarplum-vm-finder.sh sugarplum-vm-dock.sh; do
+    order=$(grep -oE '^(relay_install|render_server_install|render_program=\$\(render_server_program "\$DPREFIX"\)|aqua_backend_enter|relay_wait|render_server_wait|aqua_check_binaries) ?' "$here/$runner" | sed -E 's/[= ].*//' | xargs)
+    [[ $order == 'relay_install render_server_install render_program aqua_backend_enter relay_wait render_server_wait aqua_check_binaries' ]] || fail "$runner: the order of the steps for the render server: $order"
+    [[ $(grep -cE '^ *([A-Z_]+=[^ ]* )*aqua_backend_exec .* --render-server "\$render_program" ' "$here/$runner") == 1 ]] || fail "$runner does not tell the compositor which render server is right"
+    order=$(sed -n '/^cleanup() {/,/^}/p' "$here/$runner" | grep -oE '^ +(aqua_compositor_ran|aqua_backend_restore|timeout -k 2 10 darling shutdown|kill |cp -f "\$DPREFIX\$render_server_errlog"|render_server_remove "\$DPREFIX")' | awk '{ print $1 }' | uniq | xargs)
+    [[ $order == aqua_compositor_ran\ *' cp render_server_remove'* ]] || fail "$runner: the order of the cleanup: $order"
+done
+[[ $(sed -n '/^harness_prefix() {/,/^}/p' "$here/sugarplum-vm-runtime.sh") == *'render_server_remove "$DPREFIX"'* ]] || fail 'harness_prefix does not remove a leftover render server'
 # What prepares a prefix removes the relay that a killed run left.
 [[ $(sed -n '/^harness_prefix() {/,/^}/p' "$here/sugarplum-vm-runtime.sh") == *'relay_remove "$DPREFIX"'* ]] || fail 'harness_prefix does not remove a leftover relay'
 # Finder's runner has the compositor up before Darling's first boot, when launchd starts the relay, and gives Finder what an
 # app on Apple's SkyLight needs.
 finder=$here/sugarplum-vm-finder.sh
-order=$(grep -nE '^(apple_skylight_forget_windows|apple_skylight_keyboard_layout|relay_install|aqua_backend_enter|timeout -k 3 25 darling shell uname|relay_wait|aqua_check_binaries|timeout -k 3 "\$finder_timeout" darling shell) ?' "$finder" | sed -E 's/^[0-9]+:([a-z_]+).*/\1/' | xargs)
-[[ $order == 'apple_skylight_forget_windows apple_skylight_keyboard_layout relay_install aqua_backend_enter timeout relay_wait aqua_check_binaries timeout' ]] || fail "the order of the Finder runner's steps: $order"
+order=$(grep -nE '^(apple_skylight_forget_windows|apple_skylight_keyboard_layout|relay_install|render_server_install|aqua_backend_enter|timeout -k 3 25 darling shell uname|relay_wait|render_server_wait|aqua_check_binaries|timeout -k 3 "\$finder_timeout" darling shell) ?' "$finder" | sed -E 's/^[0-9]+:([a-z_]+).*/\1/' | xargs)
+[[ $order == 'apple_skylight_forget_windows apple_skylight_keyboard_layout relay_install render_server_install aqua_backend_enter timeout relay_wait render_server_wait aqua_check_binaries timeout' ]] || fail "the order of the Finder runner's steps: $order"
 finder_launch=$(sed -n '/^timeout -k 3 "$finder_timeout"/,/^app=/p' "$finder")
-for each in '"${readback_env[@]}"' '$trace_inserts$readback_inserts' 'DYLD_PRINT_LIBRARIES=1'; do
+for each in '$trace_inserts$app_inserts' 'DYLD_PRINT_LIBRARIES=1'; do
     [[ $finder_launch == *"$each"* ]] || fail "Finder's launch line lacks $each"
 done
 # A static window has one frame on this path (sequence 1), so the alert is taken from its first frame at its place.
@@ -154,11 +192,10 @@ alert_frame='INFO x: window flushed pid=94 wid=107 pos=(510,148) size=260x284 ba
 [[ $(alert_in "$alert_frame") == 107 ]] || fail "the iCloud alert's only frame is not recognized"
 [[ -z $(alert_in "${alert_frame/510,148/0,0}" "${alert_frame/260x284/1280x800}") ]] || fail 'another window is taken for the iCloud alert'
 grep -q '^images+=:$apple_skylight$' "$finder" || fail "Finder does not get Apple's SkyLight"
-# launch() gives an app the library for the LaunchServices database, then those of the readback, last, and the readback library's socket
-# and log.
+# launch() gives an app the library for the LaunchServices database, and then, last, those that every app gets.
 launched() { # the command line it starts
     (
-        sock=/run/ws.sock attempt_dir=$tmp/launched app_pids=()
+        attempt_dir=$tmp/launched app_pids=()
         mkdir -p "$attempt_dir"
         timeout() { printf '%s\n' "$@"; }
         # shellcheck source=runtime/apps.sh
@@ -169,13 +206,11 @@ launched() { # the command line it starts
     )
 }
 inserts=/usr/lib/libdarling_crash_trace.dylib:/usr/lib/libaqua-app-metadata-test.dylib:/usr/local/libexec/libapple-db-shim.dylib
-for each in "DYLD_INSERT_LIBRARIES=$inserts:/usr/lib/libsugarplum-layer-readback.dylib:/usr/lib/libsugarplum-preference-access.dylib:/usr/lib/libsugarplum-mounted-volumes.dylib:/usr/lib/libsugarplum-software-opencl.dylib:/usr/lib/libsugarplum-system-gaps.dylib" \
-    SUGARPLUM_LAYER_READBACK_SOCKET=/Volumes/SystemRoot/run/ws.sock "SUGARPLUM_LAYER_READBACK_LOG_FILE=/Volumes/SystemRoot$tmp/launched/layer-readback.log"; do
-    grep -qxF "$each" <<< "$(launched)" || fail "launch() lacks $each"
-done
-# Every app draws its layers itself, and shows its save and open panels itself.
+inserts+=:/usr/lib/libsugarplum-preference-access.dylib:/usr/lib/libsugarplum-mounted-volumes.dylib:/usr/lib/libsugarplum-software-opencl.dylib:/usr/lib/libsugarplum-system-gaps.dylib
+grep -qxF "DYLD_INSERT_LIBRARIES=$inserts" <<< "$(launched)" || fail "the libraries that launch() gives an app: $(launched | grep ^DYLD_INSERT)"
+# Every app shows its save and open panels itself.
 for each in "$runtime/apps:2" "$here"/sugarplum-vm-{dock,dock-launch,finder}:1; do
-    [[ $(grep -c -e ' -NSWindowHostsLayersInWindowServer NO -NSUseRemoteSavePanel NO ' "${each%:*}.sh") == "${each#*:}" ]] || fail "${each%:*}.sh starts an app without AppKit's two settings"
+    [[ $(grep -c -e ' -NSUseRemoteSavePanel NO ' "${each%:*}.sh") == "${each#*:}" ]] || fail "${each%:*}.sh starts an app without AppKit's setting"
 done
 # The runners give the apps their layout before Darling's launchd is up.
 for runner in "$finder" "$here/sugarplum-vm-native-events.sh" "$here/sugarplum-vm-dock.sh"; do
@@ -184,19 +219,19 @@ for runner in "$finder" "$here/sugarplum-vm-native-events.sh" "$here/sugarplum-v
 done
 # So does the Dock runner in every mode, and it gives Dock what an app on Apple's SkyLight needs.
 dock=$here/sugarplum-vm-dock.sh
-order=$(sed -n '/^trap cleanup EXIT/,$p' "$dock" | grep -oE '^(apple_skylight_forget_windows|apple_skylight_keyboard_layout|relay_install|aqua_backend_enter|timeout -k 3 25 darling shell uname|relay_wait|aqua_check_binaries|readback_setup "\$logs"|timeout -k 3 "\$dock_timeout" darling shell)|source "\$payload/runtime/dock-setup' | awk '{print $1}' | xargs)
-[[ $order == 'source apple_skylight_forget_windows apple_skylight_keyboard_layout relay_install aqua_backend_enter timeout relay_wait aqua_check_binaries readback_setup timeout' ]] || fail "the order of the Dock runner's steps: $order"
+order=$(sed -n '/^trap cleanup EXIT/,$p' "$dock" | grep -oE '^(apple_skylight_forget_windows|apple_skylight_keyboard_layout|relay_install|render_server_install|aqua_backend_enter|timeout -k 3 25 darling shell uname|relay_wait|render_server_wait|aqua_check_binaries|timeout -k 3 "\$dock_timeout" darling shell)|source "\$payload/runtime/dock-setup' | awk '{print $1}' | xargs)
+[[ $order == 'source apple_skylight_forget_windows apple_skylight_keyboard_layout relay_install render_server_install aqua_backend_enter timeout relay_wait render_server_wait aqua_check_binaries timeout' ]] || fail "the order of the Dock runner's steps: $order"
 dock_launch=$(sed -n '/^timeout -k 3 "$dock_timeout"/,/^app=/p' "$dock")
-for each in '"${readback_env[@]}"' '$trace_inserts$readback_inserts"' 'DYLD_PRINT_LIBRARIES=1'; do
+for each in '$trace_inserts$app_inserts"' 'DYLD_PRINT_LIBRARIES=1'; do
     [[ $dock_launch == *"$each"* ]] || fail "Dock's launch line lacks $each"
 done
 grep -q '^images+=.*:$apple_skylight$' "$dock" || fail "Dock does not get Apple's SkyLight"
 grep -q '^    launch "$name" "$exe" "$images:$apple_skylight" ' "$here/sugarplum-vm-lifecycle.sh" || fail "the lifecycle apps do not get Apple's SkyLight"
 finder_launch=$(sed -n '/^    timeout -k 3 240 darling shell/,/^    finder_host_pid=/p' "$here/sugarplum-vm-dock-launch.sh")
-for each in '$finder_dir/layer-readback.log' 'SUGARPLUM_LAYER_READBACK_SOCKET=/Volumes/SystemRoot$sock' '$db_inserts$trace_inserts$readback_inserts' 'DYLD_PRINT_LIBRARIES=1'; do
+for each in '$db_inserts$trace_inserts$app_inserts' 'DYLD_PRINT_LIBRARIES=1'; do
     [[ $finder_launch == *"$each"* ]] || fail "Finder's launch line in dock-launch lacks $each"
 done
-grep -q 'DYLD_INSERT_LIBRARIES="$tracer":/usr/lib/libaqua-app-metadata-test.dylib$db_inserts$trace_inserts$readback_inserts ' "$here/sugarplum-vm-finder.sh" || fail "Finder's launch line lacks what the session's Finder has"
+grep -q 'DYLD_INSERT_LIBRARIES="$tracer":/usr/lib/libaqua-app-metadata-test.dylib$db_inserts$trace_inserts$app_inserts ' "$here/sugarplum-vm-finder.sh" || fail "Finder's launch line lacks what the session's Finder has"
 grep -q '^    finder_images=.*:$apple_skylight"$' "$here/sugarplum-vm-dock-launch.sh" || fail "Finder does not get Apple's SkyLight in dock-launch"
 grep -q '^apple_skylight_forget_windows com.apple.calculator com.apple.finder com.apple.TextEdit$' "$dock" || fail "the Dock runner does not forget the apps' windows"
 # SkyLight opens login by its short name, and only an exact path is taken from the cache. The mach-relay runner uses the same list.
@@ -204,11 +239,10 @@ skylight_images=$(source "$here/sugarplum-vm-apple-skylight.sh"; echo "$apple_sk
 [[ :$skylight_images: == *:/System/Library/PrivateFrameworks/login.framework/login:* ]] || fail "the short path of login is not in \$apple_skylight: $skylight_images"
 grep -q '^images=.*:$apple_skylight$' "$here/sugarplum-vm-mach-relay.sh" || fail "the mach-relay probe does not get Apple's SkyLight"
 # Calculator gets its environment from the file dock-setup.sh writes for RunningBoard, in dock-launch and in the desktop session.
-rbs_env() { # [APP_LOG]: the file dock-setup.sh writes
+rbs_env() { # the file dock-setup.sh writes
     (
-        unset SUGARPLUM_RUNTIME_APP_LOG SUGARPLUM_RUNTIME_OS_LOG_DEBUG
-        if [[ -n ${1:-} ]]; then SUGARPLUM_RUNTIME_APP_LOG=$1; fi
-        DPREFIX=$tmp/rbs-prefix logs=$tmp/rbs-logs sock=/run/ws.sock
+        unset SUGARPLUM_RUNTIME_OS_LOG_DEBUG
+        DPREFIX=$tmp/rbs-prefix logs=$tmp/rbs-logs
         mkdir -p "$DPREFIX" "$logs"
         # shellcheck source=runtime/dock-setup.sh
         source "$runtime/dock-setup.sh"
@@ -217,16 +251,11 @@ rbs_env() { # [APP_LOG]: the file dock-setup.sh writes
 }
 rbs_file=$(rbs_env)
 apple_images=/System/Library/PrivateFrameworks/SkyLight.framework/Versions/A/SkyLight:/System/Library/PrivateFrameworks/WatchdogClient.framework/Versions/A/WatchdogClient:/System/Library/PrivateFrameworks/login.framework/login
-for each in "SUGARPLUM_LAYER_READBACK_SOCKET=/Volumes/SystemRoot/run/ws.sock" \
-    "SUGARPLUM_LAYER_READBACK_LOG_FILE=/Volumes/SystemRoot$tmp/rbs-logs/calculator/layer-readback.log" \
-    "SUGARPLUM_RBS_CHILD_LOG=/Volumes/SystemRoot$tmp/rbs-logs/calculator/app.log" \
-    DYLD_PRINT_LIBRARIES=1 SUGARPLUM_LOG=info,sugarplum_layer_readback=debug \
-    "DYLD_INSERT_LIBRARIES=/usr/lib/libdarling_crash_trace.dylib:/usr/lib/libaqua-app-metadata-test.dylib:/usr/local/libexec/libapple-db-shim.dylib:/usr/lib/libsugarplum-layer-readback.dylib:/usr/lib/libsugarplum-preference-access.dylib:/usr/lib/libsugarplum-mounted-volumes.dylib:/usr/lib/libsugarplum-software-opencl.dylib:/usr/lib/libsugarplum-system-gaps.dylib"; do
+for each in "SUGARPLUM_RBS_CHILD_LOG=/Volumes/SystemRoot$tmp/rbs-logs/calculator/app.log" DYLD_PRINT_LIBRARIES=1 "DYLD_INSERT_LIBRARIES=$inserts"; do
     grep -qxF "$each" <<< "$rbs_file" || fail "Calculator's environment lacks $each"
 done
 grep -qE "^DARLING_DYLD_CACHE_PROBE_IMAGE=.*:/A/One:/B/Two:$apple_images\$" <<< "$rbs_file" || fail "Calculator does not get Apple's SkyLight from RunningBoard"
 [[ -d $tmp/rbs-logs/calculator ]] || fail "dock-setup.sh does not make Calculator's log directory"
-grep -qx 'SUGARPLUM_LOG=info,x=trace' <<< "$(rbs_env x=trace)" || fail 'Calculator does not get SUGARPLUM_RUNTIME_APP_LOG'
 # Dock magnifies its tiles only for the pointer sweep of the Dock runner.
 magnified() { python3 -I -c 'import plistlib, sys; print(plistlib.load(open(sys.argv[1], "rb")).get("magnification", "no"))' "$tmp/rbs-prefix/Users/$(id -un)/Library/Preferences/com.apple.dock.plist"; }
 [[ $(magnified) == no ]] || fail 'Dock magnifies its tiles by default'
@@ -278,7 +307,7 @@ native=$here/sugarplum-vm-native-events.sh
 # shellcheck source=harness/tests/sugarplum-vm-apple-skylight.sh
 source "$here/sugarplum-vm-apple-skylight.sh"
 eval "$(grep '^apple_skylight_expected_unhandled=(' "$native")"
-eval "$(sed -n '/^apple_skylight_menu_line() {/,/^}/p;/^apple_skylight_compositor_exit() {/,/^}/p;/^check_front() {/,/^}/p;/^check_menu() {/,/^}/p' "$native")"
+eval "$(sed -n '/^apple_skylight_menu_line() {/,/^}/p;/^check_front() {/,/^}/p;/^check_menu() {/,/^}/p' "$native")"
 # What a mode judges, from the runner's own case.
 use_mode() { mode=$1; eval "$(sed -n '/^case \$mode in/,/^esac/p' "$native")"; }
 use_mode calculator
@@ -312,6 +341,28 @@ list "$logs/aw-deadline.json" 200 100 true 232 321
 base_log > "$logs/windowserver.log"
 [[ $(window) == 'APPLE_SKYLIGHT_WINDOW app=calculator visible=yes drawn=yes frames=2 wid=100 size=232x321 ordered_in=yes onscreen=yes' ]] || fail "good run window line: $(window)"
 [[ $(result) == 'APPLE_SKYLIGHT_RESULT ok reasons=none' ]] || fail "good run result: $(result)"
+# The render server's line: it passes with frames of Calculator's own window (wid 100).
+drawn_by() { render_server_line "$logs/windowserver.log" "${1:-calculator}" || echo refused; }
+[[ $(drawn_by) == $'RENDER_SERVER app=calculator frames=0\nrefused' ]] || fail "no log of the render server: $(drawn_by)"
+echo 'DEBUG sugarplum_presenter::buffers: frame presented wid=1000 width=1 height=1' > "$logs/render-server.log"
+[[ $(drawn_by) == $'RENDER_SERVER app=calculator frames=0\nrefused' ]] || fail 'the frame of another window counts'
+for each in 1 2; do echo "DEBUG sugarplum_presenter::buffers: frame presented wid=100 width=464 height=642 frame=$each" >> "$logs/render-server.log"; done
+[[ $(drawn_by) == 'RENDER_SERVER app=calculator frames=2' ]] || fail "a good run: $(drawn_by)"
+[[ $(drawn_by textedit) == $'RENDER_SERVER app=textedit frames=0\nrefused' ]] || fail "an app that is not there: $(drawn_by textedit)"
+cp "$logs/aw-deadline.json" "$logs/aw-both-ready.json"
+[[ $(drawn_by calculator@both-ready) == 'RENDER_SERVER app=calculator frames=2' ]] || fail "a name with a window list: $(drawn_by calculator@both-ready)"
+rm "$logs/render-server.log" "$logs/aw-both-ready.json"
+# The native runner asks for that line for each app of its mode, and one without frames fails the run.
+native_drawn() { # APP_WITHOUT_FRAMES APP...: the lines, and the status of the run
+    (
+        without=$1 rc=0
+        apps=("${@:2}")
+        render_server_line() { echo "$2"; [[ $2 != "$without" ]]; }
+        eval "$(sed -n '/^cleanup() {/,/^}/p' "$native" | sed -n '/^    for name in "${apps\[@\]}"; do$/,/^    done$/p')"
+        echo "rc=$rc"
+    ) | xargs
+}
+[[ $(native_drawn none calculator textedit) == 'calculator textedit rc=0' && $(native_drawn textedit calculator textedit) == 'calculator textedit rc=1' ]] || fail "the apps that the native runner looks at: $(native_drawn textedit calculator textedit)"
 # The informational events line counts the Calculator pid's wakes, fetches (empty ones too) and records, nobody else's.
 [[ $(events) == 'APPLE_SKYLIGHT_EVENTS app=calculator wakes=0 fetches=0 records=0' ]] || fail "no event lines: $(events)"
 {
@@ -797,6 +848,18 @@ touch "$saved/com.apple.calculator.savedState/windows.plist"
 forget "$prefix" || fail 'removing the saved state failed'
 [[ ! -e $saved/com.apple.calculator.savedState && ! -e $saved/com.apple.TextEdit.savedState ]] || fail 'the saved state is still there'
 [[ -d $saved/com.apple.finder.savedState ]] || fail "another app's saved state was removed"
+autosaved="$prefix/Users/$(id -un)/Library/Autosave Information"
+mkdir "$autosaved"
+touch "$autosaved/com.apple.TextEdit.plist" "$autosaved/com.apple.finder.plist"
+forget "$prefix" || fail 'removing the list of autosaved documents failed'
+[[ ! -e $autosaved/com.apple.TextEdit.plist && -e $autosaved/com.apple.finder.plist ]] || fail "TextEdit's autosaved documents are still listed, or Finder's are not"
+rm -r "$autosaved"
+mkdir "$tmp/autosave-outside"
+touch "$tmp/autosave-outside/com.apple.TextEdit.plist"
+ln -s "$tmp/autosave-outside" "$autosaved"
+! forget "$prefix" > /dev/null || fail 'an autosave folder that leads out of the prefix was accepted'
+[[ -e $tmp/autosave-outside/com.apple.TextEdit.plist ]] || fail 'the list outside the prefix was removed'
+rm "$autosaved"
 mkdir "$saved/com.apple.TextEdit.savedState"
 (DPREFIX=$prefix; apple_skylight_forget_windows com.apple.finder) || fail "removing Finder's saved state failed"
 [[ ! -e $saved/com.apple.finder.savedState && -d $saved/com.apple.TextEdit.savedState ]] || fail "Finder's saved state is still there, or TextEdit's is not"
@@ -830,27 +893,6 @@ done
 ! choose '' de > /dev/null || fail 'an empty DPREFIX was accepted for the layout'
 ! choose "$tmp/no-prefix" de > /dev/null || fail 'a prefix that does not exist was accepted for the layout'
 [[ ! -e $tmp/no-prefix ]] || fail 'a prefix was made for the layout'
-
-# The compositor-exit step: skipped for an undrawn window, `yes` while the app runs, `no` once it is gone.
-base_log > "$logs/windowserver.log"
-sleep() { :; } # the 3 s wait and the polling of the real function
-app_alive_pid() { command sleep 30 > /dev/null 2>&1 & echo $!; }
-ws_pid=$(app_alive_pid)
-app_pid=$(app_alive_pid)
-app_pids=("$app_pid")
-exit_out=$(apple_skylight_compositor_exit); [[ $exit_out == *"APPLE_SKYLIGHT_APP_SURVIVES_COMPOSITOR_EXIT=yes" ]] || fail "a running app was not reported as surviving: $exit_out"
-kill -0 "$app_pid" 2>/dev/null || fail 'the app was stopped by the step'
-kill "$app_pid" 2>/dev/null || true
-wait "$app_pid" 2>/dev/null || true
-ws_pid=$(app_alive_pid)
-[[ $(apple_skylight_compositor_exit) == *'APPLE_SKYLIGHT_APP_SURVIVES_COMPOSITOR_EXIT=no' ]] || fail 'a dead app was reported as surviving'
-grep -v 'window flushed' <(base_log) > "$logs/windowserver.log"
-ws_pid=$(app_alive_pid)
-[[ $(apple_skylight_compositor_exit) == *'APPLE_SKYLIGHT_APP_SURVIVES_COMPOSITOR_EXIT=skipped'* ]] || fail 'an undrawn window did not skip the step'
-kill -0 "$ws_pid" 2>/dev/null || fail 'the compositor was stopped although the window was not drawn'
-kill "$ws_pid" 2>/dev/null || true
-wait "$ws_pid" 2>/dev/null || true
-unset -f sleep
 
 # paired's front-window check, with the real reader and a compositor that hands out the list in $front_list.
 stage=$tmp/front-stage
@@ -1031,6 +1073,230 @@ for text in '' '{}'; do
     [[ $(save_state 2> /dev/null) == 'windows (wid x y w h): no window list; '* ]] || fail "the state without a list: $(save_state)"
 done
 unset -f fetch_windows
+
+# Which processes run a program: by the files that they can run, and not by a name or by what is only read.
+processes_proc=$tmp/proc
+libexec=usr/local/libexec/sugarplum-render-server
+process() { # PID PERMISSIONS FILE
+    mkdir -p "$processes_proc/$1"
+    printf '7f00-7f01 rw-p 00000000 00:00 0 \n100000000-100128000 %s 00000000 00:39 2666344                          %s\n' "$2" "$3" > "$processes_proc/$1/maps"
+}
+process 9 r-xp "/p one/$libexec"
+process 10 r--p "/p one/$libexec"
+process 11 r-xp "/p one-2/$libexec"
+process 12 r-xp "/p one/$libexec (deleted)"
+process 100 r-xp "/p one/$libexec"
+mkdir "$processes_proc/13" "$processes_proc/self"
+[[ $(processes_running "/p one/$libexec" | xargs) == '9 100' ]] || fail "who runs the render server: $(processes_running "/p one/$libexec" | xargs)"
+[[ $(processes_running "*/$libexec" | xargs) == '9 11 100' && $(processes_running "*/$libexec" "$(id -un)" | xargs) == '9 11 100' ]] || fail "who runs any render server: $(processes_running "*/$libexec" | xargs)"
+[[ -z $(processes_running "*/$libexec" root) ]] || fail "another user's processes count"
+[[ -z $(processes_running "/p/$libexec") ]] || fail 'a program that nobody runs'
+
+# The end of calculator. The impostor is the real one, which asks a made-up server.
+# shellcheck source=harness/tests/sugarplum-vm-render-stop.sh
+source "$here/sugarplum-vm-render-stop.sh"
+# A server that gives a connection this answer, in hexadecimal. It prints what it is sent.
+serve() { # SOCKET ANSWER
+    python3 -I - "$@" <<'PY'
+import os, socket, sys
+path, answer = sys.argv[1:]
+os.chdir(os.path.dirname(path))
+server = socket.socket(socket.AF_UNIX)
+server.bind(os.path.basename(path))
+server.listen(8)
+client = server.accept()[0]
+print(client.recv(64).hex(), flush=True)
+client.sendall(bytes.fromhex(answer))
+client.close()
+PY
+}
+# A socket's path is limited to about 100 bytes, and TMPDIR can be long.
+short=$(mktemp -d /tmp/sugarplum-render-test.XXXXXX)
+trap 'rm -rf "$tmp" "$short"' EXIT
+ask_as() { # perl|python ANSWER: what the impostor prints
+    local kind=$1 server i run
+    rm -f "$short/s"
+    serve "$short/s" "$2" > "$short/sent" &
+    server=$!
+    for ((i = 0; i < 100; i++)); do [[ -S $short/s ]] && break; sleep .05; done
+    case $kind in perl) run=(perl "$short/impostor.pl") ;; *) run=(python3 -I "$short/impostor.py") ;; esac
+    "${run[@]}" "$short/s" "$render_hello"
+    wait "$server"
+    [[ $(< "$short/sent") == "$render_hello" ]] || echo "sent $(< "$short/sent")"
+}
+# The answer to the render server. What a window shows can follow in the same read.
+render_attached=0100000000
+render_impostor_write "$short"
+for kind in perl python; do
+    for each in "$render_refused" "$render_attached" "${render_attached}0400000009"; do
+        [[ $(ask_as "$kind" "$each") == "$each" ]] || fail "the $kind impostor that gets $each: $(ask_as "$kind" "$each")"
+    done
+    # A server that closes the connection without a word.
+    [[ $(ask_as "$kind" '') == none ]] || fail "the $kind impostor without an answer: $(ask_as "$kind" '')"
+done
+# Its bytes are those of our messages, which a test there encodes.
+for each in "hello, $render_hello" "attached, $render_attached" "refused, $render_refused"; do
+    grep -qF "assert_eq!(${each%, *}, $(python3 -I -c 'import sys; print(list(bytes.fromhex(sys.argv[1])))' "${each#*, }"));" "$here/../../rust/crates/ipc/tests/wire.rs" || fail "the test of the messages has other bytes than the impostor: $each"
+done
+# The verdict on it: the server has to have refused it for who it is, and not only because it has a render server.
+refusal="WARN x::presenter: render server refused cid=65550 peer=Some(40) reason=it is not this session's render server"
+verdict_on() { # ANSWERS LOG_LINE...
+    printf '%s\r\n' $1 > "$tmp/impostor.log"
+    shift
+    printf '%s\n' "$@" > "$tmp/since.log"
+    render_impostor_verdict "$tmp/impostor.log" "$tmp/since.log"
+}
+[[ $(verdict_on "$render_refused" "$refusal") == refused ]] || fail 'an impostor that was refused'
+[[ $(verdict_on "$render_refused" "${refusal/it is not*/a render server is attached already}") == unknown ]] || fail 'an impostor that was refused for another reason'
+[[ $(verdict_on "$render_refused" 'INFO x: something else') == unknown ]] || fail 'an impostor of which the log says nothing'
+[[ $(verdict_on none "$refusal") == unknown && $(verdict_on '' "$refusal") == unknown ]] || fail 'an impostor without an answer'
+for each in "$render_attached" "${render_attached}0400000009"; do
+    [[ $(verdict_on "$each" "$refusal") == accepted ]] || fail "an impostor that was taken: $each"
+done
+# All of it, with a render server that is a `sleep`, and a compositor that exits once that is killed.
+stop_run() { # NAME=VALUE...: what it prints, the status, and whether $ws_pid is empty then. The names say what goes wrong
+    (
+        IMPOSTOR=refused EXIT=4 SERVERS=1 WHY=yes REASON=yes GONE=no
+        for each; do declare "$each"; done
+        # Only the compositor that never ends has to use the time up. The others may be slow on a busy machine.
+        logs=$tmp/stop-run sock=/s render_program=/p/$libexec render_stop_limit=30
+        if [[ $EXIT == never ]]; then render_stop_limit=1; fi
+        rm -rf "$logs"
+        mkdir -p "$logs"
+        echo 'INFO x::presenter: render server attached cid=65560 peer=Some(44)' > "$logs/windowserver.log"
+        command sleep 60 &
+        victim=$!
+        (
+            if [[ $GONE == yes ]]; then exit 7; fi
+            while [[ ! -e $logs/killed ]]; do command sleep .05; done
+            [[ $WHY != yes ]] || echo 'ERROR x: the render server stopped: ending the session' >> "$logs/windowserver.log"
+            [[ $REASON != yes ]] || echo 'INFO x: exiting reason=render server gone' >> "$logs/windowserver.log"
+            if [[ $EXIT == never ]]; then exec sleep 60; fi
+            exit "$EXIT"
+        ) &
+        ws_pid=$! compositor=$!
+        if [[ $GONE == yes ]]; then
+            while [[ $(ps -o stat= -p "$ws_pid") == [!Z]* ]]; do command sleep .05; done
+        fi
+        kill() { builtin kill "$@"; if [[ $1 == -KILL ]]; then touch "$logs/killed"; fi; }
+        processes_running() { [[ $1 == "$render_program" ]] || return 1; if ((SERVERS)); then seq "$victim" "$((victim + SERVERS - 1))"; fi; }
+        render_impostor_ask() {
+            # The real one is still there when it asks.
+            [[ ! -e $logs/killed ]] || echo 'the impostor came too late'
+            impostor_from='test'
+            case $IMPOSTOR in
+                none) return 1 ;;
+                refused) echo "$render_refused" > "$1/impostor.log"; echo "$refusal" >> "$logs/windowserver.log" ;;
+                accepted) echo "$render_attached" > "$1/impostor.log" ;;
+            esac
+        }
+        status=0
+        render_server_stop_check || status=$?
+        echo "status=$status ws_pid=${ws_pid:+set}"
+        builtin kill "$victim" "$compositor" 2>/dev/null || true
+    ) 2>/dev/null
+}
+stopped_line() { stop_run "$@" | tail -n 2 | xargs; }
+[[ $(stopped_line) == 'RENDER_SERVER_STOP impostor=refused session=ended status=4 status=0 ws_pid=' ]] || fail "a session that ends: $(stop_run)"
+[[ $(stop_run) != *'came too late'* ]] || fail 'the render server is killed before the impostor asks'
+[[ $(stopped_line EXIT=never) == 'RENDER_SERVER_STOP impostor=refused session=alive status=none status=1 ws_pid=set' ]] || fail "a session that goes on: $(stop_run EXIT=never)"
+for each in 0 1 137; do
+    [[ $(stopped_line EXIT=$each) == "RENDER_SERVER_STOP impostor=refused session=ended status=$each status=1 ws_pid=" ]] || fail "a compositor that ends with $each: $(stop_run EXIT=$each)"
+done
+[[ $(stopped_line IMPOSTOR=accepted) == 'RENDER_SERVER_STOP impostor=accepted session=ended status=4 status=1 ws_pid=' ]] || fail "an impostor that is taken: $(stop_run IMPOSTOR=accepted)"
+[[ $(stopped_line IMPOSTOR=none) == 'RENDER_SERVER_STOP impostor=unknown session=ended status=4 status=1 ws_pid=' ]] || fail "no impostor: $(stop_run IMPOSTOR=none)"
+for each in WHY=no:'the render server stopped: ending the session' REASON=no:'exiting reason=render server gone'; do
+    [[ $(stop_run "${each%%:*}") == *"log does not say: ${each#*:}"*$'\nstatus=1 '* ]] || fail "a log with ${each%%:*}: $(stop_run "${each%%:*}")"
+done
+for each in 0 2; do
+    [[ $(stopped_line SERVERS=$each) == 'RENDER_SERVER_STOP impostor=refused session=alive status=none status=1 ws_pid=set' ]] || fail "$each render servers: $(stop_run SERVERS=$each)"
+done
+# One that was gone before is left for the cleanup, which says why.
+[[ $(stopped_line GONE=yes) == 'RENDER_SERVER_STOP impostor=refused session=ended status=none status=1 ws_pid=set' ]] || fail "a compositor that was gone before: $(stop_run GONE=yes)"
+grep -A 1 'source "$stage/sugarplum-vm-render-stop.sh"' "$native" | grep -qx '    render_server_stop_check' || fail 'calculator does not end with the check of the render server'
+
+# Two sessions at once: whose render server is whose, and what a killed Calculator leaves.
+two_sessions() { # CHECK ARGUMENT...: run it for the users ann and bob, with NAME=VALUE in $two_with
+    (
+        logs=$tmp/two-logs session_user=bob SUGARPLUM_HARNESS_SESSION_BESIDE_OF=ann
+        rm -rf "$logs" "$tmp/two"
+        mkdir -p "$logs"
+        log() { echo "$*"; }
+        wait_for() { shift 2; "$@"; }
+        source "$here/sugarplum-vm-two-sessions.sh"
+        declare -A servers=([ann]=20 [bob]=30) renderers=([ann]=21 [bob]=31) attached=([ann]=6 [bob]=7)
+        killed=no left='' extra='' lost=''
+        for each in "${two_with[@]}"; do eval "$each"; done
+        session_dir_of() { echo "$tmp/two/$1/session"; }
+        prefix_of() { echo "$tmp/two/$1/prefix"; }
+        server_of() { echo "${servers[$1]}"; }
+        for user in ann bob; do
+            mkdir -p "$tmp/two/$user"/{session/logs,prefix}
+            ln -s "$tmp/two/$user/session/logs" "$tmp/two/$user/session/current"
+            {
+                base_log
+                echo "INFO x: render server attached cid=65539 peer=Some(${attached[$user]})"
+                # Calculator's window 100 has buffers, and so has Dock's 5. The others have none any more.
+                echo 'INFO x: Mach connection pid=300 cid=65540 bundle=com.apple.dock flags=0'
+                echo 'DEBUG x: window buffers made pid=200 wid=100 pair=BufferPair { ids: [BufferId(1), BufferId(2)] }'
+                for each in '300 wid=5' '300 wid=6' '300 wid=7' '300 wid=5'; do echo "DEBUG x: window buffers made pid=$each pair=BufferPair"; done
+                echo 'DEBUG x: window buffers dropped pid=300 wid=6 pair=BufferPair'
+                echo 'INFO x: window released pid=300 wid=7'
+            } > "$tmp/two/$user/session/logs/windowserver.log"
+            echo 'DEBUG x: frame presented wid=100 width=464' > "$tmp/two/$user/session/logs/render-server.log"
+            list "$logs/aw-two-sessions-$user.json" 200 100 true 232 321
+        done
+        sudo() {
+            shift
+            case "$*" in
+                'cat /proc/21/status') printf 'NSpid:\t21\t6\n' ;;
+                'cat /proc/31/status') printf 'NSpid:\t31\t7\n' ;;
+                'cat /proc/32/status') printf 'NSpid:\t32\t200\n' ;;
+                'kill -KILL 32')
+                    killed=yes
+                    [[ -n $lost ]] || echo 'INFO x: window released at disconnect cid=65538 pid=200 windows=1' >> "$tmp/two/bob/session/logs/windowserver.log" ;;
+                *) "$@" ;;
+            esac
+        }
+        processes_running() {
+            case $1 in
+                */Calculator) echo 32 ;;
+                "$(realpath "$tmp/two/$2/prefix")/$libexec" | "*/$libexec") printf '%s\n' ${renderers[$2]} ;;
+            esac
+        }
+        # Only the compositor and the render server have any. Bob's Dock keeps its buffers 4 and 5.
+        scan_buffers() {
+            printf '%s\n' 'ann 20 1' 'ann 21 1' 'bob 30 4' 'bob 31 4' 'bob 30 5' 'bob 31 5' > "$logs/buffers.txt"
+            if [[ $killed == no ]]; then printf '%s\n' 'bob 30 2' 'bob 30 3' 'bob 31 2' 'bob 31 3' >> "$logs/buffers.txt"; fi
+            if [[ $killed == yes && -n $left ]]; then printf '%s\n' $left | sed 's/^/bob /; s/:/ /' >> "$logs/buffers.txt"; fi
+            if [[ -n $extra ]]; then echo "bob ${extra/:/ }" >> "$logs/buffers.txt"; fi
+        }
+        "$@" 2>&1 || echo refused
+    )
+}
+two_with=()
+[[ $(two_sessions check_render_server bob) == 'TWO_SESSIONS render_server user=bob pid=31 frames=1' ]] || fail "bob's render server: $(two_sessions check_render_server bob)"
+[[ $(two_sessions check_killed bob ann) == 'TWO_SESSIONS killed user=bob app=32: its 2 buffers are gone from the compositor and the render server, and ann has all of its own' ]] || fail "bob's killed Calculator: $(two_sessions check_killed bob ann)"
+for each in "attached[bob]=6:took another render server" "renderers[bob]='31 34':the render servers of bob" "renderers[bob]=:the render servers of bob: none"; do
+    two_with=("${each%%:*}")
+    [[ $(two_sessions check_render_server bob) == *"${each#*:}"*refused ]] || fail "a session with ${each%%:*} passed: $(two_sessions check_render_server bob)"
+done
+# A buffer that stays, in the compositor alone or in both.
+for each in 30:3 '30:3 31:3'; do
+    two_with=("left='$each'")
+    [[ $(two_sessions check_killed bob ann) == *'keeps buffers of a killed app'*refused ]] || fail "a buffer that stays ($each) passed: $(two_sessions check_killed bob ann)"
+done
+two_with=(lost=yes)
+[[ $(two_sessions check_killed bob ann) == *'keeps buffers of a killed app'*refused ]] || fail 'a compositor that does not notice the end of an app passed'
+two_with=(extra=30:9)
+[[ $(two_sessions check_killed bob ann) == *'are not those of the windows'*refused ]] || fail 'a buffer of no window passed'
+two_with=()
+[[ $(two_sessions check_buffers bob) == 'TWO_SESSIONS buffers user=bob compositor=30 render_server=31 count=4' ]] || fail "bob's buffers: $(two_sessions check_buffers bob)"
+two_with=(extra=33:4)
+[[ $(two_sessions check_buffers bob) == *'not the render server alone: 31 33'*refused ]] || fail "an app that has a buffer passed: $(two_sessions check_buffers bob)"
+# The connection of a process that has another one takes no window from it.
+printf '%s\n' 'I x: Mach connection pid=7 cid=1' 'I x: Mach connection pid=7 cid=2' 'D x: window buffers made pid=7 wid=70 pair=x' 'I x: window released at disconnect cid=1 pid=7 windows=0' > "$tmp/two-connections.log"
+[[ $(source "$here/sugarplum-vm-two-sessions.sh"; windows_with_buffers "$tmp/two-connections.log") == '7 70' ]] || fail 'a closed connection took the windows of another one'
 
 # --- 4. the memory entry runner with a fake darling -----------------------------------------------------------------
 home=$tmp/home

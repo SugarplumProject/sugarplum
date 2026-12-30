@@ -5,6 +5,8 @@
 #   desktop_crop SCALE WxH+X+Y               the ImageMagick crop of a region in points
 #   check_region IMAGE WxH+X+Y SHA1X SHA2X   compare the region of $logs/IMAGE.png with the reference of its scale, and print
 #                                            the actual hash
+#   check_text IMAGE WxH+X+Y SHA1X SHA2X     the same for the shape of dark text on white: which pixels are darker than half. The levels
+#                                            of TextEdit's text differ by up to 3 of 255 between runs with the render server
 #   pixel_report_exit                        for the runner's EXIT trap, with SUGARPLUM_HARNESS_PIXEL_REPORT=1
 # shellcheck disable=SC2154  # $logs comes from the sourcing runner
 
@@ -28,12 +30,12 @@ desktop_crop() {
 
 # SHA-256 of raw RGBA crops at 1x and 2x, respectively. Each scale
 # rasterizes glyphs independently. Avoid the cursor and caret.
-check_region() {
+check_region() { # IMAGE WxH+X+Y SHA1X SHA2X [CONVERT_OPTION...]
     local image=$1 region=$2 expected=$3 actual scale
     scale=$(desktop_scale "$logs/$image.png") || return 1
     if ((scale == 2)); then expected=${4:?missing 2x reference for $image}; fi
     region=$(desktop_crop "$scale" "$region") || return 1
-    actual=$(timeout 5 convert "$logs/$image.png" -crop "$region" -depth 8 rgba:- | sha256sum)
+    actual=$(timeout 5 convert "$logs/$image.png" -crop "$region" "${@:5}" -depth 8 rgba:- | sha256sum)
     echo "$image $region $actual"
     if [[ ${actual%% *} != "$expected" ]]; then
         echo "Unexpected pixels in $image $region, expected $expected, got ${actual%% *}" >&2
@@ -46,6 +48,8 @@ check_region() {
         return 1
     fi
 }
+# 49.8% is 127 of 255. No pixel of the texts we compare is closer to it than 2 levels.
+check_text() { check_region "$1" "$2" "$3" "$4" -colorspace Gray -threshold 49.8%; }
 pixel_mismatches=0
 # For a runner's EXIT trap: with SUGARPLUM_HARNESS_PIXEL_REPORT=1 a run that otherwise passed fails here if any pixel check did not match.
 pixel_report_exit() {

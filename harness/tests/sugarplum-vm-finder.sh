@@ -1,11 +1,13 @@
 #!/usr/bin/env bash
 # Bounded Finder startup diagnostic on Apple's own SkyLight, in prefix-finder. The Mach relay carries
-# its messages and the readback library presents its pixels, as for the apps of sugarplum-vm-native-events.sh. sugarplum-vm-menus.sh (SUGARPLUM_HARNESS_MODE=menus or menu-perf) adds TextEdit and Calculator.
+# its messages and Apple's render server draws its windows, as for the apps of sugarplum-vm-native-events.sh. sugarplum-vm-menus.sh
+# (SUGARPLUM_HARNESS_MODE=menus or menu-perf) adds TextEdit and Calculator.
 #
 # Every run, whatever became of Finder, writes $logs/apple-skylight-report.txt (sugarplum-vm-apple-skylight.sh) and saves a
 # window list aw-<label>.json with each screenshot. It ends with APPLE_SKYLIGHT_IMAGE (which SkyLight each app loaded; the run
 # fails unless it is Apple's), _EVENTS, _BACKING and _RESULT lines; the APPLE_SKYLIGHT_WINDOW lines are in the report. A degraded
-# result does not change the exit status, which is Finder's (124: still running at the time limit).
+# result does not change the exit status, which is Finder's (124: still running at the time limit). It fails, with a line COMPOSITOR_DIED,
+# if the compositor ended before the end of the run, as it does when the render server stops.
 set -euo pipefail
 umask 077
 # The routines Finder asks for that the server is known to leave unhandled. Any other one makes APPLE_SKYLIGHT_RESULT degraded.
@@ -52,6 +54,7 @@ prior=$(stat -c %y "$stock")
 cleanup() {
     rc=$?
     set +e
+    aqua_compositor_ran "${ws:-}" "$logs/windowserver.log" || { [[ $rc != 0 ]] || rc=1; }
     if [[ ${kde_shortcuts_need_restore:-0} == 1 ]] && ! restore_kde_shortcuts; then
         [[ $rc != 0 ]] || rc=1
     fi
@@ -77,6 +80,8 @@ cleanup() {
     timeout -k 2 10 darling shutdown </dev/null >> "$logs/setup.log" 2>&1
     cp -f "$DPREFIX$relay_errlog" "$logs/relay-launchd.log" 2>/dev/null
     relay_remove "$DPREFIX"
+    cp -f "$DPREFIX$render_server_errlog" "$logs/render-server-launchd.log" 2>/dev/null
+    render_server_remove "$DPREFIX"
     for child in "${app_pids[@]}"; do
         kill "$child" 2>/dev/null
         wait "$child"
@@ -176,10 +181,12 @@ timeout -k 2 10 darling shutdown </dev/null >> "$logs/setup.log" 2>&1 || true
 apple_skylight_forget_windows com.apple.finder
 apple_skylight_keyboard_layout "$keyboard_layout"
 relay_install "$DPREFIX" "$sock" "$logs/mach-relay.log"
+render_server_install "$DPREFIX" "$sock" "$logs/render-server.log"
+render_program=$(render_server_program "$DPREFIX")
 aqua_backend_enter "$logs/compositor.pid"
 SUGARPLUM_WINDOWSERVER_LOG_FILE="$logs/windowserver.log" \
     SUGARPLUM_LOG=info,sugarplum_windowserver=debug,sugarplum_windowserver_base=debug \
-    aqua_backend_exec "$SUGARPLUM_HARNESS_WINDOWSERVER_BIN" --socket "$sock" --width 1280 --height 800 > "$logs/wayland.log" 2>&1 &
+    aqua_backend_exec "$SUGARPLUM_HARNESS_WINDOWSERVER_BIN" --socket "$sock" --width 1280 --height 800 --render-server "$render_program" > "$logs/wayland.log" 2>&1 &
 ws=$!
 echo "$ws" > "$logs/compositor.pid"
 start_checks=60
@@ -190,7 +197,7 @@ for ((i=0; i<start_checks; i++)); do
 done
 test -S "$sock"
 grep -q "$(aqua_backend_started_pattern)" "$logs/wayland.log"
-# The relay connects to the compositor as launchd loads its job, so Darling boots after the compositor.
+# The relay and the render server connect to the compositor as launchd loads their jobs, so Darling boots after the compositor.
 timeout -k 3 25 darling shell uname -a </dev/null >> "$logs/setup.log" 2>&1
 # shellcheck disable=SC2016 # Expanded inside Darling's bash.
 timeout -k 2 10 darling shell /bin/bash -c '
@@ -221,6 +228,7 @@ if [[ ${SUGARPLUM_HARNESS_CHECK_FREADLINK:-0} == 1 ]]; then
     timeout -k 2 10 darling shell "/Volumes/SystemRoot$stage/freadlink-probe" </dev/null
 fi
 relay_wait "$logs/mach-relay.log" || { echo 'the relay did not start (see relay-launchd.log)' >&2; exit 1; }
+render_server_wait "$logs/render-server.log" || { echo 'the render server did not start (see render-server-launchd.log)' >&2; exit 1; }
 aqua_check_binaries "$ws" "$DPREFIX"
 images=$selection
 if [[ -s $payload/images/finder-images.txt ]]; then
@@ -234,16 +242,14 @@ if [[ ${SUGARPLUM_HARNESS_CHECK_FINDER_PAGE:-0} == 1 ]]; then
     tracer=/Volumes/SystemRoot$stage/libfinder-page-trace.dylib
 fi
 trace_setup "$logs/trace"
-readback_setup "$logs"
-SUGARPLUM_RUNTIME_APP_LOG=${SUGARPLUM_HARNESS_APP_LOG:-sugarplum_layer_readback=debug}
-timeout -k 3 "$finder_timeout" darling shell /usr/bin/env STUB_VERBOSE=1 "SUGARPLUM_LOG=info,$SUGARPLUM_RUNTIME_APP_LOG" \
-    DYLD_PRINT_LIBRARIES=1 "${os_log_env[@]}" "${readback_env[@]}" DYLD_SHARED_REGION=private \
+timeout -k 3 "$finder_timeout" darling shell /usr/bin/env STUB_VERBOSE=1 \
+    DYLD_PRINT_LIBRARIES=1 "${os_log_env[@]}" DYLD_SHARED_REGION=private \
     "DYLD_SHARED_CACHE_DIR=/Volumes/SystemRoot$SUGARPLUM_RUNTIME_APPLE/dyld" \
     "DARLING_DYLD_CACHE_PROBE_IMAGE=$images" OBJC_DISABLE_PREOPTIMIZATION=YES \
-    DYLD_INSERT_LIBRARIES="$tracer":/usr/lib/libaqua-app-metadata-test.dylib$db_inserts$trace_inserts$readback_inserts \
+    DYLD_INSERT_LIBRARIES="$tracer":/usr/lib/libaqua-app-metadata-test.dylib$db_inserts$trace_inserts$app_inserts \
     ${trace_env[@]+"${trace_env[@]}"} \
     "DARLING_DSMOS_KEY=$dsmos_key" \
-    "$exe" -NSWindowHostsLayersInWindowServer NO -NSUseRemoteSavePanel NO "${finder_args[@]}" "$folder" </dev/null > "$logs/app.log" 2>&1 &
+    "$exe" -NSUseRemoteSavePanel NO "${finder_args[@]}" "$folder" </dev/null > "$logs/app.log" 2>&1 &
 app=$!
 # shellcheck source=harness/sugarplum-vm-input.sh
 source "$stage/sugarplum-vm-input.sh"

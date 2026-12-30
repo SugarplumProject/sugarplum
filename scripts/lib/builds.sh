@@ -68,7 +68,7 @@ build_table() {
     fi
     cat <<EOF
 sugarplum|sugarplum/windowserver-build:debian13|dist/sugarplum/sugarplum|$rust|scripts/in-submodule.sh rust scripts/build-windowserver.sh --command "\$PWD/dist/sugarplum"
-mach-o|mac|dist/mach-o/libsugarplum-layer-readback.dylib dist/mach-o/sugarplum-mach-relay|$rust|scripts/in-submodule.sh rust scripts/build-mach-o.sh "\$PWD/dist/mach-o"
+mach-o|mac|dist/mach-o/sugarplum-mach-relay dist/mach-o/sugarplum-render-server|$rust|scripts/in-submodule.sh rust scripts/build-mach-o.sh "\$PWD/dist/mach-o"
 overlays|mac|dist/overlays/System dist/overlays/usr|compat/src compat/build-lib.sh compat/build-overlays.sh|compat/build-overlays.sh dist/overlays
 finder|mac|dist/overlays/finder|compat/src compat/build-lib.sh compat/shims/build-finder-compat.sh|compat/shims/build-finder-compat.sh dist/overlays
 apple-lsd|mac|dist/apple-lsd/lsd|compat/shims compat/build-lib.sh|compat/shims/build-apple-lsd.sh dist/apple-lsd
@@ -76,7 +76,7 @@ apple-lsd-list|mac|dist/apple-lsd/list|compat/shims compat/build-lib.sh|compat/s
 apple-db|mac|dist/apple-lsd/db|compat/shims compat/build-lib.sh|compat/shims/build-apple-db.sh dist/apple-lsd
 apple-filecoordination|mac|dist/apple-lsd/filecoordination|compat/shims compat/build-lib.sh|compat/shims/build-apple-filecoordination.sh dist/apple-lsd
 apple-icons|mac|dist/apple-lsd/icons|compat/shims compat/build-lib.sh|compat/shims/build-apple-icons.sh dist/apple-lsd
-probes|mac|dist/probes/memory-entry-probe dist/probes/skylight-client-probe dist/probes/freadlink-probe dist/probes/finder-services-probe dist/probes/window-buffer-probe|harness/probes|harness/probes/build.sh dist/probes
+probes|mac|dist/probes/memory-entry-probe dist/probes/skylight-client-probe dist/probes/freadlink-probe dist/probes/finder-services-probe dist/probes/window-buffer-probe dist/probes/render-server-probe|harness/probes|harness/probes/build.sh dist/probes
 dyld-cache-probe|$cross|dist/dyld-cache-probe dist/libdyld-cache-probe.dylib|scripts/build-dyld-probe.sh scripts/container/build-dyld-probe-inner.sh|scripts/build-dyld-probe.sh --force # $dyld_pin in $darling_pin
 EOF
     if [[ ${SUGARPLUM_HARNESS_SKYLIGHT_TRACE:-} == 1 ]]; then
@@ -187,9 +187,8 @@ payload_table() {
     for f in $(find $o/System $o/usr -type f ! -name .DS_Store | LC_ALL=C sort); do
         echo "$f|overlays/${f#"$o"/}|$(file_mode "$f")"
     done
-    echo "dist/mach-o/libsugarplum-layer-readback.dylib|overlays/usr/lib/libsugarplum-layer-readback.dylib|755"
     echo "$o/finder/libsystem_eligibility.dylib|finder-overlay/libsystem_eligibility.dylib|755"
-    echo "dist/mach-o/sugarplum-mach-relay|bin/sugarplum-mach-relay|755"
+    for f in sugarplum-mach-relay sugarplum-render-server; do echo "dist/mach-o/$f|bin/$f|755"; done
     for f in dist/dyld-cache-probe dist/libdyld-cache-probe.dylib; do echo "$f|darling/${f##*/}|755"; done
     echo "dist/$darling_build.tar.zst|darling/darling.tar.zst|644"
     for f in dist/apple-lsd/{lsd,list,db,filecoordination,icons}/*; do

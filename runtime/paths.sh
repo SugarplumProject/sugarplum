@@ -3,7 +3,7 @@
 # first. All are absolute paths, and exported for the scripts that one of these starts.
 #   SUGARPLUM_RUNTIME_PAYLOAD  our files, which nobody who is logged in can change:
 #       runtime/         these scripts, and what the system image is made with: image.py, image.manifest and image/
-#       bin/             sugarplum-windowserver, sugarplum-mach-relay
+#       bin/             sugarplum-windowserver, sugarplum-mach-relay, sugarplum-render-server
 #       images/          the lists of the libraries that the apps take from Big Sur's cache
 #       overlays/, finder-overlay/, shims/   our libraries for the image
 #       darling/         darling.tar.zst, which is Darling built for /opt/sugarplum/current, and dyld-cache-probe with its libdyld,
