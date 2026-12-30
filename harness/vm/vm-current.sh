@@ -50,7 +50,7 @@ vm_file_table() {
     while IFS='|' read -r f place mode; do echo "$f|$payload/$place|$mode"; done <<< "$rows"
     echo "dist/$darling_build.tar.zst.sha256|$stage/darling-archive.sha256|644"
     for f in $o/finder/libfinder-page-trace.dylib \
-        dist/probes/{memory-entry-probe,skylight-client-probe,freadlink-probe,finder-services-probe,window-buffer-probe,render-server-probe}; do
+        dist/probes/{memory-entry-probe,xpc-shmem-probe,skylight-client-probe,freadlink-probe,finder-services-probe,window-buffer-probe,render-server-probe}; do
         echo "$f|$stage/${f##*/}|755"
     done
     # Test programs of ours.
