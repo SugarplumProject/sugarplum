@@ -12,7 +12,7 @@ Pick work from the [project board](https://github.com/orgs/SugarplumProject/proj
 - **Apple's daemons:** `launchservicesd`, `lsd`, the icon services and `filecoordinationd`, with [shims](https://github.com/SugarplumProject/compat/blob/main/README.md). `runningboardd` is our replacement ([#145](https://github.com/SugarplumProject/sugarplum/issues/145)), and `revisiond` does not run ([#168](https://github.com/SugarplumProject/sugarplum/issues/168)).
 - **Display:** 1280×800 points at 1× or 2×, on DRM/KMS or nested in KDE (winit).
 - **Repositories:** the code is in [submodules](AGENTS.md#repository-layout), and our Darling changes are commits in [forks](docs/DARLING_FORKS.md).
-- **What to expect from a run:** `finder` and `dock` end at their time limit. `paired` looks for Calculator's View menu once after a fixed wait, so it can fail on a slow VM ([#165](https://github.com/SugarplumProject/sugarplum/issues/165)). The only call the runs leave unhandled is `HWCaptureWindowListToIOSurface` ([#153](https://github.com/SugarplumProject/sugarplum/issues/153)).
+- **What to expect from a run:** `paired` looks for Calculator's View menu once after a fixed wait, so it can fail on a slow VM ([#165](https://github.com/SugarplumProject/sugarplum/issues/165)). The only call the runs leave unhandled is `HWCaptureWindowListToIOSurface` ([#153](https://github.com/SugarplumProject/sugarplum/issues/153)).
 
 ## Environment
 
@@ -47,7 +47,7 @@ Run `just` from the repository root for the [recipe list](Justfile):
 - `just deploy` — makes the VM's files current, then installs the SDDM session from them for every user of the VM. The next login updates the user's prefix.
 - `just vm-bootstrap [--check] [--prefixes]` — idempotent clean-VM setup from the Big Sur installer (`SUGARPLUM_HARNESS_INSTALLER`).
 - `just vm-stage` — builds and copies whatever is out of date without running a test. `just vm-test` does this itself.
-- `just vm-test [mode]` — makes the VM's files current, then runs VM verification (`paired`, `calculator`, `layout-de`, `textedit-windows`, `scroll`, `finder-browse`, `menus`, `dock`, `icons`, `dock-launch`, `desktop-session`, `sddm-session`, `systemuiserver`, `controlcenter`, `suite`, etc.).
+- `just vm-test [mode]` — makes the VM's files current, then runs VM verification (`paired`, `calculator`, `layout-de`, `textedit-windows`, `scroll`, `finder-browse`, `menus`, `icons`, `dock-launch`, `desktop-session`, `sddm-session`, `systemuiserver`, `controlcenter`, `suite`, etc.).
 - `just vm-run 'COMMAND'` — runs a command on the VM under its [lock](docs/VM_TESTING.md), for runners started by hand.
 
 ## Build and packaging

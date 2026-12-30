@@ -125,12 +125,12 @@ done
 
 # --- 2. the state of the store ----------------------------------------------------------------------------------------
 dock=$here/sugarplum-vm-dock.sh
-block=$(sed -n '/^if .*database_mode == icons ]]; then$/,/^fi$/p' "$dock")
+block=$(sed '1,/^harness_prefix /d' "$dock" | sed -n '/^if \[\[ $mode == icons \]\]; then$/,/^fi$/p')
 [[ $block == *icon-store.txt* ]] || fail 'the Dock runner does not write icon-store.txt'
-state_of() { # DATABASE_MODE PREFIX
+state_of() { # MODE PREFIX
     rm -f "$tmp/icon-store.txt"
     # shellcheck disable=SC2034 # read by the eval'd block
-    (database_mode=$1 DPREFIX=$2 logs=$tmp; eval "$block")
+    (mode=$1 DPREFIX=$2 logs=$tmp; eval "$block")
     cat "$tmp/icon-store.txt" 2>/dev/null || echo none
 }
 index=$tmp/store-prefix/var/db/aqua-icon-cache/com.apple.iconservices/store.index
@@ -140,13 +140,13 @@ mkdir -p "${index%/*}"
 [[ $(state_of icons "$tmp/store-prefix") == cold ]] || fail 'an empty index is not cold'
 echo x > "$index"
 [[ $(state_of icons "$tmp/store-prefix") == warm ]] || fail 'an index is not warm'
-[[ $(state_of db "$tmp/store-prefix") == none ]] || fail 'the db mode writes a store state'
+[[ $(state_of lifecycle "$tmp/store-prefix") == none ]] || fail 'the lifecycle mode writes a store state'
 # Before Darling boots, and so before Dock and the services.
 order=$(grep -oE '\$logs/icon-store.txt|^timeout -k 3 25 darling shell uname' "$dock" | sed 's/.* //; s/.*\///' | xargs)
 [[ $order == 'icon-store.txt uname' ]] || fail "the store state is not recorded once, before Darling boots: $order"
 
 # --- 3. the mode ------------------------------------------------------------------------------------------------------
-block=$(sed -n '/^if \[\[ $mode == icons \]\]; then$/,/^harness_prefix /p' "$dock")
+block=$(sed -n '/^if \[\[ $mode == icons \]\]; then$/,$p;/^harness_prefix /q' "$dock")
 [[ $block == *harness_prefix* ]] || fail 'the Dock runner does not get its prefix ready'
 # shellcheck disable=SC2034,SC2329 # the eval'd lines use them
 debug_of() { # MODE: whether only the icon services log debug messages, whether all daemons do, and the prefix
@@ -156,5 +156,5 @@ debug_of() { # MODE: whether only the icon services log debug messages, whether 
         eval "$block"
     )
 }
-[[ $(debug_of icons) == '1 0 dock' && $(debug_of db) == '0 0 dock' ]] || fail "debug messages: $(debug_of icons), $(debug_of db)"
+[[ $(debug_of icons) == '1 0 dock' && $(debug_of lifecycle) == '0 0 dock' ]] || fail "debug messages: $(debug_of icons), $(debug_of lifecycle)"
 echo 'icons: ok'

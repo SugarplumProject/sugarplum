@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
-# Bounded Finder startup diagnostic on Apple's own SkyLight, in prefix-finder. The Mach relay carries
-# its messages and Apple's render server draws its windows, as for the apps of sugarplum-vm-native-events.sh. sugarplum-vm-menus.sh
-# (SUGARPLUM_HARNESS_MODE=menus or menu-perf) adds TextEdit and Calculator.
+# Finder on Apple's own SkyLight, in prefix-finder. The Mach relay carries
+# its messages and Apple's render server draws its windows, as for the apps of sugarplum-vm-native-events.sh. finder-browse opens a
+# folder and uses it, and sugarplum-vm-menus.sh (SUGARPLUM_HARNESS_MODE=menus or menu-perf) adds TextEdit and Calculator. With none of
+# these it only starts Finder and waits for its end or the time limit, which is what sugarplum-vm-finder-images.sh needs.
 #
 # Every run, whatever became of Finder, writes $logs/apple-skylight-report.txt (sugarplum-vm-apple-skylight.sh) and saves a
 # window list aw-<label>.json with each screenshot. It ends with APPLE_SKYLIGHT_IMAGE (which SkyLight each app loaded; the run
@@ -45,7 +46,8 @@ app_pids=()
 mode=${SUGARPLUM_HARNESS_MODE:-finder}
 apps=(finder) # sugarplum-vm-menus.sh adds the ones it starts
 windows_up=0 # 1 once the desktop, and with input the iCloud alert, were seen
-browser_due=${SUGARPLUM_HARNESS_FINDER_INPUT:-0}
+browse=${SUGARPLUM_HARNESS_FINDER_INPUT:-0}
+browser_due=$browse # for the verdict
 app_end='Finder was not started'
 keyboard_layout=${SUGARPLUM_HARNESS_KEYBOARD_LAYOUT:-us}
 stock=$SUGARPLUM_RUNTIME_DARLING_ROOT/usr/lib/dyld
@@ -57,10 +59,6 @@ cleanup() {
     aqua_compositor_ran "${ws:-}" "$logs/windowserver.log" || { [[ $rc != 0 ]] || rc=1; }
     if [[ ${kde_shortcuts_need_restore:-0} == 1 ]] && ! restore_kde_shortcuts; then
         [[ $rc != 0 ]] || rc=1
-    fi
-    if [[ -n ${binding_trace:-} ]]; then
-        kill -INT "$binding_trace" 2>/dev/null
-        wait "$binding_trace"
     fi
     if [[ -n ${app:-} ]]; then
         if kill -0 "$app" 2>/dev/null; then
@@ -141,13 +139,10 @@ sample_host() {
 }
 sample_host
 folder=/Users/$(id -un)/FinderTest
-SUGARPLUM_HARNESS_GOTO_PATH=${SUGARPLUM_HARNESS_GOTO_PATH:-$folder}
-browse=${SUGARPLUM_HARNESS_FINDER_BROWSE:-0}
 menus=0
 if [[ ${SUGARPLUM_HARNESS_MODE:-} == menus || ${SUGARPLUM_HARNESS_MODE:-} == menu-perf ]]; then
     [[ $(aqua_backend) == drm ]] || exit 2
     menus=1
-    browse=1
 fi
 finder_timeout=45
 finder_args=()
@@ -166,16 +161,7 @@ if [[ $browse == 1 ]]; then
         echo 'SUGARPLUM_HARNESS_FINDER_ALPHA_POINT must be an x,y compositor coordinate' >&2
         exit 2
     fi
-    if [[ $SUGARPLUM_HARNESS_GOTO_PATH != "$folder" ]]; then
-        echo "The Finder browse test expects $folder" >&2
-        exit 2
-    fi
 fi
-if [[ $SUGARPLUM_HARNESS_GOTO_PATH != /* || ! $SUGARPLUM_HARNESS_GOTO_PATH =~ ^[A-Za-z0-9/._\ -]+$ ]]; then
-    echo "Invalid SUGARPLUM_HARNESS_GOTO_PATH '$SUGARPLUM_HARNESS_GOTO_PATH': must start with / and use only [A-Za-z0-9/._ -]" >&2
-    exit 2
-fi
-echo "goto_path=$SUGARPLUM_HARNESS_GOTO_PATH"
 harness_finder_test "$DPREFIX"
 timeout -k 2 10 darling shutdown </dev/null >> "$logs/setup.log" 2>&1 || true
 apple_skylight_forget_windows com.apple.finder
@@ -301,9 +287,6 @@ snapshot() {
 sample_finder_stack() {
     local stack_log=$1 maps_log=$2 pid
     kill -0 "$app" 2>/dev/null || return 0
-    if [[ -n ${binding_trace:-} ]] && kill -0 "$binding_trace" 2>/dev/null; then
-        return 0
-    fi
     pid=$(ps -eo pid=,comm=,args= | awk -v exe="$exe" '$2=="mldr" && $3==exe {print $1}')
     if [[ $pid =~ ^[0-9]+$ ]]; then
         local -x SUDO_ASKPASS=$stage/vm-askpass.sh
@@ -321,31 +304,6 @@ wait_for_finder_exit() {
     done
     ! kill -0 "$app" 2>/dev/null
 }
-start_binding_trace() {
-    local pid n
-    pid=$(ps -eo pid=,comm=,args= | awk -v exe="$exe" '$2=="mldr" && $3==exe {print $1}')
-    if [[ ! $pid =~ ^[0-9]+$ ]]; then
-        echo 'Finder binding trace needs exactly one Finder host PID' >&2
-        return 1
-    fi
-    timeout -s INT -k 2 20 sudo -A gdb -q -nx -batch \
-        -iex 'set debuginfod enabled off' -iex 'set auto-load off' -p "$pid" \
-        -x "$stage/sugarplum-vm-finder-binding.gdb" </dev/null > "$logs/binding-trace.log" 2>&1 &
-    binding_trace=$!
-    for ((n=0; n<40; n++)); do
-        sample_host
-        if ! kill -0 "$app" 2>/dev/null || ! kill -0 "$binding_trace" 2>/dev/null; then
-            break
-        fi
-        if grep -q '^FINDER_BINDING_TRACE_READY ' "$logs/binding-trace.log"; then
-            echo "Finder binding trace ready for Return (host PID $pid)"
-            return 0
-        fi
-        sleep .2
-    done
-    echo "Finder binding trace did not attach; see $logs/binding-trace.log" >&2
-    return 1
-}
 open_test_folder() {
     local alert=$1
     export SUDO_ASKPASS=$stage/vm-askpass.sh
@@ -362,17 +320,12 @@ open_test_folder() {
     keys 125 42 34 -34 -42 -125
     wait_for_event 'window titled .*title="Go to Folder"' || return 0
     sleep 1
-    # Select the previous entry and type $SUGARPLUM_HARNESS_GOTO_PATH.
+    # Select the previous entry and type the folder.
     # shellcheck disable=SC2046 # path_keys output is word-split on purpose.
-    keys 125 30 -30 -125 $(path_keys "$SUGARPLUM_HARNESS_GOTO_PATH")
+    keys 125 30 -30 -125 $(path_keys "$folder")
     sample_host
     snapshot go-to-folder || true
-    if [[ ${SUGARPLUM_HARNESS_FINDER_BINDING_TRACE:-0} == 1 ]]; then
-        start_binding_trace
-    fi
-    if [[ $browse == 1 ]]; then
-        first_folder_line=$(( $(wc -l < "$logs/wayland.log") + 1 ))
-    fi
+    first_folder_line=$(( $(wc -l < "$logs/wayland.log") + 1 ))
     keys 28 -28
     sleep 3
     if kill -0 "$app" 2>/dev/null; then
@@ -419,10 +372,10 @@ for ((i=0; i<80; i++)); do
     kill -0 "$app" 2>/dev/null || break
     if (( !desktop_seen )) && grep -q 'window flushed .*size=1280x800 ' "$logs/wayland.log"; then
         desktop_seen=1
-        if [[ $browser_due != 1 ]]; then windows_up=1; fi
+        if [[ $browse != 1 ]]; then windows_up=1; fi
         snapshot desktop || true
     fi
-    if [[ ${SUGARPLUM_HARNESS_FINDER_INPUT:-0} == 1 && $folder == "/Users/$(id -un)/FinderTest" ]]; then
+    if [[ $browse == 1 ]]; then
         alert=$(sed -nE 's/.*window flushed .*wid=([0-9]+) pos=\(510,148\) size=260x284 .*/\1/p' "$logs/wayland.log" | tail -1)
         if [[ -n $alert ]]; then
             windows_up=1
@@ -441,7 +394,7 @@ for ((i=0; i<80; i++)); do
                 fi
                 run_menus
                 exit 0
-            elif [[ $browse == 1 && -n ${first_folder_line:-} ]]; then
+            elif [[ -n ${first_folder_line:-} ]]; then
                 browse_test_folder || echo 'Finder browse stopped before Command-Q' >&2
             fi
             break
@@ -449,7 +402,7 @@ for ((i=0; i<80; i++)); do
     fi
     sleep .25
 done
-if [[ $browser_due == 1 && -z ${alert:-} ]]; then
+if [[ $browse == 1 && -z ${alert:-} ]]; then
     echo "The iCloud alert was not recognized: no 260x284 window was drawn at (510,148). The last one of that size: $(grep -E 'window flushed .*size=260x284 ' "$logs/wayland.log" | tail -1)"
 fi
 if ((menus)); then echo "Finder alert never appeared" >&2; exit 1; fi
@@ -458,7 +411,7 @@ if kill -0 "$app" 2>/dev/null; then
     snapshot_processes "$logs/failed-processes.txt"
     if [[ ${browse_quit_stalled:-0} != 1 ]]; then
         sample_finder_stack stack.log maps.log
-        if [[ $browse == 1 && -n ${first_folder_line:-} ]] &&
+        if [[ -n ${first_folder_line:-} ]] &&
             ! wait_for_event 'window titled .*title="FinderTest"$' "$first_folder_line" 30; then
             sample_finder_stack stack-late.log maps-late.log
         fi

@@ -24,10 +24,6 @@ case ${1:-paired} in
     desktop-session|systemuiserver|controlcenter)
         [[ -z $session_user ]] || die "$1 runs only for the user of the VM: SUGARPLUM_HARNESS_SESSION_USER is for sddm-session" ;;
 esac
-case ${1:-paired} in
-    apple-paired|apple-calculator|apple-finder-browse|apple-menus|apple-dock|apple-suite|apple-lifecycle|apple-bundles|apple-db|apple-icons)
-        set -- "${1#apple-}" ;;
-esac
 stage="\$HOME/sugarplum-work/stage"
 native="bash $stage/sugarplum-vm-native-events.sh"
 finder="bash $stage/sugarplum-vm-finder.sh"
@@ -40,23 +36,15 @@ case ${1:-paired} in
     menu-perf)
         export SUGARPLUM_HARNESS_BACKEND=drm
         command="SUGARPLUM_HARNESS_MODE=menu-perf SUGARPLUM_HARNESS_FINDER_INPUT=1 SUGARPLUM_HARNESS_CHECK_FREADLINK=1 $finder" ;;
-    finder-folder|finder-browse)
-        goto=
-        if [[ -n ${SUGARPLUM_HARNESS_GOTO_PATH:-} ]]; then goto="SUGARPLUM_HARNESS_GOTO_PATH=$(printf %q "$SUGARPLUM_HARNESS_GOTO_PATH") "; fi
-        trace=
-        if [[ ${SUGARPLUM_HARNESS_FINDER_BINDING_TRACE:-0} == 1 ]]; then trace='SUGARPLUM_HARNESS_FINDER_BINDING_TRACE=1 '; fi
+    finder-browse)
         browse=
-        if [[ $1 == finder-browse ]]; then
-            browse='SUGARPLUM_HARNESS_FINDER_BROWSE=1 '
-            if [[ -n ${SUGARPLUM_HARNESS_FINDER_ALPHA_POINT:-} ]]; then
-                browse+="SUGARPLUM_HARNESS_FINDER_ALPHA_POINT=$(printf %q "$SUGARPLUM_HARNESS_FINDER_ALPHA_POINT") "
-            fi
-            if [[ -n ${SUGARPLUM_HARNESS_FINDER_BROWSE_ARROW:-} ]]; then
-                browse+="SUGARPLUM_HARNESS_FINDER_BROWSE_ARROW=$(printf %q "$SUGARPLUM_HARNESS_FINDER_BROWSE_ARROW") "
-            fi
+        if [[ -n ${SUGARPLUM_HARNESS_FINDER_ALPHA_POINT:-} ]]; then
+            browse+="SUGARPLUM_HARNESS_FINDER_ALPHA_POINT=$(printf %q "$SUGARPLUM_HARNESS_FINDER_ALPHA_POINT") "
         fi
-        command="${goto}${trace}${browse}SUGARPLUM_HARNESS_FINDER_INPUT=1 SUGARPLUM_HARNESS_CHECK_FREADLINK=1 $finder" ;;
-    finder) command="SUGARPLUM_HARNESS_CHECK_FREADLINK=1 $finder" ;;
+        if [[ -n ${SUGARPLUM_HARNESS_FINDER_BROWSE_ARROW:-} ]]; then
+            browse+="SUGARPLUM_HARNESS_FINDER_BROWSE_ARROW=$(printf %q "$SUGARPLUM_HARNESS_FINDER_BROWSE_ARROW") "
+        fi
+        command="${browse}SUGARPLUM_HARNESS_FINDER_INPUT=1 SUGARPLUM_HARNESS_CHECK_FREADLINK=1 $finder" ;;
     systemuiserver|controlcenter)
         menu_extra=${SUGARPLUM_HARNESS_MENU_EXTRA:-both}
         if [[ $1 == controlcenter ]]; then menu_extra=both; fi
@@ -77,12 +65,12 @@ case ${1:-paired} in
     memory-entry) command="bash $stage/sugarplum-vm-memory-entry.sh" ;;
     drm-smoke) command='bash ~/sugarplum-work/stage/sugarplum-vm-drm-smoke.sh' ;;
     image-update) command="bash $stage/sugarplum-vm-image-update.sh" ;;
-    dock|lifecycle|bundles|db|icons|dock-launch)
+    lifecycle|icons|dock-launch)
         export SUGARPLUM_HARNESS_BACKEND=drm
         command="bash $stage/sugarplum-vm-dock.sh $1" ;;
     suite) command=$suite ;;
     paired|calculator|layout-de|textedit-windows|scroll) command="SUGARPLUM_HARNESS_MODE=${1:-paired} $native" ;;
-    *) echo "Usage: $0 [paired|calculator|layout-de|textedit-windows|scroll|finder|finder-folder|finder-browse|menus|menu-perf|dock|lifecycle|bundles|db|icons|dock-launch|suite|drm-smoke|memory-entry|image-update|sddm-session|desktop-session|systemuiserver|controlcenter|apple-paired|apple-calculator|apple-finder-browse|apple-menus|apple-dock|apple-lifecycle|apple-bundles|apple-db|apple-icons|apple-suite]" >&2; exit 2 ;;
+    *) echo "Usage: $0 [paired|calculator|layout-de|textedit-windows|scroll|finder-browse|menus|menu-perf|lifecycle|icons|dock-launch|suite|drm-smoke|memory-entry|image-update|sddm-session|desktop-session|systemuiserver|controlcenter]" >&2; exit 2 ;;
 esac
 vm_make_current "just vm-test ${1:-paired}"
 if ((${#menu_files[@]})); then "$here/vm-scp.sh" -r "${menu_files[@]}" vm:sugarplum-work/stage/ || exit 1; fi

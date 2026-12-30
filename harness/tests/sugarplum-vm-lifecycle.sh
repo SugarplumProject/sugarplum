@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Sourced by the isolated Apple Dock runner. Hold Dock, the compositor and
-# launchservicesd open across normal quits, a forced exit and a final relaunch.
+# launchservicesd open across normal quits, a forced exit and a final relaunch: 22 cycles in `lifecycle`, a soak test with samples of
+# the daemon's memory, and 3 in `icons`, with the apps in /System/Applications.
 # shellcheck disable=SC2154,SC2034
 # shellcheck source=runtime/apps.sh
 source "$payload/runtime/apps.sh"
@@ -157,7 +158,7 @@ finish_app() {
 run_lifecycle() {
     local n id calc_pid calc_child text_pid text_child asn mode started=$SECONDS
     local cycles=22
-    if [[ $1 == bundles ]]; then
+    if [[ $1 == icons ]]; then
         calculator=/System/Applications/Calculator.app/Contents/MacOS/Calculator
         textedit=/System/Applications/TextEdit.app/Contents/MacOS/TextEdit
         cycles=3
