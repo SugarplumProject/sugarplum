@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Build the test programs that the VM runs into OUT (dist/probes): the Mach memory-entry probe, the SkyLight client, the window
+# Build the test programs that the VM runs into OUT (dist/probes): the Mach memory-entry probe, the XPC shared memory probe, the SkyLight client, the window
 # buffer and render server probes, and Finder's freadlink and service checks. Fails if one has chained fixups, which Darling's
 # dyld cannot load.
 set -Eeuo pipefail
@@ -11,12 +11,14 @@ clang_bin=/Library/Developer/CommandLineTools/usr/bin/clang
 sdk_dir=/Library/Developer/CommandLineTools/SDKs/MacOSX.sdk
 export TMPDIR=/tmp
 
-programs=("$out"/{memory-entry-probe,skylight-client-probe,freadlink-probe,finder-services-probe,window-buffer-probe,render-server-probe})
+programs=("$out"/{memory-entry-probe,xpc-shmem-probe,skylight-client-probe,freadlink-probe,finder-services-probe,window-buffer-probe,render-server-probe})
 rm -f "${programs[@]}"
 
 flags=(-arch x86_64 -mmacosx-version-min=11.0 -isysroot "$sdk_dir" -O2 -Wall "-Wl,-no_fixup_chains")
 # Two processes that share Mach memory entries, run by `just vm-test memory-entry`.
 "$clang_bin" "${flags[@]}" -o "$out/memory-entry-probe" "$here/memory_entry_probe.c"
+# Two processes that share memory over XPC, run by the same mode.
+"$clang_bin" "${flags[@]}" -o "$out/xpc-shmem-probe" "$here/xpc_shmem_probe.c"
 # Maps a sealed memfd from Linux, run by `just vm-test window-buffer`.
 "$clang_bin" "${flags[@]}" -o "$out/window-buffer-probe" "$here/window_buffer_probe.c"
 # Hosts Apple's render server and draws another process's layers, run by `just vm-test render-server`.

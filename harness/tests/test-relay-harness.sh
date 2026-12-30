@@ -1318,7 +1318,15 @@ command sleep 0.5
 echo 'CASE anon PASS'
 echo 'RESULT PASS'
 PROBE
-chmod +x "$fake_stage/memory-entry-probe"
+cat > "$fake_stage/xpc-shmem-probe" <<'PROBE'
+#!/usr/bin/env bash
+# launchd would start the server from this job.
+[[ -f $DPREFIX/System/Library/LaunchDaemons/$2.plist ]] || { echo "no job for $2"; exit 3; }
+echo 'CASE shared PASS'
+if [[ -z ${FAKE_XPC_PROBE_SILENT:-} ]]; then echo "RESULT pass=1 fail=${FAKE_XPC_PROBE_STATUS:-0}"; fi
+exit "${FAKE_XPC_PROBE_STATUS:-0}"
+PROBE
+chmod +x "$fake_stage"/{memory-entry,xpc-shmem}-probe
 # darling: `shell` boots (or not) and runs a probe path given under /Volumes/SystemRoot; the shims keep the runner off the
 # host's GNU tools.
 cat > "$bin/darling" <<'DARLING'
@@ -1338,6 +1346,7 @@ chmod +x "$bin/darling" "$bin/timeout" "$bin/stat"
 run_memory_entry() { # the output is in $tmp/memory.out, the status in $memory_status
     memory_status=0
     HOME=$home PATH="$bin:$PATH" bash "$here/sugarplum-vm-memory-entry.sh" > "$tmp/memory.out" 2>&1 || memory_status=$?
+    [[ -z $(find "$home/sugarplum-work" -name '*.plist') ]] || fail 'the job of the XPC probe stayed in the prefix'
 }
 grep -q '^set -Eeuo pipefail$' "$here/sugarplum-vm-memory-entry.sh" || fail 'sugarplum-vm-memory-entry.sh is not set -Eeuo pipefail'
 run_memory_entry
@@ -1346,6 +1355,12 @@ out=$(cat "$tmp/memory.out")
 [[ $out == *'THERMAL start'*'host_thermal=unknown'* && $out == *'THERMAL end'* ]] || fail 'the memory entry run did not record the thermal state'
 [[ $out == *'host_thermal=unknown logs='* ]] || fail 'the SUMMARY line has no host_thermal'
 ls "$home"/sugarplum-work/logs/memory-entry-*/harness.log > /dev/null || fail 'no harness.log'
+FAKE_XPC_PROBE_STATUS=1 run_memory_entry
+out=$(cat "$tmp/memory.out")
+[[ $memory_status != 0 && $out == *'SUMMARY FAIL'*'xpc-rc=1'* ]] || fail "a failed XPC probe passed ($memory_status): $out"
+FAKE_XPC_PROBE_SILENT=1 run_memory_entry
+out=$(cat "$tmp/memory.out")
+[[ $memory_status != 0 && $out == *'SUMMARY FAIL'*'xpc: RESULT missing'* ]] || fail "an XPC probe without a result passed ($memory_status): $out"
 FAKE_PROBE_MISSING_B=1 run_memory_entry
 out=$(cat "$tmp/memory.out")
 [[ $memory_status != 0 ]] || fail 'a host file without pattern B passed'
