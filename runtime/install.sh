@@ -1,10 +1,11 @@
 #!/usr/bin/env bash
 # Installs Sugarplum for everybody on this machine, goes back to the version before, or removes it again. Run it as root:
-#   install.sh install --payload DIR [--apple DIR] [--key FILE] [--repair]
+#   install.sh install --payload DIR [--apple DIR] [--key FILE] [--repair] [--development]
 #                      puts our files, Apple's files and the DSMOS key where paths.sh says, makes the system image from them and
 #                      switches to it, and installs the login session: the launcher, its entry in SDDM's list and an SDDM setting.
 #                      DIR and FILE are laid out as paths.sh describes them. Without --apple or --key, those that are installed stay.
-#                      With --repair it also reads the image in use, and makes it again if a file in it was damaged
+#                      With --repair it also reads the image in use, and makes it again if a file in it was damaged.
+#                      With --development the installed payload says that it is a development version from DIR (`development` in paths.sh)
 #   install.sh rollback
 #                      switches to the payload and the image that were in use before the last install that changed one of them, and
 #                      keeps those of now. So a second one comes back
@@ -39,6 +40,9 @@
 # from the damaged one that are still right. image-id in a payload says which image it belongs to. The payload that was in
 # use before stays, as payload.previous, and `previous` is a link to its image. That can be the one in use, since not every file of a
 # payload is in the image. Neither is there without the other.
+# `development` in a payload says how that version was last installed, and goes with it in a rollback. It is no part of the version: one
+# that is only installed in another way than before gets or loses the file, and the version before stays. A given payload can have both
+# files, as a copy of an installed one has. They are not taken from there.
 # Only the image in use can be entered by others than root (0755). The others have a setuid launcher too, so their top folder is 0700.
 # No mode of a file in an image is ever changed, since the file can be in several.
 # A switch is several renames. The link `current` decides which version is in use, and a session starts only with the payload of
@@ -57,6 +61,8 @@ umask 022
 
 payload=/opt/sugarplum/payload
 previous_payload=/opt/sugarplum/payload.previous
+# Beside its place in the payload, for the name that a new one has first.
+mark=/opt/sugarplum/development
 lock=/opt/sugarplum/lock
 apple=/opt/sugarplum/apple/20G1443
 key=/etc/sugarplum/dsmos-key
@@ -85,6 +91,8 @@ scratch=()
 reader=()
 progress=
 with_repair=
+# What `development` in the payload has to say, or nothing if there must be none.
+development=
 # Set while the image in use can be closed, or the payloads are not where they belong.
 switching=
 in_session=3 has_darling=4 is_locked=5 no_previous=6 no_space=7 bad_key=8 is_damaged=9
@@ -92,7 +100,7 @@ in_session=3 has_darling=4 is_locked=5 no_previous=6 no_space=7 bad_key=8 is_dam
 fail() { echo "install.sh: ${*:2}" >&2; exit "$1"; } # CODE WHY
 die() { fail 1 "$@"; }
 usage() {
-    fail 2 'usage: install.sh install --payload DIR [--apple DIR] [--key FILE] [--repair] | rollback | uninstall | tidy | in-use | restart-needed, each with [--root DIR] [--progress]'
+    fail 2 'usage: install.sh install --payload DIR [--apple DIR] [--key FILE] [--repair] [--development] | rollback | uninstall | tidy | in-use | restart-needed, each with [--root DIR] [--progress]'
 }
 step() { if [[ -n $progress ]]; then echo "step $1"; fi; }
 cleanup() {
@@ -107,6 +115,8 @@ cleanup() {
     if ((${#scratch[@]})); then rm -rf -- "${scratch[@]}"; fi
     if ((full)); then fail "$no_space" 'there is not enough disk space for /opt/sugarplum'; fi
 }
+# Control characters are the same in every locale, and all others stay as they are.
+on_one_line() { local LC_ALL=C; printf '%s' "${1//[[:cntrl:]]/?}"; } # TEXT
 free_space() { df -Pk "$root/opt/sugarplum" | awk 'NR == 2 { print $4 }'; } # in KB
 # Everything is made beside its place, so a disk that is full does no harm. But it is better to know it before copying gigabytes.
 need_space() { # KB WHAT
@@ -125,7 +135,7 @@ size_of() { # PATH...: in KB, as far as its owner can read it
 # What a run that was killed left beside the places of its files.
 remove_leftovers() {
     local path
-    for path in "$payload" "$apple" "$key" "$launcher" "$desktop" "$sddm" "$current" "$previous"; do rm -rf -- "$root$path".new-??????; done
+    for path in "$payload" "$mark" "$apple" "$key" "$launcher" "$desktop" "$sddm" "$current" "$previous"; do rm -rf -- "$root$path".new-??????; done
     for path in "$root$images"/*; do
         if [[ ${path##*/} =~ ^[0-9a-f]{16}\.new-[A-Za-z0-9]{6}$ ]]; then rm -rf -- "$path"; fi
     done
@@ -393,8 +403,8 @@ install_payload() { # SOURCE
     step payload
     set_reader "$1" || die "cannot read $1"
     for file in "${payload_files[@]}"; do as_owner test -s "$1/$file" || die "$1/$file is missing: that is not our payload"; done
-    want=$(tree_of_owner list --no-links "$1" .)
-    have=$(tree list --installed "$from" . 2>/dev/null | grep -v "^'image-id' ") || have=
+    want=$(tree_of_owner list --no-links "$1" . | without_own)
+    have=$(tree list --installed "$from" . 2>/dev/null | without_own) || have=
     if [[ $want != "$have" ]]; then
         if [[ $(without_modes <<< "$want") == "$(without_modes <<< "$have")" ]]; then repair=1; fi
         new_payload "$1"
@@ -411,6 +421,7 @@ install_payload() { # SOURCE
         echo "unchanged $payload"
         if [[ $(image_in_use) == "$id" ]]; then
             echo "unchanged $current"
+            mark_payload
             return 0
         fi
     else
@@ -422,13 +433,40 @@ install_payload() { # SOURCE
         fi
     fi
     switch_image "$id" "$new" "$repair"
+    if [[ -z $new ]]; then mark_payload; fi
 }
-without_modes() { sed -E 's/ 0o[0-7]+ [0-9]+//'; } # a list of tree
+# For a list of tree: without our own files in an installed payload, and without the modes.
+without_own() { sed -E "/^'(image-id|development)['\/]/d"; }
+without_modes() { sed -E 's/ 0o[0-7]+ [0-9]+//'; }
 new_payload() { # SOURCE: sets new
     need_space "$(size_of "$1")" 'Our files'
     new_folder "$payload"
-    copy "$1" "$new" .
+    # Not even for a moment: settle() takes a payload with an image-id for complete.
+    copy "$1" "$new" --anchored --exclude=./image-id --exclude=./development .
     tree check --no-links "$new" .
+}
+# Has the installed payload say how it is installed now, in one step. What it says is no other version, so nothing else changes.
+mark_payload() {
+    local file=$root$payload/development new
+    if [[ -z $development ]]; then
+        if [[ ! -e $file && ! -L $file ]]; then return 0; fi
+        rm -rf -- "$file"
+        echo "removed $payload/development"
+    else
+        if [[ -f $file && ! -L $file && $(tr -d '\0' < "$file") == "$development" ]]; then
+            own_file 0644 "$file"
+            return 0
+        fi
+        # Not in the payload, where a run that is cut short would leave a file that is not ours.
+        new=$(mktemp "$root$mark.new-XXXXXX")
+        scratch+=("$new")
+        echo "$development" > "$new"
+        own_file 0644 "$new"
+        if [[ -d $file && ! -L $file ]]; then rm -rf -- "$file"; fi
+        mv -fT -- "$new" "$file"
+        echo "installed $payload/development"
+    fi
+    sync -f "$root$payload"
 }
 
 # The ID of an image, or nothing if it is none of ours. It is at the start of image.json, which has 20 MB.
@@ -513,6 +551,7 @@ switch_image() { # ID NEW-PAYLOAD REPAIR: no new payload if the installed one is
     old=$(image_in_use)
     if [[ -e $root$current && ! -L $root$current ]]; then die "$current is not a link"; fi
     if [[ -n $2 ]]; then
+        if [[ -n $development ]]; then echo "$development" > "$2/development"; fi
         tree modes "$2"
         # Last, as settle() takes a payload that has one for complete.
         echo "$1" > "$2/image-id"
@@ -785,7 +824,7 @@ install_session() {
 }
 
 main() {
-    local command=${1:-} from_payload='' from_apple='' from_key='' rooted=0 folder path left=''
+    local command=${1:-} from_payload='' from_apple='' from_key='' with_development='' rooted=0 folder path left=''
     (($#)) || usage
     shift
     while (($#)); do
@@ -797,6 +836,12 @@ main() {
         if [[ $1 == --repair ]]; then
             [[ $command == install ]] || usage
             with_repair=1
+            shift
+            continue
+        fi
+        if [[ $1 == --development ]]; then
+            [[ $command == install ]] || usage
+            with_development=1
             shift
             continue
         fi
@@ -822,6 +867,7 @@ main() {
     case $command in
         install)
             [[ -n $from_payload ]] || usage
+            if [[ -n $with_development ]]; then development=$(on_one_line "$from_payload"); fi
             step check
             refuse_session 'Nothing was changed'
             make_folder /opt/sugarplum

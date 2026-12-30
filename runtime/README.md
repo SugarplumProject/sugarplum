@@ -28,10 +28,10 @@ Several users can be logged in to a session at once. The contents of a window ar
 
 ## Install, roll back and uninstall
 
-[`install.sh`](install.sh) does it, as root. On the test VM, `just deploy` and `just vm-test` run it. Darling is in the payload.
+[`install.sh`](install.sh) does it, as root. `sugarplum setup` and `sugarplum update` run it, and so does `just vm-test` on the test VM. Darling is in the payload.
 
 ```sh
-install.sh install --payload DIR [--apple DIR] [--key FILE] [--repair]
+install.sh install --payload DIR [--apple DIR] [--key FILE] [--repair] [--development]
 install.sh rollback
 install.sh uninstall
 install.sh tidy
@@ -41,6 +41,7 @@ install.sh in-use
 - It can run again at any time. What has not changed stays as it is, and the shared cache is not copied again. Without `--apple` or `--key`, the installed ones stay.
 - It makes a new system image if anything that goes into one has changed, and then switches to it. The payload before stays with its image, older ones are deleted.
 - `rollback` switches to that version, and keeps the one of now. So a second `rollback` comes back. It also works after a change that is in no image, such as one of the compositor. If the image is another one, its files are checked first.
+- With `--development`, the installed payload has a file `development` with the folder that it came from, and `sugarplum doctor` says so. `sugarplum update --from FOLDER` and the harness install this way. The file goes with its payload in a `rollback`, and the next `install` without the option removes it. A payload that differs in nothing else is no new version, so the one before stays.
 - It refuses while any user has a session or another `install.sh` runs, and it does not switch to another image while a Darling runs from one. All that a Darling uses without a session is in its image, so an update or a `rollback` of our other files does not mind it. While it runs, a login ends at once and says so.
 - `in-use` says whose session or Darling that is, and changes nothing.
 - If it is cut short, the old version is in use, or the new one, or no session starts. The next `install` or `rollback` puts that in order first.
