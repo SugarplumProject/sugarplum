@@ -36,7 +36,7 @@ active() { readlink -f "$SUGARPLUM_RUNTIME_CURRENT"; }
 
 # A line for each file and link in FOLDER, with all of it that an update could change.
 listing() { # FOLDER [NAME...]
-    python3 -I - "$@" <<'PY'
+    ${listing_as:-} python3 -I - "$@" <<'PY'
 import hashlib, os, stat, sys
 
 top, *names = sys.argv[1:]
@@ -60,6 +60,8 @@ for name in names or [""]:
     look(os.path.join(top, name))
 PY
 }
+# Only root can enter an image that is not in use.
+image_listing() { local listing_as='sudo -A'; listing "$1"; } # IMAGE
 same() { # LIST LIST
     cmp -s "$1" "$2" || { diff "$1" "$2" | head -20; return 1; }
 }
@@ -98,7 +100,7 @@ trap 'exit 143' TERM
 sudo -A -v
 
 echo "== 1. the files of the image $first"
-listing "$first" > "$logs/image-before.txt"
+image_listing "$first" > "$logs/image-before.txt"
 echo "$(wc -l < "$logs/image-before.txt") files and links"
 
 echo '== 2. the prefix of a user'
@@ -128,11 +130,11 @@ check 'the update makes another image and switches to it' test "$second" != "$fi
 check "the image before is still there, as /opt/sugarplum/previous" test "$(readlink -f /opt/sugarplum/previous)" = "$first"
 
 echo '== 4. the image that was in use'
-listing "$first" > "$logs/image-after.txt"
+image_listing "$first" > "$logs/image-after.txt"
 check 'every file of it has the same content, mode, time and inode' same "$logs/image-before.txt" "$logs/image-after.txt"
-check 'image.py finds nothing in it changed' python3 -I "$payload/runtime/image.py" verify "$first"
+check 'image.py finds nothing in it changed' sudo -A python3 -I "$payload/runtime/image.py" verify "$first"
 # What is the same is one file with a name in both.
-files_of() { find "$1" -type f -printf '%P\t%i\n' | LC_ALL=C sort; }
+files_of() { sudo -A find "$1" -type f -printf '%P\t%i\n' | LC_ALL=C sort; }
 different=$(LC_ALL=C comm -3 <(files_of "$first") <(files_of "$second") | sed 's/^\t//' | cut -f 1 | sort -u | grep -vxE 'image(-inputs)?\.json') || true
 echo "different in the new one: ${different:-nothing}"
 check 'the new image has only the library anew' test "$different" = "libexec/darling/$library"
@@ -155,5 +157,5 @@ prefix_shutdown "$DPREFIX" > /dev/null 2>&1 || true
 
 echo '== 6. what was there before'
 check 'the first image is in use again' restore
-listing "$first" > "$logs/image-end.txt"
+image_listing "$first" > "$logs/image-end.txt"
 check 'and has not changed' same "$logs/image-before.txt" "$logs/image-end.txt"

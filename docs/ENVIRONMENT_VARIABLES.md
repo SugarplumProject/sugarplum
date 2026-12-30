@@ -23,6 +23,12 @@ Set a variable in the environment of the process that reads it:
 | --- | --- |
 | `SUGARPLUM_LOG` | Log filter for the compositor, the Mach relay and the readback library, in `tracing` directive syntax. Default `info`. Darling uses its own `STUB_VERBOSE`. `RUST_LOG` is not read. |
 
+## Setup (`sugarplum setup`)
+
+| Variable | Values and default |
+| --- | --- |
+| `SUGARPLUM_SETUP_DSMOS_KEY` | The 64-character key for macOS's encrypted apps, for a setup that nobody can answer. `--dsmos-key-file` comes before it, and without either `sugarplum setup` asks. It is only read if no right key is installed, and is passed to no other program. It is a secret: never log or commit it. |
+
 ## Compositor (`sugarplum-windowserver`)
 
 | Variable | Values and default |
@@ -178,9 +184,7 @@ Used by [`harness/macos-probe/`](../harness/macos-probe/README.md) inside the Bi
 | --- | --- |
 | `SUGARPLUM_BUILD_PROBE_DIR` | Output directory of [`harness/macos-probe/build.sh`](../harness/macos-probe/build.sh), also read by `deploy.sh`. Default `dist/macos-probe/`. |
 | `SUGARPLUM_BUILD_GENERATOR_HASH` | Read by the build script of the Rust crates that have generated code (`rust/crates/skylight-protocol/build.rs`), which generates it again when the value changes: a hash of the generator, its settings, the build script, the crates' manifests and the message definitions with their table, from `rust/scripts/generator-hash.sh`. The generator crate is compiled again too. The development shell of `rust/`, its `Justfile` and `rust/scripts/build-windowserver.sh` set it, so don't set it yourself. Unset, a build works, but misses a changed file that has an old mtime. |
-| `SUGARPLUM_HARNESS_INSTALLER` | Big Sur 20G1443 installer for [`ota-source.sh`](../harness/tools/ota-source.sh): `InstallAssistant.pkg`, a createinstallmedia `.iso`/`.dmg`, a `SharedSupport.dmg`, an `Install macOS*.app` folder or the OTA zip. Default `InstallAssistant.pkg` in the repository root. Read by [`extract-finder-icons.sh`](../harness/tools/extract-finder-icons.sh), [`extract-bootstrap-media.sh`](../harness/tools/extract-bootstrap-media.sh) and `vm-bootstrap.sh` (`--installer` overrides it). |
-| `SUGARPLUM_HARNESS_OTA_ZIP` | An already open OTA zip. `ota-source.sh` uses it without mounting anything; `extract-bootstrap-media.sh` sets it so its children share one mount. |
-| `SUGARPLUM_HARNESS_TMPDIR` | Directory (default `media/`) where `ota-source.sh` unpacks `SharedSupport.dmg` from a pkg. Needs about 13 GB free. |
+| `SUGARPLUM_HARNESS_INSTALLER` | Big Sur 20G1443 installer for [`media.sh`](../harness/tools/media.sh), so for `just extract-media` and `just vm-bootstrap`: `InstallAssistant.pkg`, `SharedSupport.dmg`, or a USB stick or image made by createinstallmedia. Default `InstallAssistant.pkg` in the repository root. An installer that is named on the command line (`--installer` of `vm-bootstrap`) overrides it. |
 
 [`cross-build-darling.sh`](../scripts/cross-build-darling.sh) passes `SUGARPLUM_CROSS_BUILD_JOBS`, `SUGARPLUM_CROSS_BUILD_URL`, `SUGARPLUM_CROSS_BUILD_COMMIT`, `SUGARPLUM_CROSS_BUILD_MODE`, `SUGARPLUM_CROSS_BUILD_TARGETS`, `SUGARPLUM_CROSS_BUILD_PREFIX` and `SUGARPLUM_CROSS_BUILD_BASE_IMAGE_DIGEST` into its container. Use its command-line options instead of setting these on the Mac.
 

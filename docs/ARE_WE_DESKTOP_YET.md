@@ -4,7 +4,7 @@
 
 **But** on our Linux development VM, you can log in to Finder and the Dock, launch Calculator and switch between apps.
 
-_Last updated: December 28, 2026._
+_Last updated: December 30, 2026._
 
 ## What is this?
 
@@ -18,13 +18,14 @@ Sugarplum is an attempt to run the macOS UI on Linux using [Darling](https://www
 | --- | --- |
 | Can it run Mac apps? | **Yes**, a few, on our development VM. |
 | Can it run a whole desktop session? | **A basic session on the VM.** Finder and the Dock start together at login. |
-| Can you try it? | **No.** There is no installer. |
+| Can you try it? | **Not yet.** There is an installer, but no download. |
 | Can you use it every day? | **No.** |
 
 ## What works today
 
-All of this has been checked on one virtual machine running Debian 13.
+All of this has been checked on virtual machines running Debian 13.
 
+- **Installing it** takes a package and one command, `sugarplum setup`. It asks for your macOS Big Sur installer and your decryption key, and a few minutes later Sugarplum is on the login screen. We checked it on a freshly installed Debian. The same command repairs damaged files, and others update it, go back to the version before and remove it. Your own files stay.
 - **Calculator** opens and does sums.
 - **TextEdit** opens, accepts typing, resizes and closes. Closing an edited document asks whether to keep it, and “Delete” discards it. You can save a file, open it again from the open panel, and save your changes.
 - **Finder** opens a folder, shows what's in it, and lets you select and move around.
@@ -39,7 +40,8 @@ All of this has been checked on one virtual machine running Debian 13.
 
 - **Desktop polish.** Finder shows an iCloud warning at login, and so does the first save or open panel in each app. The open panel can’t preview files.
 - **Older versions of a document.** They are kept only while the document is open. TextEdit warns you when you close it.
-- **Installing it.** Setting it up takes developer work.
+- **Getting it.** The package isn't published, so for now you have to build it yourself, on a Mac.
+- **Other login screens.** We only checked SDDM, not those of GNOME and others ([#266](https://github.com/SugarplumProject/sugarplum/issues/266)).
 - **Real computers.** The desktop hasn't been tested outside the virtual machine.
 - **Display settings.** You can't yet choose a scale in the Displays pane, and the full-screen session only uses whole-number scales, not 1.5×.
 - **Scrolling settings.** The direction is always the Mac's “natural” one, and you can't change it yet. After a flick on a touchpad, the page doesn't keep gliding as it does on a Mac.
@@ -59,4 +61,4 @@ There are no dates. The [roadmap](../ROADMAP.md) lists what each stage requires.
 
 ## Will I need a Mac?
 
-Sugarplum won't ship Apple's files. The plan is for you to [supply your own copy of macOS](https://github.com/SugarplumProject/sugarplum/issues/17), and the installer will take what it needs from it.
+No, but you need a macOS Big Sur 11.7.11 installer. Sugarplum doesn't ship Apple's files. The setup [takes what it needs](https://github.com/SugarplumProject/sugarplum/issues/17) from the installer that you give it: `InstallAssistant.pkg`, or a USB stick or disk image made with it.

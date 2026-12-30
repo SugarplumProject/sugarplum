@@ -4,13 +4,10 @@
 # VM_MANIFEST. A failed build or copy, or a missing file, ends the script. Between the builds and the copying it takes the VM's
 # lock (vm-lock.sh). When everything is current it costs a few seconds: local hashing and two ssh calls.
 #
-# 1. Builds. vm_build_table is the only list of builds. A build is current when its record in target/vm-builds/NAME has the
-#    signature of its sources (content, not mtime; untracked files count), its toolchain or container image, and its output.
-#    The record is written only if no source was written while the build ran; otherwise it is built again. Documentation and
-#    VM-side scripts are not sources, so changing them builds nothing. Delete target/vm-builds to build everything again.
-# 2. Files. vm_file_table is the only list of files copied to the VM. Their sha256 hashes form the manifest
-#    (stage/manifest.sha256 on the VM). The VM checks its own files against it, and only those that differ are copied, under a
-#    temporary name and then renamed.
+# 1. Builds. scripts/lib/builds.sh has the list of them, and says when one is current.
+# 2. Files. vm_file_table is the only list of files copied to the VM: those of the payload, which scripts/lib/builds.sh lists too,
+#    and those of the harness. Their sha256 hashes form the manifest (stage/manifest.sha256 on the VM). The VM checks its own files
+#    against it, and only those that differ are copied, under a temporary name and then renamed.
 # 3. Install. Before the runner, sugarplum-vm-install.sh installs what is staged in /opt/sugarplum on the VM, with the system image
 #    that it makes from it. The runner uses only that.
 # 4. Proof. vm-test.sh passes the manifest's hash to the runner, and aqua_check_binaries
@@ -24,253 +21,61 @@
 # Needs $here (harness/vm), and vm-env.sh sourced with the VM selected. Changes to the repository root.
 # shellcheck disable=SC2154,SC2034
 
-vm_override=${SUGARPLUM_HARNESS_WINDOWSERVER_BIN:-}
-if [[ -n $vm_override && $vm_override != /* ]]; then vm_override=$PWD/$vm_override; fi
+build_override=${SUGARPLUM_HARNESS_WINDOWSERVER_BIN:-}
+if [[ -n $build_override && $build_override != /* ]]; then build_override=$PWD/$build_override; fi
 root=$(cd "$here/../.." && pwd)
 cd "$root" || exit 1
 log() { printf '[%s] %s\n' "$(date +%H:%M:%S)" "$*"; }
 die() { printf '[%s] ERROR: %s\n' "$(date +%H:%M:%S)" "$*" >&2; exit 1; }
-# The definitions of the messages, which the builds of rust generate code from. Its development shell uses those that
-# rust/flake.lock pins, unless this names a folder that is not of such a shell. Only then are there files to sign: the folder and
-# the table beside it.
-vm_definitions=${SUGARPLUM_HARNESS_MIG_DEFINITIONS:-}
-case $vm_definitions in
-    "" | /nix/store/*-source/definitions) vm_definitions= ;;
-    /*) [[ -d $vm_definitions && -r $vm_definitions ]] || die "SUGARPLUM_HARNESS_MIG_DEFINITIONS: there is no readable folder $vm_definitions"
-        # A link is signed by the name it points to, not by what is in the folder.
-        vm_definitions=$(realpath "$vm_definitions") || exit 1 ;;
-    *) die "SUGARPLUM_HARNESS_MIG_DEFINITIONS has to be an absolute path, and is $vm_definitions" ;;
-esac
-[[ $vm_definitions != *[[:space:]]* ]] || die "SUGARPLUM_HARNESS_MIG_DEFINITIONS: a path with a space does not work here: $vm_definitions"
-vm_definition_sources=$vm_definitions
-if [[ -n $vm_definitions ]]; then
-    for vm_table in "${vm_definitions%/*}"/*.tsv; do
-        [[ -r $vm_table ]] || die "SUGARPLUM_HARNESS_MIG_DEFINITIONS: there is no readable .tsv file with the table beside $vm_definitions"
-        [[ $vm_table != *[[:space:]]* ]] || die "SUGARPLUM_HARNESS_MIG_DEFINITIONS: a path with a space does not work here: $vm_table"
-        vm_definition_sources+=" $vm_table"
-    done
-fi
+build_unneeded=sugarplum # only the Debian package has it
+# shellcheck source=../../scripts/lib/builds.sh
+. scripts/lib/builds.sh
 # shellcheck source=vm-trees.sh
 . "$here/vm-trees.sh"
 # shellcheck source=vm-lock.sh
 . "$here/vm-lock.sh"
 
-# The submodules that the VM's files are built from.
-vm_submodules=(rust compat)
-vm_check_submodules() {
-    local name
-    for name in "${vm_submodules[@]}"; do
-        [[ -e $name/.git ]] || die "$name is not checked out; run git submodule update --init"
-    done
-}
-vm_check_submodules
-
-# ---------------------------------------------------------------- builds
-# Darling and its dyld are built from the commits that these submodules pin, which need not be checked out.
-vm_darling_pin=$(scripts/submodule-pin.sh darling) || exit 1
-vm_dyld_pin=$(scripts/submodule-pin.sh darling-dyld) || exit 1
-# The one that just build-darling makes, for a system image.
-vm_darling=darling-${vm_darling_pin:0:12}-x86_64-debian13-opt-sugarplum-current
-vm_check_darling() {
-    [[ -s dist/$vm_darling.tar.zst && -s dist/$vm_darling.tar.zst.sha256 && -s dist/$vm_darling.manifest.txt ]] ||
-        die "Darling has not been built from the pinned fork yet (dist/$vm_darling.tar.zst, its .sha256 or its manifest is missing); run just build-darling"
-}
-
-# "name|toolchain|outputs|sources|command", from the repository root. The toolchain is `mac` (Apple's clang and
-# SDK), `none`, or container images. rust/flake.lock is a source of the builds of rust, because it pins the message definitions
-# and, for the one on macOS, rustc. A source that does not exist counts too: once it appears, the build is out of date. No
-# two builds may have an output in common, because each signs its own. The command is signed with the toolchain, so the commits
-# in the comment of dyld-cache-probe count as its sources: the pinned probe, and the Darling it is built in.
-vm_build_table() {
-    local rust='rust/crates rust/Cargo.toml rust/Cargo.lock rust/.cargo rust/rust-toolchain rust/rust-toolchain.toml'
-    rust+=" rust/scripts rust/flake.nix rust/flake.lock $vm_definition_sources"
-    local cross=sugarplum/cross-build:debian13
-    if [[ -z $vm_override ]]; then
-        echo "windowserver|sugarplum/windowserver-build:debian13|dist/windowserver/sugarplum-windowserver|$rust|scripts/in-submodule.sh rust scripts/build-windowserver.sh \"\$PWD/dist/windowserver\""
-    fi
-    cat <<EOF
-mach-o|mac|dist/mach-o/libsugarplum-layer-readback.dylib dist/mach-o/sugarplum-mach-relay|$rust|scripts/in-submodule.sh rust scripts/build-mach-o.sh "\$PWD/dist/mach-o"
-overlays|mac|dist/overlays/System dist/overlays/usr|compat/src compat/build-lib.sh compat/build-overlays.sh|compat/build-overlays.sh dist/overlays
-finder|mac|dist/overlays/finder|compat/src compat/build-lib.sh compat/shims/build-finder-compat.sh|compat/shims/build-finder-compat.sh dist/overlays
-apple-daemons|none|dist/apple-daemons|harness/tools/apple-daemons.sh harness/tools/launchservicesd-root.sh media/lsd-probe/out media/icons/out|harness/tools/apple-daemons.sh dist/apple-daemons
-apple-lsd|mac|dist/apple-lsd/lsd|compat/shims compat/build-lib.sh|compat/shims/build-apple-lsd.sh dist/apple-lsd
-apple-lsd-list|mac|dist/apple-lsd/list|compat/shims compat/build-lib.sh|compat/shims/build-apple-lsd-list.sh dist/apple-lsd
-apple-db|mac|dist/apple-lsd/db|compat/shims compat/build-lib.sh|compat/shims/build-apple-db.sh dist/apple-lsd
-apple-filecoordination|mac|dist/apple-lsd/filecoordination|compat/shims compat/build-lib.sh|compat/shims/build-apple-filecoordination.sh dist/apple-lsd
-apple-icons|mac|dist/apple-lsd/icons|compat/shims compat/build-lib.sh|compat/shims/build-apple-icons.sh dist/apple-lsd
-probes|mac|dist/probes/memory-entry-probe dist/probes/skylight-client-probe dist/probes/freadlink-probe dist/probes/finder-services-probe dist/probes/window-buffer-probe|harness/probes|harness/probes/build.sh dist/probes
-dyld-cache-probe|$cross|dist/dyld-cache-probe dist/libdyld-cache-probe.dylib|scripts/build-dyld-probe.sh scripts/container/build-dyld-probe-inner.sh|scripts/build-dyld-probe.sh --force # $vm_dyld_pin in $vm_darling_pin
-EOF
-    if [[ ${SUGARPLUM_HARNESS_SKYLIGHT_TRACE:-} == 1 ]]; then
-        echo 'trace|mac|dist/macos-probe/libsugarplum-trace.dylib|harness/macos-probe|harness/macos-probe/build.sh'
-    fi
-}
-vm_build_names() { vm_build_table | cut -d'|' -f1; }
-# Sets name, tools, outputs, sources and command, which the caller declares, to NAME's row.
-vm_build_row() {
-    local row
-    row=$(vm_build_table | grep "^$1|") || die "no build named $1"
-    IFS='|' read -r name tools outputs sources command <<< "$row"
-}
-
-vm_sha() { shasum -a 256 | cut -d' ' -f1; }
-# Two signatures of the given paths, of their content and of each file's last write. One line per group separated by `--`.
-vm_sig() { python3 -I "$root/harness/tools/tree-sig.py" --paths "$root" "$@"; }
-
-vm_clt=/Library/Developer/CommandLineTools
-vm_mac_toolchain=$({ clang --version; $vm_clt/usr/bin/clang --version; cat $vm_clt/SDKs/MacOSX.sdk/SDKSettings.json; } 2>&1 | vm_sha)
-vm_toolchain() { # TOOLCHAIN COMMAND
-    # shellcheck disable=SC2086 # $1 can be a list of images
-    {
-        echo "$2"
-        case $1 in
-            none) ;;
-            mac) echo "$vm_mac_toolchain" ;;
-            # The layers, not the image id: `docker build` gives an unchanged image a new id.
-            *) docker image inspect -f '{{.RootFS.Layers}}' $1 ;;
-        esac
-    } 2>&1 | vm_sha
-}
-
-# What the record of NAME would say now: one line each for its sources, toolchain and output.
-vm_build_record() {
-    local name tools outputs sources command record
-    vm_build_row "$1"
-    # shellcheck disable=SC2086 # lists of paths without spaces
-    record="$(vm_sig $sources -- $outputs | cut -d' ' -f1 | paste -d' ' <(printf 'sources\noutput\n') -)
-toolchain $(vm_toolchain "$tools" "$command")"
-    [[ $(grep -Ec ' [0-9a-f]{64}$' <<< "$record") -eq 3 ]] || die "could not compute the signature of $name"
-    printf '%s\n' "$record"
-}
-
-# Why NAME must be built, or nothing when it is current.
-vm_build_state() {
-    local now line
-    if [[ ! -s target/vm-builds/$1 ]]; then echo 'no record of its build'; return 0; fi
-    now=$(vm_build_record "$1") || exit 1
-    while IFS= read -r line; do
-        if ! grep -qxF "$line" "target/vm-builds/$1"; then echo "its ${line%% *} changed"; return 0; fi
-    done <<< "$now"
-}
-
-vm_build() { # NAME
-    local name tools outputs sources command before after path record
-    vm_build_row "$1"
-    mkdir -p target/vm-builds
-    rm -f "target/vm-builds/$name"
-    # shellcheck disable=SC2086
-    before=$(vm_sig $sources) || die "could not read the sources of $name"
-    bash -c "$command" < /dev/null 9>&- || die "the build of $name failed: $command"
-    for path in $outputs; do
-        [[ -s $path ]] || die "the build of $name wrote no $path"
-    done
-    record=$(vm_build_record "$name") || exit 1
-    # Last, so that it also covers the record.
-    # shellcheck disable=SC2086
-    after=$(vm_sig $sources) || die "could not read the sources of $name"
-    if [[ $before != "$after" ]]; then
-        log "the sources of $name were written to while it was built"
-        return 0
-    fi
-    printf '%s\n' "$record" > "target/vm-builds/$name.new"
-    mv -f "target/vm-builds/$name.new" "target/vm-builds/$name"
-}
-
-# Build what is not current, until a pass over all builds finds nothing to do.
-vm_build_all() {
-    local pass name reason built
-    vm_check_darling
-    for pass in 1 2 3 4; do
-        built=0
-        for name in $(vm_build_names); do
-            reason=$(vm_build_state "$name") || exit 1
-            [[ -n $reason ]] || continue
-            log "building $name: $reason"
-            vm_build "$name"
-            built=1
-        done
-        if ((!built)); then return 0; fi
-    done
-    die 'the sources keep changing while they are built; run it again once they are at rest'
-}
+# Prints whether Apple's files are extracted, and fails if they are not.
+media_state() { "$root/harness/tools/media.sh" check; }
 
 # ---------------------------------------------------------------- files
 # "source|destination|mode" for every file, from the repository root to the VM's home directory.
 vm_file_table() {
-    local stage=sugarplum-work/stage payload=sugarplum-work/stage/payload o=dist/overlays f dest
+    local stage=sugarplum-work/stage payload=sugarplum-work/stage/payload o=dist/overlays f place mode rows
     for f in harness/tests/sugarplum-vm-*.sh harness/tests/sugarplum-vm-*.py; do echo "$f|$stage/${f##*/}|700"; done
     for f in harness/tests/sugarplum-vm-*.gdb config/cache-allowlists/{systemuiserver,controlcenter}-images.txt; do
         echo "$f|$stage/${f##*/}|644"
     done
-    # The payload, laid out as runtime/paths.sh describes it. It has no file of Apple's.
-    for f in runtime/*.sh runtime/*.py runtime/session/*.sh; do echo "$f|$payload/$f|755"; done
-    for f in runtime/image/*.sh runtime/image.manifest runtime/session/sddm/{sugarplum.desktop,sugarplum-sddm.conf}; do echo "$f|$payload/$f|644"; done
-    for f in calculator-boundary-selection finder-images dock-images; do
-        echo "config/cache-allowlists/$f.txt|$payload/images/$f.txt|644"
-    done
-    # What runtime/image.manifest puts in an image, and Darling, which is the most of it.
-    for f in $(find $o/System $o/usr -type f ! -name .DS_Store | LC_ALL=C sort); do
-        echo "$f|$payload/overlays/${f#"$o"/}|$(vm_file_mode "$f")"
-    done
-    echo "dist/mach-o/libsugarplum-layer-readback.dylib|$payload/overlays/usr/lib/libsugarplum-layer-readback.dylib|755"
-    echo "$o/finder/libsystem_eligibility.dylib|$payload/finder-overlay/libsystem_eligibility.dylib|755"
-    echo "dist/mach-o/sugarplum-mach-relay|$payload/bin/sugarplum-mach-relay|755"
-    for f in dist/dyld-cache-probe dist/libdyld-cache-probe.dylib; do echo "$f|$payload/darling/${f##*/}|755"; done
-    echo "dist/$vm_darling.tar.zst|$payload/darling/darling.tar.zst|644"
-    echo "dist/$vm_darling.tar.zst.sha256|$payload/darling-archive.sha256|644"
+    rows=$(payload_table) || exit 1
+    while IFS='|' read -r f place mode; do echo "$f|$payload/$place|$mode"; done <<< "$rows"
+    # Only the harness reads this one of the payload.
+    echo "dist/$darling_build.tar.zst.sha256|$payload/darling-archive.sha256|644"
     for f in $o/finder/libfinder-page-trace.dylib \
         dist/probes/{memory-entry-probe,skylight-client-probe,freadlink-probe,finder-services-probe,window-buffer-probe}; do
         echo "$f|$stage/${f##*/}|755"
     done
-    for f in dist/apple-lsd/{lsd,list,db,filecoordination,icons}/*; do
-        dest=$(vm_daemon_file_dest "${f##*/}") || exit 1
-        echo "$f|$dest|$(vm_file_mode "$f")"
+    # Test programs of ours.
+    for f in dist/apple-lsd/*/{apple-lsd-list,apple-db-query}; do
+        if [[ -e $f ]]; then echo "$f|$stage/apple-lsd/${f##*/}|$(file_mode "$f")"; fi
     done
-    for f in dist/apple-daemons/*; do echo "$f|sugarplum-work/media/daemons/${f##*/}|$(vm_file_mode "$f")"; done
+    # Apple's daemons, with their jobs and sandbox profiles, as they are in the installer.
+    for f in media/20G1443/daemons/*; do echo "$f|sugarplum-work/media/daemons/${f##*/}|$(file_mode "$f")"; done
     if [[ ${SUGARPLUM_HARNESS_SKYLIGHT_TRACE:-} == 1 ]]; then
         echo "dist/macos-probe/libsugarplum-trace.dylib|$stage/libsugarplum-trace.dylib|755"
     fi
-    echo "${vm_override:-dist/windowserver/sugarplum-windowserver}|$payload/bin/sugarplum-windowserver|755"
 }
-# Where a file of dist/apple-lsd goes. Everything that the builds in compat/shims write is ours. An earlier version of them put
-# Apple's daemons there too, which must never get into the payload. So each file is named here, and one that is not is an error.
-vm_daemon_file_dest() { # NAME
-    case $1 in
-        RunningBoard | sugarplum-runningboardd | libapple-icons-cache.dylib | \
-            libapple-lsd-shim.dylib | libapple-db-shim.dylib | libapple-dock-prefs-shim.dylib | \
-            libapple-filecoordination-shim.dylib | libapple-icons-shim.dylib) echo "sugarplum-work/stage/payload/shims/$1" ;;
-        # Test programs of ours.
-        apple-lsd-list | apple-db-query) echo "sugarplum-work/stage/apple-lsd/$1" ;;
-        *) die "dist/apple-lsd has $1, which vm_daemon_file_dest in vm-current.sh does not know" ;;
-    esac
-}
+
 # Files that were staged under these names before the payload had them. Nothing else goes by a list like this one: other working
 # trees still stage and read files of their own.
 vm_superseded_files=(sugarplum-session.sh sddm/sugarplum.desktop sddm/sugarplum-sddm.conf
     sugarplum-vm-{apps,desktop,dock-setup,icons,os-log,prefix}.sh sugarplum-vm-keyboard-layout.py)
-vm_file_mode() { if [[ -x $1 ]]; then echo 755; else echo 644; fi; }
 
-# One `NOT THE CURRENT TREE: ...` line for each thing the VM would test that is known not to come from the working tree.
-vm_not_current() {
-    local built
-    if [[ -n $vm_override ]]; then
-        echo "NOT THE CURRENT TREE: the compositor is $vm_override (SUGARPLUM_HARNESS_WINDOWSERVER_BIN), sha256 $(vm_sha < "$vm_override")"
-    fi
-    if [[ -n $vm_definitions ]]; then
-        # shellcheck disable=SC2086 # a list of paths without spaces
-        echo "NOT THE CURRENT TREE: the message definitions are $vm_definitions (SUGARPLUM_HARNESS_MIG_DEFINITIONS), signature $(vm_sig $vm_definition_sources | cut -d' ' -f1)"
-    fi
-    built=$(sed -n 's/^commit: *//p' "dist/$vm_darling.manifest.txt" | head -1)
-    if [[ $built != "$vm_darling_pin" ]]; then
-        echo "NOT THE CURRENT TREE: Darling was built from ${built:-an unknown commit}, not from the pinned $vm_darling_pin (just build-darling)"
-    fi
-}
 # The same on stderr, where it stands out.
 vm_say_not_current() {
     local line
     while IFS= read -r line; do
         if [[ -n $line ]]; then printf '\n*** %s ***\n\n' "$line" >&2; fi
-    done <<< "$(vm_not_current)"
+    done <<< "$(not_current)"
 }
 
 # Write the manifest of vm_file_table to OUT: comment lines, which sha256sum skips, then `sha256  destination` lines. The table
@@ -285,15 +90,15 @@ vm_manifest() { # OUT
     done < "$1.table"
     {
         echo "# commit $(git describe --always --dirty 2>/dev/null || echo unknown)"
-        for name in "${vm_submodules[@]}"; do
+        for name in "${build_submodules[@]}"; do
             echo "# submodule $name $(git -C "$name" rev-parse HEAD)$([[ -z $(git -C "$name" status --porcelain) ]] || echo -dirty)"
         done
-        echo "# submodule darling $vm_darling_pin"
-        echo "# submodule darling-dyld $vm_dyld_pin"
-        for name in $(vm_build_names); do
+        echo "# submodule darling $darling_pin"
+        echo "# submodule darling-dyld $dyld_pin"
+        for name in $(build_names); do
             echo "# build $name $(head -1 "target/vm-builds/$name" 2>/dev/null)"
         done
-        vm_not_current | sed 's/^/# /'
+        not_current | sed 's/^/# /'
         paste -d' ' <(shasum -a 256 -- "${srcs[@]}" | cut -c1-64) <(printf ' %s\n' "${dests[@]}")
     } > "$1"
     [[ $(grep -Ec '^[0-9a-f]{64}  [^ ]' "$1") -eq ${#srcs[@]} ]] || die 'could not hash the files to stage'
@@ -314,7 +119,7 @@ vm_files_differ() {
         rm -f "$m"
         echo checked' < "$1") || true
     [[ $out == *checked ]] || die 'could not check the files on the VM (is it running? just vm-up)'
-    askpass=$(vm_guest_askpass_content | vm_sha)
+    askpass=$(vm_guest_askpass_content | sha_of_input)
     while IFS= read -r line; do
         case $line in
             *': FAILED' | *': FAILED open or read') echo "${line%%: FAILED*}" ;;
@@ -362,7 +167,7 @@ vm_stage_files() {
     mkdir -p "${manifest%/*}"
     for pass in 1 2 3; do
         vm_manifest "$manifest"
-        VM_MANIFEST=$(vm_sha < "$manifest")
+        VM_MANIFEST=$(sha_of_input < "$manifest")
         differ=$(vm_files_differ "$manifest") || exit 1
         if [[ -z $differ ]]; then
             log "the VM has the current files (manifest ${VM_MANIFEST:0:12})"
@@ -375,12 +180,14 @@ vm_stage_files() {
 }
 
 vm_make_current() { # WHAT [CHECK]: the command that has the lock, and a function to call before anything is copied
+    local media
     vm_load
-    if [[ -n $vm_override && ! -s $vm_override ]]; then die "SUGARPLUM_HARNESS_WINDOWSERVER_BIN: there is no file $vm_override on this Mac"; fi
-    vm_build_all
+    if [[ -n $build_override && ! -s $build_override ]]; then die "SUGARPLUM_HARNESS_WINDOWSERVER_BIN: there is no file $build_override on this Mac"; fi
+    media=$(media_state) || die "$media"
+    build_all
     vm_lock "$1" || exit 1
     # The sources may have changed during the wait.
-    if ((vm_lock_waited)); then vm_build_all; fi
+    if ((vm_lock_waited)); then build_all; fi
     if (($# > 1)); then "$2"; fi
     vm_stage_files
     vm_say_not_current

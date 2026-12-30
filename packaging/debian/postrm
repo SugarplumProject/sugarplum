@@ -1,0 +1,6 @@
+#!/bin/sh
+# After the package's files are removed. The user sugarplum-setup stays, as is usual in Debian: a file that still belongs to it must not
+# end up as somebody else's.
+set -e
+
+if [ "$1" = remove ] && [ -d /run/systemd/system ]; then systemctl daemon-reload; fi
