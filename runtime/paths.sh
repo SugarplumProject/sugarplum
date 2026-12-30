@@ -9,6 +9,7 @@
 #       darling/         darling.tar.zst, which is Darling built for /opt/sugarplum/current, and dyld-cache-probe with its libdyld,
 #                        which replace Darling's in the image
 #       image-id         the ID of the image that install.sh made from all of this. It is not in a payload that is not installed
+#                              payload.previous beside it is the one before, with the same in it. Only install.sh uses it
 #   SUGARPLUM_RUNTIME_APPLE    Apple's files, from Big Sur 20G1443:
 #       dyld/            the shared cache
 #       daemons/         launchservicesd, lsd, filecoordinationd and the icon services as Apple ships them, with their jobs and
