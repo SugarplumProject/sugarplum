@@ -19,6 +19,7 @@ if [[ ! -s $payload/runtime/paths.sh ]]; then echo "Sugarplum is not installed o
 # shellcheck source=runtime/paths.sh
 source "$payload/runtime/paths.sh"
 export SUGARPLUM_RUNTIME_OS_LOG_DEBUG=${SUGARPLUM_HARNESS_OS_LOG_DEBUG:-0}
+export SUGARPLUM_RUNTIME_RELAY_DEBUG=${SUGARPLUM_HARNESS_RELAY_DEBUG:-0}
 # shellcheck source=runtime/prefix.sh
 source "$payload/runtime/prefix.sh"
 # shellcheck source=runtime/daemons.sh

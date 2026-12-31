@@ -102,7 +102,7 @@ Each login has a folder of its own, `~/.local/state/sugarplum/logs/session-<stam
 | --- | --- |
 | `session.log` | The launcher and `prepare.sh`. Look here first if a login ends at once. |
 | `wayland.log`, `windowserver.log` | The compositor. |
-| `mach-relay.log`, `relay-launchd.log` | The Mach relay. |
+| `mach-relay.log`, `relay-launchd.log` | The Mach relay. To have it log each message, create `~/.local/state/sugarplum/session/relay-debug` before you log in. This makes the apps slower. |
 | `render-server.log`, `render-server-launchd.log` | The render server. The second has QuartzCore's own messages. |
 | `Finder/`, `Dock/`, `calculator/` | One folder for each app. |
 

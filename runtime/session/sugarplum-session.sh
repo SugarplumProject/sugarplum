@@ -7,7 +7,8 @@
 # status 4, when the render server stops. This ends with the compositor's status, after the same cleanup. At a logout the compositor
 # exits first, with 0, and only then does this stop Darling with the render server.
 # paths.sh says where everything is ($state below is its SUGARPLUM_RUNTIME_STATE).
-# If the file $state/session/os-log-debug exists, the Mac apps have debug-level os_log (SUGARPLUM_RUNTIME_OS_LOG_DEBUG=1).
+# If the file $state/session/os-log-debug exists, the Mac apps have debug-level os_log (SUGARPLUM_RUNTIME_OS_LOG_DEBUG=1). With
+# $state/session/relay-debug, the Mach relay logs each message (SUGARPLUM_RUNTIME_RELAY_DEBUG=1).
 # The apps' keyboard layout is that of the file $state/session/keyboard-layout, which a test run writes and
 # removes at its end, else SUGARPLUM_RUNTIME_KEYBOARD_LAYOUT, else XKB_DEFAULT_LAYOUT with XKB_DEFAULT_VARIANT, else us.
 # The desktop clients install the Mach relay and the render server in the prefix. Both are removed again after Darling has shut down.
@@ -52,6 +53,7 @@ sock=$session/windowserver.sock
 pidfile=$session/windowserver.pid
 mkdir -p "$state/logs" "$session" || exit 1
 if [[ -e $session/os-log-debug ]]; then export SUGARPLUM_RUNTIME_OS_LOG_DEBUG=1; else unset SUGARPLUM_RUNTIME_OS_LOG_DEBUG; fi
+if [[ -e $session/relay-debug ]]; then export SUGARPLUM_RUNTIME_RELAY_DEBUG=1; else unset SUGARPLUM_RUNTIME_RELAY_DEBUG; fi
 logdir=$(mktemp -d "$state/logs/session-$(date +%Y%m%d-%H%M%S).XXXXXX") || exit 1
 log=$logdir/session.log
 slog() { printf '%s %s\n' "$(date '+%Y-%m-%d %H:%M:%S')" "$*" >> "$log"; }

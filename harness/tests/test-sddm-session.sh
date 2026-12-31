@@ -87,7 +87,7 @@ echo 'launchd says hello' > "$DPREFIX$relay_errlog"
 source "$SUGARPLUM_RUNTIME_PAYLOAD/runtime/render-server.sh"
 render_server_install "$DPREFIX" "$2" "$1/render-server.log"
 echo 'QuartzCore says hello' > "$DPREFIX$render_server_errlog"
-echo "${SUGARPLUM_RUNTIME_OS_LOG_DEBUG-unset}" > "$FAKE_OUT/oslog"
+echo "${SUGARPLUM_RUNTIME_OS_LOG_DEBUG-unset} ${SUGARPLUM_RUNTIME_RELAY_DEBUG-unset}" > "$FAKE_OUT/oslog"
 trap 'echo stopped > "$FAKE_OUT/stopped"; exit 0' TERM
 echo "$3" > "$FAKE_OUT/desktop"
 while :; do sleep .1; done
@@ -266,7 +266,7 @@ pid=$!
 for _ in $(seq 1 100); do [[ -f $tmp/out/up && -s $tmp/out/desktop && -s $tmp/out/oslog ]] && break; sleep 0.1; done
 [[ -f $tmp/out/up ]] || fail 'fake windowserver did not start'
 locked || fail 'install.sh could run during a session'
-[[ $(cat "$tmp/out/oslog") == unset ]] || fail "debug os_log switch set without the flag file: $(cat "$tmp/out/oslog")"
+[[ $(cat "$tmp/out/oslog") == "unset unset" ]] || fail "debug switches set without the flag files: $(cat "$tmp/out/oslog")"
 cmp "$tmp/out/desktop" "$state/session/windowserver.pid" || fail 'wrong desktop compositor'
 kill -TERM "$pid"
 status=0
@@ -304,23 +304,23 @@ grep -qF 'session end status=7' "$cur/session.log" || fail 'the status is not in
 [[ -f $tmp/out/stopped ]] || fail 'desktop supervisor did not stop with the session'
 echo 'compositor exit during the signal handler ok'
 
-# 2b. The os-log-debug file turns the debug os_log switch on for the desktop clients, and its absence turns it off.
+# 2b. The files os-log-debug and relay-debug turn the two debug switches on for the desktop clients, and their absence turns them off.
 for flag in on off; do
     rm -f "$tmp/out/term" "$tmp/out/up" "$tmp/out/desktop" "$tmp/out/stopped" "$tmp/out/oslog"
-    if [[ $flag == on ]]; then touch "$state/session/os-log-debug"; else rm -f "$state/session/os-log-debug"; fi
+    if [[ $flag == on ]]; then touch "$state/session/"{os-log,relay}-debug; else rm -f "$state/session/"{os-log,relay}-debug; fi
     # A value inherited from outside never counts: only the file does.
     outside=1
     if [[ $flag == on ]]; then outside=0; fi
-    env SUGARPLUM_RUNTIME_OS_LOG_DEBUG="$outside" FAKE_MODE=wait bash "$launcher" &
+    env SUGARPLUM_RUNTIME_OS_LOG_DEBUG="$outside" SUGARPLUM_RUNTIME_RELAY_DEBUG="$outside" FAKE_MODE=wait bash "$launcher" &
     pid=$!
     for _ in $(seq 1 100); do [[ -f $tmp/out/up && -s $tmp/out/oslog ]] && break; sleep 0.1; done
-    [[ $(cat "$tmp/out/oslog") == $([[ $flag == on ]] && echo 1 || echo unset) ]] || fail "os log switch $flag: got $(cat "$tmp/out/oslog")"
+    [[ $(cat "$tmp/out/oslog") == $([[ $flag == on ]] && echo 1 1 || echo unset unset) ]] || fail "debug switches $flag: got $(cat "$tmp/out/oslog")"
     kill -TERM "$pid"
     wait "$pid" || true
     pid=
 done
-rm -f "$state/session/os-log-debug"
-echo 'the switch reaches the desktop clients through its flag file ok'
+rm -f "$state/session/"{os-log,relay}-debug
+echo 'the debug switches reach the desktop clients through their flag files ok'
 
 # 2c. The desktop clients get the first entry of the first keyboard layout there is: the runner's file,
 # SUGARPLUM_RUNTIME_KEYBOARD_LAYOUT, the XKB variables, us.
@@ -659,10 +659,10 @@ finish_run() { # [RM-STATUS [WSLOG-LINE]]: the steps of finish() in a run with a
     ) | grep -avE '^(SKIP|Stock)' | xargs
 }
 got=$(finish_run)
-[[ $got == "ended state.conf kde rm -f $tmp/runner-session/keyboard-layout SDDM_SESSION_CHECK PASS" ]] || fail "finish(): $got"
+[[ $got == "ended state.conf kde $(printf "rm -f $tmp/runner-session/%s " keyboard-layout os-log-debug relay-debug)SDDM_SESSION_CHECK PASS" ]] || fail "finish(): $got"
 [[ -z $(ls "$tmp/runner-session") ]] || fail "finish() leaves $(ls "$tmp/runner-session")"
 got=$(finish_run 1)
-[[ $got == *'keyboard-layout SDDM_SESSION_CHECK PASS' ]] || fail "finish() stops when the layout file cannot be removed: $got"
+[[ $got == *'relay-debug SDDM_SESSION_CHECK PASS' ]] || fail "finish() stops when a session file cannot be removed: $got"
 # A session that ended because its render server stopped fails the run. At a logout the compositor's log ends in another way.
 got=$(finish_run 0 'INFO x: exiting reason=SIGTERM')
 [[ $got == *'SDDM_SESSION_CHECK PASS' ]] || fail "finish() after a logout: $got"
