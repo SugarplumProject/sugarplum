@@ -30,7 +30,7 @@ All of this has been checked on virtual machines running Debian 13.
 - **TextEdit** opens, accepts typing, resizes and closes. Closing an edited document asks whether to keep it, and “Delete” discards it. You can save a file, open it again from the open panel, and save your changes.
 - **Finder** opens a folder, shows what's in it, and lets you select and move around.
 - **Dock** shows up, launches Calculator, and brings it back after you switch to Finder.
-- **Menu bar** follows the app you're using, and menu commands work in Finder, TextEdit and Calculator. With a menu open, moving along the bar opens the others. Clicking through menus quickly in Finder still falls about two seconds behind.
+- **Menu bar** follows the app you're using, and menu commands work in Finder, TextEdit and Calculator. With a menu open, moving along the bar opens the others. Clicking through menus quickly in Finder still falls more than a second behind.
 - **Scrolling** works with a mouse wheel and with two fingers on a touchpad. It scrolls what is under the pointer, even in a window behind the one you're using. Turning the wheel faster scrolls further, as on a Mac. We checked it in TextEdit.
 - **High-resolution screens** can show the desktop at 2×. Windows and the menu bar keep their size while text looks sharper. In a window on a Linux desktop set to 1.5×, it also has the right size and sharp text.
 - **Eject and Time Machine** appear together in a test session. You can open and close either menu while Finder stays active. The VM shows “No Drives” and “Time Machine Not Configured”. Ejecting a disk and using Time Machine are untested.
