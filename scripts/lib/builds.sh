@@ -76,7 +76,7 @@ apple-lsd-list|mac|dist/apple-lsd/list|compat/shims compat/build-lib.sh|compat/s
 apple-db|mac|dist/apple-lsd/db|compat/shims compat/build-lib.sh|compat/shims/build-apple-db.sh dist/apple-lsd
 apple-filecoordination|mac|dist/apple-lsd/filecoordination|compat/shims compat/build-lib.sh|compat/shims/build-apple-filecoordination.sh dist/apple-lsd
 apple-icons|mac|dist/apple-lsd/icons|compat/shims compat/build-lib.sh|compat/shims/build-apple-icons.sh dist/apple-lsd
-probes|mac|dist/probes/memory-entry-probe dist/probes/freadlink-probe dist/probes/finder-services-probe|harness/probes|harness/probes/build.sh dist/probes
+probes|mac|dist/probes/memory-entry-probe dist/probes/xpc-shmem-probe dist/probes/freadlink-probe dist/probes/finder-services-probe|harness/probes|harness/probes/build.sh dist/probes
 dyld-cache-probe|$cross|dist/dyld-cache-probe dist/libdyld-cache-probe.dylib|scripts/build-dyld-probe.sh scripts/container/build-dyld-probe-inner.sh|scripts/build-dyld-probe.sh --force # $dyld_pin in $darling_pin
 EOF
     if [[ ${SUGARPLUM_HARNESS_SKYLIGHT_TRACE:-} == 1 ]]; then

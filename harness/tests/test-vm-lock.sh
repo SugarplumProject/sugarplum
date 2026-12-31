@@ -63,7 +63,7 @@ a=$T/one b=$T/two vm=$T/vm lock=$T/vm/.sugarplum-vm.lock
 mkdir -p "$a"/{harness/{vm,tests},scripts/lib,config/cache-allowlists,dist,rust,compat} "$vm" "$T/bin" "$T/vmbin"
 cp "$repo"/harness/vm/*.sh "$a/harness/vm/"
 cp "$repo"/scripts/{submodule-pin,agent-lock}.sh "$a/scripts/"
-cp "$repo/scripts/lib/builds.sh" "$a/scripts/lib/"
+cp "$repo"/scripts/lib/{builds,package}.sh "$a/scripts/lib/"
 cp "$here/sugarplum-vm-gc.sh" "$a/harness/tests/"
 printf '%s\n' SUGARPLUM_HARNESS_DEBIAN_VM_USER=tester SUGARPLUM_HARNESS_DEBIAN_VM_PASSWORD=secret SUGARPLUM_HARNESS_DEBIAN_VM_PORT=1 \
     "SUGARPLUM_HARNESS_DEBIAN_VM_DIR=$T/qemu" "DARLING_DSMOS_KEY=$(printf 'k%.0s' {1..64})" > "$a/.env"
@@ -223,6 +223,11 @@ for d in rust compat; do
 done
 for d in darling darling-dyld; do git -C "$a" update-index --add --cacheinfo "160000,$(printf '1%.0s' {1..40}),$d"; done
 echo one > "$a/version"
+# The command of the package, which deploy compares.
+for f in dist/sugarplum/sugarplum rust/crates/installer/setup/systemd/sugarplum-setup.{service,sysusers.conf}; do
+    mkdir -p "$a/${f%/*}"
+    echo "$f" > "$a/$f"
+done
 cp -R "$a" "$b"
 git -C "$b" symbolic-ref HEAD refs/heads/second
 echo two > "$b/version"
@@ -397,6 +402,8 @@ hand_and_down() {
     touch "$T/finish"
     run "$b/harness/vm/vm-deploy.sh"
     ! said out 'Log out first' || fail 'deploy takes another program for a session'
+    # It goes on to the package, which this VM does not have.
+    ((status == 1)) && said out 'Run just deploy --package' && [[ $(tree) == "$before" ]] || fail "deploy without the package: status $status"
     rm "$T/desktop-session"
     # The garbage collector and the desktop session are not runners.
     mkdir -p "$vm/runtime" "$vm/sugarplum-work/stage/payload/runtime"

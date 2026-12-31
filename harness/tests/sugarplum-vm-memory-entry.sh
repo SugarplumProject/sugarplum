@@ -5,7 +5,9 @@
 #  - while the child holds, this script writes pattern C into the host file /tmp/sugarplum/<unique>.bin
 #    (the child must see it through its Mach mapping);
 #  - after the probe exits, cmp checks that the host file holds patterns A and B at the offsets the probe printed.
-# Prints the probe's CASE lines, HOST file-has-A/B PASS|FAIL lines and a SUMMARY; exit 0 only if everything passed and
+# Then stage/xpc-shmem-probe (harness/probes/xpc_shmem_probe.c) shares memory between two processes over XPC. Its server is a launchd
+# job, whose plist is in the prefix only during the run.
+# Prints the probes' CASE lines, HOST file-has-A/B PASS|FAIL lines and a SUMMARY; exit 0 only if everything passed and
 # the mtime of the image's dyld did not change. Runs on the VM from ~/sugarplum-work/stage
 # (`just vm-test memory-entry`). Logs: ~/sugarplum-work/logs/memory-entry-<timestamp>/.
 # Environment kept minimal: no AppKit, shared cache or dyld overrides (no DYLD_*, DARLING_DYLD_CACHE_PROBE_IMAGE, crash
@@ -15,7 +17,7 @@
 # ends the run with a SUMMARY FAIL. harness.log in the run directory has the whole output and `THERMAL ... host_thermal=` lines
 # at the start and the end (the Mac's thermal state, see sugarplum-vm-thermal.sh).
 set -Eeuo pipefail
-work=$HOME/sugarplum-work; stage=$work/stage; probe=$stage/memory-entry-probe
+work=$HOME/sugarplum-work; stage=$work/stage; probe=$stage/memory-entry-probe; xpc_probe=$stage/xpc-shmem-probe
 # shellcheck source=harness/tests/sugarplum-vm-runtime.sh
 source "$stage/sugarplum-vm-runtime.sh"
 # shellcheck source=harness/tests/sugarplum-vm-thermal.sh
@@ -33,17 +35,33 @@ host_file=/tmp/sugarplum/$unique.bin
 guest_file=/Volumes/SystemRoot$host_file
 stock=$SUGARPLUM_RUNTIME_DARLING_ROOT/usr/lib/dyld; prior=$(stat -c '%y' "$stock")
 hold_ms=5000
+xpc_service=org.sugarplum.xpc-shmem-probe
+xpc_plist=$DPREFIX/System/Library/LaunchDaemons/$xpc_service.plist
 probe_pid=
 cleanup() {
   if [[ -n $probe_pid ]]; then kill "$probe_pid" 2>/dev/null || true; fi
   timeout -k 2 10 darling shutdown </dev/null >/dev/null 2>&1 || true
+  rm -f "$xpc_plist"
   if [[ -f $host_file ]]; then mv -f "$host_file" "$run/host-file.bin"; fi
 }
 trap cleanup EXIT
 logs=$run aqua_check_binaries '' "$DPREFIX" || fail "stale binaries (binaries.txt)"
-[[ -x $probe ]] || fail "missing $probe (run it through just vm-test)"
+for program in "$probe" "$xpc_probe"; do
+  [[ -x $program ]] || fail "missing $program (run it through just vm-test)"
+done
 mkdir -p /tmp/sugarplum
 chmod 1777 /tmp/sugarplum 2>/dev/null || true  # another user's directory cannot be changed, and need not be
+# launchd loads the job as Darling boots, and only if nobody else can write to the file.
+mkdir -p "${xpc_plist%/*}"
+python3 -I - "$xpc_plist" "$xpc_service" "/Volumes/SystemRoot$xpc_probe" "/Volumes/SystemRoot$run/xpc-shmem-server.log" <<'PY'
+import plistlib, sys
+target, service, program, log = sys.argv[1:]
+job = {"Label": service, "ProgramArguments": [program, "--serve", service], "MachServices": {service: True},
+       "StandardOutPath": log, "StandardErrorPath": log}
+with open(target, "wb") as f:
+    plistlib.dump(job, f)
+PY
+chmod 644 "$xpc_plist"
 # A Darling that does not boot is a failure of the run, not a probe result.
 if ! timeout -k 3 30 darling shell uname -a </dev/null >> "$run/darling-boot.log" 2>&1; then
   tail -n 10 "$run/darling-boot.log" || true
@@ -86,13 +104,18 @@ for letter in A B; do
 done | tee -a "$run/host-checks.log"
 host_fail=$(grep -c '^HOST file-has-.* FAIL' "$run/host-checks.log" || true)
 
+xpc_rc=0
+timeout -k 3 60 darling shell "/Volumes/SystemRoot$xpc_probe" --client "$xpc_service" </dev/null > "$run/xpc-shmem.log" 2>&1 || xpc_rc=$?
+cat "$run/xpc-shmem.log"
+xpc_result=$(grep '^RESULT' "$run/xpc-shmem.log" || echo 'RESULT missing')
+
 after=$(stat -c '%y' "$stock")
 dyld=unchanged; [[ $prior == "$after" ]] || dyld=CHANGED
 echo "dyld mtime before=$prior after=$after" | tee -a "$run/host-checks.log"
 case_fail=$(grep -c '^CASE .* FAIL' "$log" || true)
 result=$(grep '^RESULT' "$log" || echo 'RESULT missing')
 ok=PASS
-if [[ $probe_rc != 0 || $case_fail != 0 || $host_fail != 0 || $dyld != unchanged || $result == *missing* || $holding != 1 ]]; then ok=FAIL; fi
+if [[ $probe_rc != 0 || $xpc_rc != 0 || $xpc_result == *missing* || $case_fail != 0 || $host_fail != 0 || $dyld != unchanged || $result == *missing* || $holding != 1 ]]; then ok=FAIL; fi
 thermal_note end
-echo "SUMMARY $ok probe-rc=$probe_rc $result case-fail=$case_fail host-fail=$host_fail dyld=$dyld host_thermal=$thermal_state logs=$run"
+echo "SUMMARY $ok probe-rc=$probe_rc $result case-fail=$case_fail host-fail=$host_fail xpc-rc=$xpc_rc xpc: $xpc_result dyld=$dyld host_thermal=$thermal_state logs=$run"
 [[ $ok == PASS ]]

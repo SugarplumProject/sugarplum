@@ -9,7 +9,7 @@
 #    and those of the harness. Their sha256 hashes form the manifest (stage/manifest.sha256 on the VM). The VM checks its own files
 #    against it, and only those that differ are copied, under a temporary name and then renamed.
 # 3. Install. Before the runner, sugarplum-vm-install.sh installs what is staged in /opt/sugarplum on the VM, with the system image
-#    that it makes from it. The runner uses only that.
+#    that it makes from it. The runner uses only that. `just deploy` has `sugarplum update` install it.
 # 4. Proof. vm-test.sh passes the manifest's hash to the runner, and aqua_check_binaries
 #    (harness/tests/sugarplum-vm-binaries.sh) fails the run unless the staged and the installed files, the image and the running
 #    compositor match it.
@@ -27,7 +27,7 @@ root=$(cd "$here/../.." && pwd)
 cd "$root" || exit 1
 log() { printf '[%s] %s\n' "$(date +%H:%M:%S)" "$*"; }
 die() { printf '[%s] ERROR: %s\n' "$(date +%H:%M:%S)" "$*" >&2; exit 1; }
-build_unneeded=sugarplum # only the Debian package has it
+build_unneeded=${build_unneeded:-sugarplum} # only the Debian package has it, and just deploy compares it
 # shellcheck source=../../scripts/lib/builds.sh
 . scripts/lib/builds.sh
 # shellcheck source=vm-trees.sh
@@ -48,10 +48,9 @@ vm_file_table() {
     done
     rows=$(payload_table) || exit 1
     while IFS='|' read -r f place mode; do echo "$f|$payload/$place|$mode"; done <<< "$rows"
-    # Only the harness reads this one of the payload.
-    echo "dist/$darling_build.tar.zst.sha256|$payload/darling-archive.sha256|644"
+    echo "dist/$darling_build.tar.zst.sha256|$stage/darling-archive.sha256|644"
     for f in $o/finder/libfinder-page-trace.dylib \
-        dist/probes/{memory-entry-probe,freadlink-probe,finder-services-probe}; do
+        dist/probes/{memory-entry-probe,xpc-shmem-probe,freadlink-probe,finder-services-probe}; do
         echo "$f|$stage/${f##*/}|755"
     done
     # Test programs of ours.
@@ -96,6 +95,8 @@ vm_manifest() { # OUT
         echo "# submodule darling $darling_pin"
         echo "# submodule darling-dyld $dyld_pin"
         for name in $(build_names); do
+            # None of its files is staged. Whether this command needs it must not make another manifest.
+            if [[ $name == sugarplum ]]; then continue; fi
             echo "# build $name $(head -1 "target/vm-builds/$name" 2>/dev/null)"
         done
         not_current | sed 's/^/# /'
