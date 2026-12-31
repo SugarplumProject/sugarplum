@@ -6,7 +6,8 @@ Our changes are commits in our forks, one per fix, on the branch `sugarplum`: ou
 
 | Fork | Pinned by | Holds |
 | --- | --- | --- |
-| [`darling`](https://github.com/SugarplumProject/darling/tree/sugarplum) | `darling` here | The `mldr` fixes, and one commit that is ours only: `.gitmodules` with absolute addresses. Every submodule is at upstream's commit. |
+| [`darling`](https://github.com/SugarplumProject/darling/tree/sugarplum) | `darling` here | The `mldr` fixes, and one commit that is ours only: `.gitmodules` with absolute addresses. Every submodule except `libxpc` is at upstream's commit. |
+| [`darling-libxpc`](https://github.com/SugarplumProject/darling-libxpc/tree/sugarplum) | `src/external/libxpc` in the `darling` fork | `xpc_shmem_create` shares memory that the caller can only read, as macOS does, instead of returning NULL ([#70](https://github.com/SugarplumProject/sugarplum/issues/70)). Not offered upstream yet. |
 | [`darlingserver`](https://github.com/SugarplumProject/darlingserver/tree/sugarplum), [`darling-iokitd`](https://github.com/SugarplumProject/darling-iokitd/tree/sugarplum) | Nothing any more | One fix each, for the Darling that we pinned until December 2026. Upstream has its own now. |
 | [`darling-dyld`](https://github.com/SugarplumProject/darling-dyld/tree/cache-probe) | `darling-dyld` here | The experimental dyld and its libdyld, one commit on the branch `cache-probe`. The `darling` fork pins the stock dyld, which must stay stock. |
 

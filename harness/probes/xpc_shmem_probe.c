@@ -7,11 +7,11 @@
 // Cases:
 //   shared         the server's page shows in the client, and what either side writes later shows in the other
 //   readonly       the same for a read-only view of a writable page, shared with xpc_shmem_create_readonly. The client sees later
-//                  writes and cannot write. compat/shims/apple-lsd-shim.c shares launchservicesd's information page like this.
-// `INFO readonly-create` says whether xpc_shmem_create itself takes such a view, as macOS's does. Darling's returned NULL in
-// December 2026. Once it says `shared`, the fallback in the shim can go.
+//                  writes and cannot write.
+//   readonly-create  the same view, shared with xpc_shmem_create. launchservicesd shares its information page like this. Upstream's
+//                  Darling returned NULL for it in December 2026, and our fork of its libxpc has the fix.
 //
-// Prints `CASE <name> PASS|FAIL <detail>` lines and `RESULT pass=<n> fail=<n>`. Exit status 0 only if both cases passed.
+// Prints `CASE <name> PASS|FAIL <detail>` lines and `RESULT pass=<n> fail=<n>`. Exit status 0 only if all cases passed.
 #include <dispatch/dispatch.h>
 #include <mach/mach.h>
 #include <mach/mach_vm.h>
@@ -152,8 +152,7 @@ static int run_client(xpc_connection_t server) {
     xpc_connection_resume(server);
     run_case(server, "shared");
     run_case(server, "readonly");
-    const char *why = NULL;
-    printf("INFO readonly-create %s\n", map_page(server, "readonly-create", &why) ? "shared" : why);
+    run_case(server, "readonly-create");
     printf("RESULT pass=%d fail=%d\n", passed, failed);
     return failed == 0 ? 0 : 1;
 }
