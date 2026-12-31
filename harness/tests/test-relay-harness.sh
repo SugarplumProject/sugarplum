@@ -116,6 +116,12 @@ status=
 [[ ! -e $tmp/prefix-3/$relay_plist ]] || fail 'the plist is still in the prefix after a failed run'
 relay_install "$tmp/prefix-keep" "$tmp/s.sock" "$tmp/l.log"
 [[ -s $tmp/prefix-keep/$relay_plist ]] || fail 'relay_install wrote no plist'
+relay_filter() { # DEBUG: the log filter of a job installed with that switch
+    SUGARPLUM_RUNTIME_RELAY_DEBUG=$1 relay_install "$tmp/prefix-filter" "$tmp/s.sock" "$tmp/l.log"
+    python3 -I -c 'import plistlib, sys; print(plistlib.load(open(sys.argv[1], "rb"))["EnvironmentVariables"]["SUGARPLUM_LOG"])' "$tmp/prefix-filter/$relay_plist"
+}
+[[ $(relay_filter '') == info && $(relay_filter 0) == info ]] || fail 'the relay logs each message without being asked to'
+[[ $(relay_filter 1) == info,sugarplum_mach_relay=debug ]] || fail 'the debug switch does not reach the relay'
 relay_program() { # PREFIX: the job's program and arguments
     python3 -I -c 'import plistlib, sys; print(*plistlib.load(open(sys.argv[1], "rb"))["ProgramArguments"])' "$1/$relay_plist"
 }

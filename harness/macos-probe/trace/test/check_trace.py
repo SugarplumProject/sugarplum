@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Checks the JSONL written by the test tracer runs of harness/macos-probe/test.sh.
 
-Usage: check_trace.py --full DIR --cap DIR --filter DIR --unlimited DIR --sudden DIR
+Usage: check_trace.py --full DIR --cap DIR --filter DIR --unlimited DIR --batch DIR --fork DIR --sudden DIR
 Each DIR holds the test_main-<pid>.jsonl of one run (see test.sh for the tracer settings).
 Exits 1 and prints every mismatch when a check fails.
 """
@@ -182,6 +182,30 @@ def check_unlimited(records):
     check(len(fns["fk_count"]) == 25 and len(fns["fk_thr"]) == 200 and "_trace_capped" not in fns, "MAX_CALLS=0")
 
 
+def check_batch(records, unbatched):
+    """Written in batches, a trace has the same records, and the counts, which are made at exit, are the last."""
+    def number(trace):
+        return {fn: len(r) for fn, r in by_fn(trace).items()}
+
+    check(number(records) == number(unbatched), "batch: %s records, not %s" % (number(records), number(unbatched)))
+    check(records[0]["fn"] == "_trace_loaded" and records[-1]["fn"] == "_trace_counts", "batch: first and last record")
+    check(counts_of(records) == counts_of(unbatched), "batch: counts %s" % counts_of(records))
+
+
+def check_fork(directory):
+    """Each forked child has a whole trace of its own, with none of the parent's lines."""
+    files = glob.glob(directory + "/test_main-*.jsonl")
+    check(len(files) == 101, "fork: expected the traces of a parent and 100 children, got %d" % len(files))
+    children = 0
+    for name in files:
+        records = [json.loads(line) for line in open(name)]
+        check(len({r["pid"] for r in records}) == 1, "fork: %s has lines of another process" % name)
+        if any(r["fn"] == "fk_six" for r in records):
+            children += 1
+            check(records[-1]["fn"] == "_trace_counts", "fork: %s lacks the counts" % name)
+    check(children == 100, "fork: %d children logged their call" % children)
+
+
 def check_sudden(records):
     counts = [r for r in records if r["fn"] == "_trace_counts"]
     check(len(counts) == 1, "sudden: one periodic _trace_counts record (no atexit after _exit), got %d" % len(counts))
@@ -195,13 +219,16 @@ def check_sudden(records):
 
 def main():
     ap = argparse.ArgumentParser()
-    for name in ("full", "cap", "filter", "unlimited", "sudden"):
+    for name in ("full", "cap", "filter", "unlimited", "batch", "fork", "sudden"):
         ap.add_argument("--" + name, required=True)
     args = ap.parse_args()
     check_full(load(args.full))
     check_cap(load(args.cap))
     check_filter(load(args.filter))
-    check_unlimited(load(args.unlimited))
+    unlimited = load(args.unlimited)
+    check_unlimited(unlimited)
+    check_batch(load(args.batch), unlimited)
+    check_fork(args.fork)
     check_sudden(load(args.sudden))
     if failures:
         print("%d check(s) failed" % len(failures), file=sys.stderr)

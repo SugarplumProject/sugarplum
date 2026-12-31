@@ -46,9 +46,9 @@ prepare_in_prefix() {
     mkdir -p "$prefix/private/tmp"
     chmod 1777 "$prefix/private/tmp"
     # A log of an earlier run would be taken for one of this run.
-    rm -f "$prefix/var/log"/{apple-{launchservicesd,filecoordination,db,runningboardd},iconservices{d,agent}}.stderr
+    rm -f "$prefix/var/log"/{apple-{launchservicesd,filecoordination,db,fontd,fontworker,runningboardd},iconservices{d,agent}}.stderr
     # +[_LSDefaults userContainerURL] checks the first of these before calling _dirhelper.
-    mkdir -p "$prefix/var"/{log,db/{aqua-lsd,aqua-icon-cache,sugarplum}}
+    mkdir -p "$prefix/var"/{log,db/{aqua-lsd,aqua-icon-cache,sugarplum/fonts}}
     # Darwin's vault creation operation returns ENOTSUP on this prefix, so this is an ordinary directory that only the user can enter.
     (umask 077; mkdir -p "$vault")
     discard_old_database "$vault" "$image/usr/local/libexec/libapple-db-shim.dylib" "$image/System/Library/CoreServices/CoreTypes.bundle/Contents/Info.plist"
@@ -58,8 +58,8 @@ prepare_in_prefix() {
         if [[ -n $launchservicesd_extra_images ]]; then printf 'extra_images=%q\n' "$launchservicesd_extra_images"; fi
         if [[ $icon_services_debug == 1 ]]; then echo 'icon_services_debug=1'; fi
     } > "$prefix/var/db/sugarplum/daemons.env"
-    # The icon services' agent and our runningboardd run as the user. launchd starts no job of a user whom the prefix does not know, and
-    # it knows only the one who made it.
+    # The icon services' agent, the font daemons and our runningboardd run as the user. launchd starts no job of a user whom
+    # the prefix does not know, and it knows only the one who made it.
     mkdir -p "$prefix/System/Library/LaunchDaemons"
     python3 -I - "$image/usr/share/sugarplum/user-jobs" "$prefix/System/Library/LaunchDaemons" "$(id -un)" <<'PY'
 import os, plistlib, sys

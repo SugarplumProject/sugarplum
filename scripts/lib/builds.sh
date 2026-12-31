@@ -76,6 +76,7 @@ apple-lsd-list|mac|dist/apple-lsd/list|compat/shims compat/build-lib.sh|compat/s
 apple-db|mac|dist/apple-lsd/db|compat/shims compat/build-lib.sh|compat/shims/build-apple-db.sh dist/apple-lsd
 apple-filecoordination|mac|dist/apple-lsd/filecoordination|compat/shims compat/build-lib.sh|compat/shims/build-apple-filecoordination.sh dist/apple-lsd
 apple-icons|mac|dist/apple-lsd/icons|compat/shims compat/build-lib.sh|compat/shims/build-apple-icons.sh dist/apple-lsd
+apple-fonts|mac|dist/apple-lsd/fonts|compat/shims compat/build-lib.sh|compat/shims/build-apple-fonts.sh dist/apple-lsd
 probes|mac|dist/probes/memory-entry-probe dist/probes/xpc-shmem-probe dist/probes/freadlink-probe dist/probes/finder-services-probe|harness/probes|harness/probes/build.sh dist/probes
 dyld-cache-probe|$cross|dist/dyld-cache-probe dist/libdyld-cache-probe.dylib|scripts/build-dyld-probe.sh scripts/container/build-dyld-probe-inner.sh|scripts/build-dyld-probe.sh --force # $dyld_pin in $darling_pin
 EOF
@@ -191,7 +192,7 @@ payload_table() {
     for f in sugarplum-mach-relay sugarplum-render-server; do echo "dist/mach-o/$f|bin/$f|755"; done
     for f in dist/dyld-cache-probe dist/libdyld-cache-probe.dylib; do echo "$f|darling/${f##*/}|755"; done
     echo "dist/$darling_build.tar.zst|darling/darling.tar.zst|644"
-    for f in dist/apple-lsd/{lsd,list,db,filecoordination,icons}/*; do
+    for f in dist/apple-lsd/{lsd,list,db,filecoordination,icons,fonts}/*; do
         place=$(shim_place "${f##*/}") || exit 1
         if [[ -n $place ]]; then echo "$f|$place|$(file_mode "$f")"; fi
     done
@@ -204,7 +205,7 @@ shim_place() { # NAME
     case $1 in
         RunningBoard | sugarplum-runningboardd | libapple-icons-cache.dylib | \
             libapple-lsd-shim.dylib | libapple-db-shim.dylib | libapple-dock-prefs-shim.dylib | \
-            libapple-filecoordination-shim.dylib | libapple-icons-shim.dylib) echo "shims/$1" ;;
+            libapple-filecoordination-shim.dylib | libapple-icons-shim.dylib | libapple-fonts-shim.dylib) echo "shims/$1" ;;
         apple-lsd-list | apple-db-query) ;;
         *) die "dist/apple-lsd has $1, which shim_place in scripts/lib/builds.sh does not know" ;;
     esac

@@ -19,7 +19,7 @@ trace_setup() {
     trace_inserts=:/usr/lib/libsugarplum-trace.dylib
     mkdir -p "$dir"
     trace_env=("SUGARPLUM_HARNESS_TRACE_DIR=/Volumes/SystemRoot$dir")
-    for var in BACKTRACE FILTER SKIP MAX_CALLS; do
+    for var in BACKTRACE FILTER SKIP MAX_CALLS BATCH; do
         var=SUGARPLUM_HARNESS_TRACE_$var
         [[ -z ${!var:-} ]] || trace_env+=("$var=${!var}")
     done

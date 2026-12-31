@@ -83,7 +83,7 @@ job_value() { # LABEL KEY: a value of an installed job, or none
     python3 -I -c 'import plistlib, sys; print(plistlib.load(open(sys.argv[1], "rb")).get(sys.argv[2], "none"))' "$prefix/$jobs/$1.plist" "$2"
 }
 new_prefix desktop
-touch "$prefix/var/log"/{apple-{launchservicesd,filecoordination,db,runningboardd},iconservices{d,agent},other}.stderr
+touch "$prefix/var/log"/{apple-{launchservicesd,filecoordination,db,fontd,fontworker,runningboardd},iconservices{d,agent},other}.stderr
 prepared > "$tmp/out" 2>&1 || fail "the prefix is not prepared: $(cat "$tmp/out")"
 # Whose the jobs are: the user's who made the prefix, which has no other.
 for label in com.apple.runningboard com.apple.iconservices.iconservicesagent; do
@@ -91,7 +91,7 @@ for label in com.apple.runningboard com.apple.iconservices.iconservicesagent; do
         $(stat -c %a "$prefix/$jobs/$label.plist") == 644 ]] || fail "the job $label"
 done
 [[ $(ls "$prefix/var/log") == other.stderr ]] || fail "the logs of an earlier run are still there: $(ls "$prefix/var/log")"
-[[ -d $prefix/var/db/aqua-lsd && -d $prefix/var/db/aqua-icon-cache ]] || fail 'the folders of the databases'
+[[ -d $prefix/var/db/aqua-lsd && -d $prefix/var/db/aqua-icon-cache && -d $prefix/var/db/sugarplum/fonts ]] || fail 'the folders of the databases'
 # The image has /private/tmp as a folder that only root writes in, so the prefix's own is what lets the apps write there.
 [[ $(stat -c %a "$prefix/private/tmp") == 1777 ]] || fail "the mode of the apps' /tmp: $(stat -c %a "$prefix/private/tmp")"
 chmod 755 "$prefix/private/tmp"

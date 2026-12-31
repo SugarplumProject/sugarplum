@@ -65,8 +65,8 @@ listing() { (cd "$prefix" && find . -exec stat -c '%N %a %s' {} +) | LC_ALL=C so
 umask 077 # as in the launcher
 prepare
 ((status == 0)) && grep -qE '^prepare: ready after [0-9]+ s$' "$tmp/out" || fail "the first login: status $status"
-mapfile -t own < <(cd "$prefix/$jobs" && ls)
-[[ ${own[*]} == 'com.apple.iconservices.iconservicesagent.plist com.apple.runningboard.plist' && -s $prefix/.sugarplum-image-prefix && -e $user/new-prefix ]] || fail "the first login: ${own[*]}"
+mapfile -t own < <(cd "$prefix/$jobs" && LC_ALL=C ls)
+[[ ${own[*]} == 'com.apple.FontWorker.plist com.apple.fontd.useragent.plist com.apple.iconservices.iconservicesagent.plist com.apple.runningboard.plist' && -s $prefix/.sugarplum-image-prefix && -e $user/new-prefix ]] || fail "the first login: ${own[*]}"
 [[ $(stat -c %a "$prefix") == 700 && $(stat -c %a "$prefix/$jobs/com.apple.runningboard.plist") == 644 && $(stat -c %a "$prefix/$jobs") == 755 ]] ||
     fail "the modes in the prefix: $(stat -c '%a %n' "$prefix" "$prefix/$jobs/com.apple.runningboard.plist" "$prefix/$jobs")"
 [[ -z $(beside) ]] || fail "the first login left $(beside)"

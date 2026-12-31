@@ -178,10 +178,10 @@ cleanup() {
     cp -f "$DPREFIX$relay_errlog" "$logs/relay-launchd.log" 2>/dev/null || true
     cp -f "$DPREFIX$render_server_errlog" "$logs/render-server-launchd.log" 2>/dev/null || true
     if [[ $mode == textedit-windows ]]; then cp "$DPREFIX/var/log/apple-db.stderr" "$logs/apple-db.stderr" || rc=1; fi
-    # launchd makes it when an app first needs the daemon.
-    if [[ -f $DPREFIX/var/log/apple-filecoordination.stderr ]]; then
-        cp "$DPREFIX/var/log/apple-filecoordination.stderr" "$logs/" || rc=1
-    fi
+    # launchd makes each when an app first needs the daemon.
+    for file in "$DPREFIX/var/log"/apple-{filecoordination,fontd,fontworker}.stderr; do
+        if [[ -f $file ]]; then cp "$file" "$logs/" || rc=1; fi
+    done
     # The jobs' plists do not stay in the prefix: their socket is gone with this run.
     relay_remove "$DPREFIX"
     render_server_remove "$DPREFIX"

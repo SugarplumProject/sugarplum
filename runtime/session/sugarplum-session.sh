@@ -7,7 +7,9 @@
 # status 4, when the render server stops. This ends with the compositor's status, after the same cleanup. At a logout the compositor
 # exits first, with 0, and only then does this stop Darling with the render server.
 # paths.sh says where everything is ($state below is its SUGARPLUM_RUNTIME_STATE).
-# If the file $state/session/os-log-debug exists, the Mac apps have debug-level os_log (SUGARPLUM_RUNTIME_OS_LOG_DEBUG=1).
+# If the file $state/session/os-log-debug exists, the Mac apps have debug-level os_log (SUGARPLUM_RUNTIME_OS_LOG_DEBUG=1). With
+# $state/session/relay-debug, the Mach relay logs each message (SUGARPLUM_RUNTIME_RELAY_DEBUG=1), and with
+# $state/session/server-debug the compositor does. Both make every message slower.
 # The apps' keyboard layout is that of the file $state/session/keyboard-layout, which a test run writes and
 # removes at its end, else SUGARPLUM_RUNTIME_KEYBOARD_LAYOUT, else XKB_DEFAULT_LAYOUT with XKB_DEFAULT_VARIANT, else us.
 # The desktop clients install the Mach relay and the render server in the prefix. Both are removed again after Darling has shut down.
@@ -52,6 +54,9 @@ sock=$session/windowserver.sock
 pidfile=$session/windowserver.pid
 mkdir -p "$state/logs" "$session" || exit 1
 if [[ -e $session/os-log-debug ]]; then export SUGARPLUM_RUNTIME_OS_LOG_DEBUG=1; else unset SUGARPLUM_RUNTIME_OS_LOG_DEBUG; fi
+if [[ -e $session/relay-debug ]]; then export SUGARPLUM_RUNTIME_RELAY_DEBUG=1; else unset SUGARPLUM_RUNTIME_RELAY_DEBUG; fi
+server_log=info
+if [[ -e $session/server-debug ]]; then server_log=info,sugarplum_windowserver=debug,sugarplum_windowserver_base=debug; fi
 logdir=$(mktemp -d "$state/logs/session-$(date +%Y%m%d-%H%M%S).XXXXXX") || exit 1
 log=$logdir/session.log
 slog() { printf '%s %s\n' "$(date '+%Y-%m-%d %H:%M:%S')" "$*" >> "$log"; }
@@ -155,9 +160,9 @@ if ! render_server=$(source "$runtime/render-server.sh" && render_server_program
     exit 1
 fi
 cmd=("$bin" --backend drm --socket "$sock" --width 1280 --height 800 --screenshot-dir "$logdir" --render-server "$render_server")
-slog "command: env -u DISPLAY -u WAYLAND_DISPLAY LIBSEAT_BACKEND=logind SUGARPLUM_WINDOWSERVER_LOG_FILE=$logdir/windowserver.log SUGARPLUM_LOG=info,sugarplum_windowserver=debug,sugarplum_windowserver_base=debug ${cmd[*]}"
+slog "command: env -u DISPLAY -u WAYLAND_DISPLAY LIBSEAT_BACKEND=logind SUGARPLUM_WINDOWSERVER_LOG_FILE=$logdir/windowserver.log SUGARPLUM_LOG=$server_log ${cmd[*]}"
 env -u DISPLAY -u WAYLAND_DISPLAY LIBSEAT_BACKEND=logind \
-    SUGARPLUM_WINDOWSERVER_LOG_FILE="$logdir/windowserver.log" SUGARPLUM_LOG=info,sugarplum_windowserver=debug,sugarplum_windowserver_base=debug \
+    SUGARPLUM_WINDOWSERVER_LOG_FILE="$logdir/windowserver.log" SUGARPLUM_LOG=$server_log \
     "${cmd[@]}" > "$logdir/wayland.log" 2>&1 8<&- &
 ws_pid=$!
 if [[ -n $stopped ]]; then kill -TERM "$ws_pid" 2>/dev/null || true; fi

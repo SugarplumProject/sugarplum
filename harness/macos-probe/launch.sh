@@ -6,9 +6,9 @@
 # so sudo reads the password from SUGARPLUM_HARNESS_SUDO_PASSWORD when set (else it prompts).
 #
 #   launch.sh [--trace] [--relaunch] [--direct] [--backtrace N] [--filter fn,fn] [--skip fn,fn]
-#             [--max-calls N] [--trace-dir DIR] [--env NAME=VALUE]... APP [-- app args...]
+#             [--max-calls N] [--batch] [--trace-dir DIR] [--env NAME=VALUE]... APP [-- app args...]
 #   launch.sh --launchd LABEL [--settle SECONDS] [--backtrace N] [--filter ..] [--skip ..]
-#             [--max-calls N] [--trace-dir DIR]
+#             [--max-calls N] [--batch] [--trace-dir DIR]
 #
 # Without --trace/--env a .app is started through LaunchServices (`open`), so the app is its own
 # TCC "responsible process" (a process exec'd from an SSH session is attributed to
@@ -21,7 +21,7 @@
 # 15), unsets every variable it set (also on error) and prints the job's new pid. Every other agent
 # that launchd starts during that window is traced too. Example: --launchd com.apple.Dock.agent.
 #
-# launch.sh --launchd-env on|off [--backtrace N] [--filter ..] [--skip ..] [--max-calls N] [--trace-dir D]
+# launch.sh --launchd-env on|off [--backtrace N] [--filter ..] [--skip ..] [--max-calls N] [--batch] [--trace-dir D]
 # is the same environment without the restart: `on` sets the tracer variables in the user's launchd
 # domain and leaves them set (every app launchd or LaunchServices starts afterwards is traced, e.g. a
 # Dock click or `open -a`; sandboxed apps fall back to their container, see README "Tracer"), `off`
@@ -39,6 +39,7 @@ bt=${SUGARPLUM_HARNESS_TRACE_BACKTRACE:-0}
 filter=${SUGARPLUM_HARNESS_TRACE_FILTER:-}
 skip=${SUGARPLUM_HARNESS_TRACE_SKIP:-}
 max_calls=${SUGARPLUM_HARNESS_TRACE_MAX_CALLS:-}
+batch=${SUGARPLUM_HARNESS_TRACE_BATCH:-}
 trace_dir=${SUGARPLUM_HARNESS_TRACE_DIR:-}
 launchd=""
 launchd_env=""
@@ -56,6 +57,7 @@ while [[ $# -gt 0 ]]; do
     --filter) filter=$2; shift ;;
     --skip) skip=$2; shift ;;
     --max-calls) max_calls=$2; shift ;;
+    --batch) batch=1 ;;
     --trace-dir) trace_dir=$2; shift ;;
     --launchd) launchd=$2; shift ;;
     --launchd-env) launchd_env=$2; shift ;;
@@ -70,7 +72,7 @@ done
 . "$(dirname "$0")/common.sh"
 
 launchd_vars=(DYLD_INSERT_LIBRARIES SUGARPLUM_HARNESS_TRACE_DIR SUGARPLUM_HARNESS_TRACE_BACKTRACE
-    SUGARPLUM_HARNESS_TRACE_FILTER SUGARPLUM_HARNESS_TRACE_SKIP SUGARPLUM_HARNESS_TRACE_MAX_CALLS)
+    SUGARPLUM_HARNESS_TRACE_FILTER SUGARPLUM_HARNESS_TRACE_SKIP SUGARPLUM_HARNESS_TRACE_MAX_CALLS SUGARPLUM_HARNESS_TRACE_BATCH)
 set_vars=()
 cleanup_launchd() {
     local v
@@ -97,6 +99,7 @@ set_launchd_env() {
     [[ -z "$filter" ]] || set_env SUGARPLUM_HARNESS_TRACE_FILTER "$filter"
     [[ -z "$skip" ]] || set_env SUGARPLUM_HARNESS_TRACE_SKIP "$skip"
     [[ -z "$max_calls" ]] || set_env SUGARPLUM_HARNESS_TRACE_MAX_CALLS "$max_calls"
+    [[ -z "$batch" ]] || set_env SUGARPLUM_HARNESS_TRACE_BATCH "$batch"
 }
 
 if [[ -n "$launchd_env" ]]; then
@@ -185,6 +188,7 @@ if [[ $trace -eq 1 ]]; then
     [[ -z "$filter" ]] || env_args+=("SUGARPLUM_HARNESS_TRACE_FILTER=$filter")
     [[ -z "$skip" ]] || env_args+=("SUGARPLUM_HARNESS_TRACE_SKIP=$skip")
     [[ -z "$max_calls" ]] || env_args+=("SUGARPLUM_HARNESS_TRACE_MAX_CALLS=$max_calls")
+    [[ -z "$batch" ]] || env_args+=("SUGARPLUM_HARNESS_TRACE_BATCH=$batch")
 fi
 [[ ${#extra_env[@]} -eq 0 ]] || env_args+=("${extra_env[@]}")
 

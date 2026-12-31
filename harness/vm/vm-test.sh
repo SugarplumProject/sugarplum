@@ -52,6 +52,7 @@ case ${1:-paired} in
     desktop-session) command="$session desktop && $session desktop" ;;
     sddm-session) command="$session login" ;;
     memory-entry) command="bash $stage/sugarplum-vm-memory-entry.sh" ;;
+    mach-latency) command="bash $stage/sugarplum-vm-mach-latency.sh" ;;
     drm-smoke) command='bash ~/sugarplum-work/stage/sugarplum-vm-drm-smoke.sh' ;;
     image-update) command="bash $stage/sugarplum-vm-image-update.sh" ;;
     lifecycle|icons|dock-launch)
@@ -59,7 +60,7 @@ case ${1:-paired} in
         command="bash $stage/sugarplum-vm-dock.sh $1" ;;
     suite) command=$suite ;;
     paired|calculator|layout-de|textedit-windows|scroll) command="SUGARPLUM_HARNESS_MODE=${1:-paired} $native" ;;
-    *) echo "Usage: $0 [paired|calculator|layout-de|textedit-windows|scroll|finder-browse|menus|menu-perf|lifecycle|icons|dock-launch|suite|drm-smoke|memory-entry|image-update|sddm-session|desktop-session|controlcenter]" >&2; exit 2 ;;
+    *) echo "Usage: $0 [paired|calculator|layout-de|textedit-windows|scroll|finder-browse|menus|menu-perf|lifecycle|icons|dock-launch|suite|drm-smoke|memory-entry|mach-latency|image-update|sddm-session|desktop-session|controlcenter]" >&2; exit 2 ;;
 esac
 vm_make_current "just vm-test ${1:-paired}"
 if ((${#menu_files[@]})); then "$here/vm-scp.sh" -r "${menu_files[@]}" vm:sugarplum-work/stage/ || exit 1; fi

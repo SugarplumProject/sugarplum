@@ -90,7 +90,10 @@ expect_job "$jobs/com.apple.iconservices.iconservicesd.plist" "$(wrapper iconser
 user_jobs=$a/usr/share/sugarplum/user-jobs
 expect_job "$user_jobs/com.apple.iconservices.iconservicesagent.plist" "$(wrapper iconservicesagent /System/Library/CoreServices/iconservicesagent)" /var/log/iconservicesagent.stderr
 expect_job "$user_jobs/com.apple.runningboard.plist" "['/usr/local/libexec/sugarplum-runningboardd']" /var/log/apple-runningboardd.stderr
-[[ $(ls "$user_jobs" | wc -l) -eq 2 && ! -e $jobs/com.apple.iconservices.iconservicesagent.plist ]] || fail "the user's jobs"
+ats=/System/Library/Frameworks/ApplicationServices.framework/Versions/A/Frameworks/ATS.framework/Versions/A/Support
+expect_job "$user_jobs/com.apple.fontd.useragent.plist" "$(wrapper apple-fonts "$ats/fontd")" /var/log/apple-fontd.stderr
+expect_job "$user_jobs/com.apple.FontWorker.plist" "$(wrapper apple-fonts "$ats/fontworker")" /var/log/apple-fontworker.stderr
+[[ $(ls "$user_jobs" | wc -l) -eq 4 && ! -e $jobs/com.apple.iconservices.iconservicesagent.plist ]] || fail "the user's jobs"
 # What it says about itself.
 [[ $(head -c 40 "$tmp/a/image.json") == "{\"format\": 1, \"id\": \"$(id)\""* ]] || fail 'the start of image.json, which other scripts read'
 [[ $(record "$tmp/a" 'image["paths"]["libexec/darling/usr/lib/dyld"]["from"], image["paths"]["libexec/darling/usr/sbin/iokitd"]["from"]') == "('payload:darling/dyld-cache-probe', 'payload:darling/darling.tar.zst')" ]] ||
@@ -382,6 +385,7 @@ wrappers() { # MORE-IMAGES OS-LOG [OS-LOG-OF-THE-ICON-SERVICES]
     expect apple-launchservicesd '' "$services/launchservicesd" "$trace:$in/libapple-lsd-shim.dylib" "$all" "$2 "
     expect apple-filecoordination '' /usr/sbin/filecoordinationd "$trace:$in/libapple-filecoordination-shim.dylib" "$all" "$2 "
     expect apple-db '' '/usr/libexec/lsd runAsRoot' "$trace:$in/libapple-lsd-shim.dylib:$in/libapple-db-shim.dylib" "$all" "$2 /var/db/aqua-lsd"
+    expect apple-fonts "$ats/fontd" "$ats/fontd" "$trace:$in/libapple-fonts-shim.dylib" "$all" "$2 "
     expect iconservicesd "$services/iconservicesd" "$services/iconservicesd" "$trace:$in/libapple-icons-shim.dylib" "$all" "${3:-$2} "
     # The agent draws, and must not have libquarantine.
     expect iconservicesagent "$services/iconservicesagent" "$services/iconservicesagent" \

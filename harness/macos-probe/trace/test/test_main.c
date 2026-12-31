@@ -4,10 +4,12 @@
 #include <CoreFoundation/CoreFoundation.h>
 #include <CoreGraphics/CGGeometry.h>
 #include <pthread.h>
+#include <stdbool.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/wait.h>
 #include <unistd.h>
 
 typedef struct {
@@ -89,7 +91,43 @@ static void *thread_main(void *arg) {
     return NULL;
 }
 
+static _Atomic bool forks_done = false;
+
+static void *log_until_done(void *arg) {
+    (void)arg;
+    while (!forks_done) {
+        fk_thr(1);
+    }
+    return NULL;
+}
+
+// Forks while other threads log, so that one of them often has the tracer's lock. A child that hangs in exit() is ended by the alarm.
+static void check_forks(void) {
+    pthread_t loggers[3];
+    fflush(stdout);
+    for (int i = 0; i < 3; ++i) {
+        pthread_create(&loggers[i], NULL, log_until_done, NULL);
+    }
+    for (int i = 0; i < 100 && !failures; ++i) {
+        pid_t child = fork();
+        if (child == 0) {
+            alarm(3);
+            exit(fk_six(1, 2, 3, 4, 5, 6) == 91 ? 0 : 1);
+        }
+        int status = 0;
+        CHECK(child > 0 && waitpid(child, &status, 0) == child && status == 0, "forked child %d ended with 0x%x", i, status);
+    }
+    forks_done = true;
+    for (int i = 0; i < 3; ++i) {
+        pthread_join(loggers[i], NULL);
+    }
+}
+
 int main(int argc, char **argv) {
+    if (argc > 1 && strcmp(argv[1], "fork") == 0) {
+        check_forks();
+        return failures ? 1 : 0;
+    }
     CHECK(&fk_absent == NULL, "fk_absent must stay NULL");
     CHECK(&fk_absent_other == NULL, "fk_absent_other must stay NULL");
 

@@ -233,25 +233,50 @@ run_menus() {
 # the pointer over View's items while it is open. The compositor's own log timestamps give the times
 # (sugarplum-vm-menu-perf.py), so helper startup and SSH latency do not count. Budgets, rounds and the sweep length
 # come from SUGARPLUM_HARNESS_MENU_* (docs/ENVIRONMENT_VARIABLES.md).
+# SUGARPLUM_HARNESS_MENU_PERF_APP=calculator does the same with six of Calculator's menus instead, in front of the idle Finder.
+# What is slow in both apps is not Finder's own work.
 run_menu_perf() {
     local log=$logs/wayland.log finder_pid finder_wid popup first perf_first round title status=0
+    local menu_app=${SUGARPLUM_HARNESS_MENU_PERF_APP:-finder} owner menu_pid menu_wid x y others hover_from hover_to sweep_to
+    local -a rapid
     local rounds=${SUGARPLUM_HARNESS_MENU_PERF_ROUNDS:-2} sweep_seconds=${SUGARPLUM_HARNESS_MENU_PERF_SWEEP_SECONDS:-3}
-    local -a titles=("124,12" "165,12" "218,12") # File, Edit, View
+    local -a titles
     wait_for_event 'window titled .*title="FinderTest"$' "${first_folder_line:?}"
     read -r finder_pid finder_wid < <(sed -nE 's/.*window titled pid=([0-9]+) wid=([0-9]+) title="FinderTest"$/\1 \2/p' "$log" | tail -1)
-    # Click into the Finder window so its menu bar is the one showing, then let the desktop settle.
-    mouse 950,350
+    case $menu_app in
+        finder)
+            menu_pid=$finder_pid
+            titles=("124,12" "165,12" "218,12") # File, Edit, View
+            rapid=("120,12" "162,12" "206,12" "256,12" "294,12" "363,12") # File, Edit, View, Go, Window, Help
+            sweep_to=395,12 others=5
+            # View: as Icons, as List, as Columns and as Gallery sit about 22 points apart from y=36.
+            hover_from=249,36 hover_to=249,102
+            # Click into the Finder window so its menu bar is the one showing.
+            mouse 950,350 ;;
+        calculator)
+            menu_launch calculator "$SUGARPLUM_RUNTIME_APPLE/apps/Calculator.app/Contents/MacOS/Calculator" "$calc:$apple_skylight" 'window flushed.*size=232x321'
+            read -r menu_pid menu_wid <<< "$owner"
+            titles=("155,12" "198,12" "245,12") # File, Edit, View
+            rapid=("155,12" "198,12" "245,12" "304,12" "439,12" "498,12") # File, Edit, View, Convert, Window, Help
+            sweep_to=510,12 others=6 # Speech too
+            hover_from=266,36 hover_to=266,82 # View: Basic, Scientific, Programmer
+            read -r x y < <(sed -nE "s/.*window flushed pid=$menu_pid wid=$menu_wid pos=\\(([0-9]+),([0-9]+)\\) size=232x321 .*/\\1 \\2/p" "$log" | tail -1)
+            mouse "$((x+179)),$((y+45))" ;; # Its display, where a click does nothing.
+        *) echo "Unknown SUGARPLUM_HARNESS_MENU_PERF_APP=$menu_app" >&2; return 2 ;;
+    esac
     sleep 2
     snapshot menu-perf-before
-    # Rapid fire: Finder's File, Edit, View, Go, Window and Help titles, one click after another.
+    # Rapid fire: the titles of `rapid`, one click after another.
     local rapid_first rapid_repeats=${SUGARPLUM_HARNESS_MENU_PERF_RAPID_REPEATS:-5}
     rapid_first=$(( $(wc -l < "$log") + 1 ))
-    aqua_input 90 rapid --repeats "$rapid_repeats" --gap "${SUGARPLUM_HARNESS_MENU_PERF_RAPID_GAP:-0.1}" "$log" 120,12 162,12 206,12 256,12 294,12 363,12
+    aqua_input 90 rapid --repeats "$rapid_repeats" --gap "${SUGARPLUM_HARNESS_MENU_PERF_RAPID_GAP:-0.1}" "$log" "${rapid[@]}"
     sleep 4 # Anything the app still has queued shows up in this window.
     snapshot menu-perf-rapid-after
     tail -n "+$rapid_first" "$log" > "$logs/menu-perf-rapid-wayland.log"
-    # Judged against RAPID_BACKLOG_BUDGET_S in the analyzer (2.0 s).
-    python3 -I "$stage/sugarplum-vm-menu-perf.py" --rapid --expect-opens "$((rapid_repeats * 6))" \
+    # Real macOS needs at most 310 ms in Finder and 63 ms in Calculator.
+    local backlog=500
+    if [[ $menu_app == calculator ]]; then backlog=200; fi
+    python3 -I "$stage/sugarplum-vm-menu-perf.py" --rapid --expect-opens "$((rapid_repeats * 6))" --backlog-budget-ms "$backlog" \
         "$logs/menu-perf-rapid-wayland.log" || status=$?
     keys 1 -1 # Close whatever menu is left open.
     sleep 1
@@ -259,15 +284,15 @@ run_menu_perf() {
     # Bar sweep: open File, then move along the bar with no button down. Each title's menu should open.
     local bar_first bar_status=0
     bar_first=$(( $(wc -l < "$log") + 1 ))
-    mouse 124,12
-    wait_for_event "window level set pid=$finder_pid wid=[0-9]+ level=101$" "$bar_first" 60
-    aqua_input 30 sweep --seconds 5 --period 5 --rate 60 "$log" 124,12 395,12
+    mouse "${titles[0]}"
+    wait_for_event "window level set pid=$menu_pid wid=[0-9]+ level=101$" "$bar_first" 60
+    aqua_input 30 sweep --seconds 5 --period 5 --rate 60 "$log" "${titles[0]}" "$sweep_to"
     sleep 1
     keys 1 -1
     sleep 1
     # From the rapid burst on, so the windows AppKit kept from it are known. Only the sweep is judged.
     tail -n "+$rapid_first" "$log" > "$logs/menu-perf-bar-wayland.log"
-    python3 -I "$stage/sugarplum-vm-menu-perf.py" --bar-sweep --first-line "$((bar_first - rapid_first))" \
+    python3 -I "$stage/sugarplum-vm-menu-perf.py" --bar-sweep --first-line "$((bar_first - rapid_first))" --expect-titles "$others" \
         --open-budget-ms "${SUGARPLUM_HARNESS_MENU_SWITCH_BUDGET_MS:-750}" \
         "$logs/menu-perf-bar-wayland.log" || status=$?
     menu_apps_alive
@@ -279,18 +304,17 @@ run_menu_perf() {
             first=$(( $(wc -l < "$log") + 1 ))
             mouse "$title"
             # Allow far longer than the budget, so a slow menu is measured instead of reported as missing.
-            wait_for_event "window level set pid=$finder_pid wid=[0-9]+ level=101$" "$first" 60
-            popup=$(tail -n "+$first" "$log" | sed -nE "s/.*window level set pid=$finder_pid wid=([0-9]+) level=101$/\1/p" | head -1)
+            wait_for_event "window level set pid=$menu_pid wid=[0-9]+ level=101$" "$first" 60
+            popup=$(tail -n "+$first" "$log" | sed -nE "s/.*window level set pid=$menu_pid wid=([0-9]+) level=101$/\1/p" | head -1)
             sleep .6 # Let the menu's first full frame land.
-            if [[ $title == 218,12 && $round -le 2 ]]; then
-                # View: as Icons, as List, as Columns and as Gallery sit about 22 points apart from y=36.
-                aqua_input 30 sweep --seconds "$sweep_seconds" --period 0.4 --rate 60 "$log" 249,36 249,102
+            if [[ $title == "${titles[2]}" && $round -le 2 ]]; then
+                aqua_input 30 sweep --seconds "$sweep_seconds" --period 0.4 --rate 60 "$log" "$hover_from" "$hover_to"
                 sleep .4
             fi
             if ((round == 1)); then snapshot "menu-perf-$title-open"; fi
             first=$(( $(wc -l < "$log") + 1 ))
             keys 1 -1 # Escape closes the menu without choosing.
-            wait_for_event "window ordered pid=$finder_pid wid=$popup place=0$" "$first" 30
+            wait_for_event "window ordered pid=$menu_pid wid=$popup place=0$" "$first" 30
             sleep .6
             menu_apps_alive
         done
@@ -302,6 +326,10 @@ run_menu_perf() {
         --gap-budget-ms "${SUGARPLUM_HARNESS_MENU_GAP_BUDGET_MS:-400}" --first-line "$slow_offset" \
         --expect-opens "$((rounds * ${#titles[@]}))" --expect-sweeps "$(( rounds < 2 ? rounds : 2 ))" \
         "$logs/menu-perf-wayland.log" || status=$?
+    if [[ $menu_app != finder ]]; then
+        mouse 950,350 # Finder's window, for Command-Q to reach Finder.
+        sleep 1
+    fi
     send_finder_quit
     wait_for_finder_exit 48
     wait "$app"
