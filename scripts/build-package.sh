@@ -49,10 +49,11 @@ chmod 755 "$tree/root/DEBIAN"/{postinst,prerm,postrm}
 chmod 644 "$tree/root/DEBIAN/control"
 find "$tree/root" -exec touch -h -d "@$SOURCE_DATE_EPOCH" {} +
 
-mkdir -p dist/packages
-name=sugarplum-desktop_${version}_amd64.deb
+file=$(package_file "$version")
+name=${file##*/}
+mkdir -p "${file%/*}"
 # One thread, because the number of them changes the bytes.
 dpkg-deb --root-owner-group --threads-max=1 -Zzstd -z3 --build "$tree/root" "$tree/$name" > /dev/null
 scripts/check-package.sh "$tree/$name"
-mv -f "$tree/$name" "dist/packages/$name"
-log "dist/packages/$name: $(stat -c %s "dist/packages/$name") bytes, sha256 $(shasum -a 256 "dist/packages/$name" | cut -d' ' -f1)"
+mv -f "$tree/$name" "$file"
+log "$file: $(stat -c %s "$file") bytes, sha256 $(shasum -a 256 "$file" | cut -d' ' -f1)"

@@ -82,11 +82,11 @@ aqua_binaries_report() {
 }
 
 # Fails unless FOLDER has exactly the files that the manifest lists in LISTED, with the same content. Prints one line, and one
-# more for each file that is different, missing (`<`) or not listed (`>`). image-id is install.sh's own.
+# more for each file that is different, missing (`<`) or not listed (`>`). image-id and development are install.sh's own.
 aqua_binaries_installed() { # MANIFEST LISTED FOLDER
     local want have
     want=$(sed -nE "s#^([0-9a-f]{64}  )$2/#\\1./#p" "$1" | LC_ALL=C sort -k 2)
-    have=$(cd "$3" 2>/dev/null && find . ! -type d ! -path ./image-id -exec sha256sum {} + | LC_ALL=C sort -k 2)
+    have=$(cd "$3" 2>/dev/null && find . ! -type d ! -path ./image-id ! -path ./development -exec sha256sum {} + | LC_ALL=C sort -k 2)
     if [[ -n $want && $want == "$have" ]]; then
         echo "BINARY OK $3 has the $(wc -l <<< "$want" | tr -d ' ') staged files and no other"
         return 0
@@ -98,10 +98,10 @@ aqua_binaries_installed() { # MANIFEST LISTED FOLDER
 
 # The image in use (image.json, see runtime/image.py) against the manifest.
 aqua_binaries_image() { # MANIFEST
-    python3 -I - "$1" "$aqua_binaries_root" <<'PY'
+    python3 -I - "$1" "$aqua_binaries_root" "$stage/darling-archive.sha256" <<'PY'
 import hashlib, json, os, re, sys
 
-manifest, root = sys.argv[1:]
+manifest, root, archive_hash = sys.argv[1:]
 ARCHIVE = "payload:darling/darling.tar.zst"
 # What we change in Darling is in these. The archive's hash says that they are those of the pinned commit.
 DARLING = ("bin/darling", "bin/darlingserver", "libexec/darling/usr/libexec/darling/mldr", "libexec/darling/usr/sbin/iokitd")
@@ -123,7 +123,7 @@ try:
     image = os.path.realpath(f"{root}/current", strict=True)
     record = json.loads(read(f"{image}/image.json"))
     belongs = read(f"{root}/payload/image-id").strip()
-    archive = read(f"{root}/payload/darling-archive.sha256").split()
+    archive = read(archive_hash).split()
 except (OSError, ValueError) as error:
     say(False, f"{root}/current is no image of the payload: {error}")
     sys.exit(1)

@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
 # `just vm-bootstrap`: sets up a clean Debian 13 development VM (the Debian VM; see harness/vm/vm-env.sh) so that `just vm-test calculator` and
-# `just deploy` work, from the user's own Big Sur 11.7.11 (20G1443) installer and the Darling archive in dist/.
+# `just deploy --package` work, from the user's own Big Sur 11.7.11 (20G1443) installer and the Darling archive in dist/.
 #   harness/vm/vm-bootstrap.sh [--check] [--prefixes] [--installer PATH] [--rebuild]
 #     --check        change nothing: print "ok" or "would: ..." per step and exit 1 if any step is pending
-#     --prefixes     also install everything, as just deploy does, and get the VM user's prefix ready now instead of at the first
+#     --prefixes     also install everything, as just vm-test does, and get the VM user's prefix ready now instead of at the first
 #                    login
 #     --installer P  Big Sur installer (see harness/tools/media.sh; default SUGARPLUM_HARNESS_INSTALLER, then InstallAssistant.pkg)
 #     --rebuild      rebuild the Mac-side builds even when they are current
@@ -13,8 +13,8 @@
 # cache size and UUID, package and service state), never from a marker alone, and writes through a temporary name and a
 # rename. A second run on a finished VM only checks. An interrupted run resumes at the first unfinished step.
 # Steps: vm, packages, seatd, autologin, media, builds, files, inputs, prefixes. builds and files are what every
-# `just vm-test` does too (vm-current.sh). Darling is in the system image, which the first `just vm-test` or `just deploy` makes on the
-# VM: only the packages that it needs are installed here. Mac side needs clang, python3, Docker (OrbStack) for the compositor and dyld probe, and `DARLING_DSMOS_KEY` in .env. The VM login must have sudo
+# `just vm-test` does too (vm-current.sh). Darling is in the system image, which the first `just vm-test` or
+# `just deploy --package` makes on the VM: only the packages that it needs are installed here. Mac side needs clang, python3, Docker (OrbStack) for the compositor and dyld probe, and `DARLING_DSMOS_KEY` in .env. The VM login must have sudo
 # (the password is written to a generated askpass script on the VM). The flow is documented in harness/README.md ("Clean VM setup").
 # shellcheck disable=SC2016 # remote commands are single-quoted on purpose: the VM shell expands them
 set -Eeuo pipefail
@@ -232,10 +232,10 @@ do_inputs() {
 # ---------------------------------------------------------------- prefixes (opt-in)
 check_prefixes() {
     missing=0
-    if ((!prefixes)); then ok "skipped (just deploy installs the login session, and a user's first login makes the prefix; or pass --prefixes)"; return 0; fi
+    if ((!prefixes)); then ok "skipped (just deploy --package installs the login session, and a user's first login makes the prefix; or pass --prefixes)"; return 0; fi
     local state
-    # image-id is what install.sh adds.
-    if vmx 'diff -rq --exclude=image-id ~/sugarplum-work/stage/payload /opt/sugarplum/payload > /dev/null'; then
+    # What install.sh adds.
+    if vmx 'diff -rq --exclude=image-id --exclude=development ~/sugarplum-work/stage/payload /opt/sugarplum/payload > /dev/null'; then
         ok 'what is staged is installed'
         state=$(vmx 'bash /opt/sugarplum/payload/runtime/prefix.sh check' || true)
         if [[ $state == ok ]]; then ok "the prefix of the VM user's session is ready"
@@ -273,5 +273,7 @@ VM setup is complete. Next, the controls. The first one makes the system image, 
 a minute, and each makes its own prefix on first use:
   just vm-test calculator
   just vm-test paired
-  just deploy
+The login session needs our Debian package once, for the command that installs updates. After that,
+just deploy is enough, and says so when it is not:
+  just deploy --package
 EOF

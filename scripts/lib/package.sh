@@ -1,17 +1,21 @@
 # shellcheck shell=bash disable=SC2154
-# Sourced after builds.sh by build-package.sh, check-package.sh and their tests: the version of the Debian package, and the only list of
-# its files.
+# Sourced after builds.sh by build-package.sh, check-package.sh, their tests and harness/vm/vm-deploy.sh: the version of the Debian
+# package, and the only list of its files.
 
 # "source|path in the package|mode" for every file of it. The builds have to be current. The control file and the copyright have places
 # to fill in, which build-package.sh does.
 package_table() {
     local rows file place mode
-    echo 'dist/sugarplum/sugarplum|usr/bin/sugarplum|755'
     rows=$(payload_table) || exit 1
     while IFS='|' read -r file place mode; do echo "$file|usr/lib/sugarplum/payload/$place|$mode"; done <<< "$rows"
+    package_command_table
+    echo 'packaging/debian/copyright|usr/share/doc/sugarplum-desktop/copyright|644'
+}
+# Those that work where the package puts them, and are not installed from there. `just deploy` compares them with the ones on the VM.
+package_command_table() {
+    echo 'dist/sugarplum/sugarplum|usr/bin/sugarplum|755'
     echo 'rust/crates/installer/setup/systemd/sugarplum-setup.service|usr/lib/systemd/system/sugarplum-setup.service|644'
     echo 'rust/crates/installer/setup/systemd/sugarplum-setup.sysusers.conf|usr/lib/sysusers.d/sugarplum-setup.conf|644'
-    echo 'packaging/debian/copyright|usr/share/doc/sugarplum-desktop/copyright|644'
 }
 
 # When the commit was made. Everything in the package has this time.
@@ -28,5 +32,8 @@ package_version() {
     changes=$(git status --porcelain) || exit 1
     echo "$version~git$when.$commit${changes:+ +dirty}" | tr -d ' '
 }
+
+# Where build-package.sh puts the package.
+package_file() { echo "dist/packages/sugarplum-desktop_${1}_amd64.deb"; } # VERSION
 
 package_depends() { sed 's/#.*//; /^ *$/d' packaging/debian/depends | paste -sd, - | sed 's/,/, /g'; }

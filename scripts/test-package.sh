@@ -49,7 +49,7 @@ touch "$f"/dist/overlays/{System/a/b.plist,usr/lib/c.dylib,.DS_Store,usr/.DS_Sto
 rows=$(cd "$f" && package_table) || fail 'there is no list'
 [[ -z $(cut -d'|' -f2 <<< "$rows" | sort | uniq -d) ]] || fail 'two files have the same place'
 if grep -vE '^[^|]+\|usr/(bin|lib|share)/[^|]+\|(644|755)$' <<< "$rows"; then fail 'a line is not as it should be'; fi
-if grep -E '^(/|media/)|\.DS_Store|apple-lsd-list|image-id|\.sha256|/etc/|/opt/' <<< "$rows"; then fail 'this does not belong in the package'; fi
+if grep -E '^(/|media/)|\.DS_Store|apple-lsd-list|image-id|payload/development|\.sha256|/etc/|/opt/' <<< "$rows"; then fail 'this does not belong in the package'; fi
 for place in bin/sugarplum lib/sugarplum/payload/{runtime/install.sh,runtime/image.manifest,bin/sugarplum-windowserver,darling/darling.tar.zst,overlays/System/a/b.plist,shims/RunningBoard} \
     lib/systemd/system/sugarplum-setup.service lib/sysusers.d/sugarplum-setup.conf share/doc/sugarplum-desktop/copyright; do
     grep -qF "|usr/$place|" <<< "$rows" || fail "the list lacks usr/$place"

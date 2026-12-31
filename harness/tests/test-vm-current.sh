@@ -5,7 +5,8 @@
 # It checks that a test never runs on a binary that is not the current tree's: a changed, untracked or half-written source,
 # another container image, a stale copy in dist/, on the VM, among the installed files, in the image or in the running compositor, a
 # file in the prefix that hides one of the image, a missing file and a failed build. And that nothing is
-# built or copied when everything is current, and that another compositor tested on purpose is reported.
+# built or copied when everything is current, and that another compositor tested on purpose is reported. `just deploy` copies nothing to a
+# VM whose package is not this tree's, and `just deploy --package` builds one and copies only that.
 # shellcheck disable=SC2015,SC2016 # `a && b || fail` is meant so; the stubs and hooks expand their own variables
 set -Eeuo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
@@ -24,7 +25,7 @@ cp "$repo"/harness/vm/*.sh "$r/harness/vm/"
 cp "$repo"/harness/tools/{tree-sig.py,media.sh} "$r/harness/tools/"
 cp "$repo"/scripts/{in-submodule,submodule-pin}.sh "$r/scripts/"
 mkdir "$r/scripts/lib"
-cp "$repo/scripts/lib/builds.sh" "$r/scripts/lib/"
+cp "$repo"/scripts/lib/{builds,package}.sh "$r/scripts/lib/"
 cp "$here/sugarplum-vm-binaries.sh" "$r/harness/tests/"
 printf '%s\n' SUGARPLUM_HARNESS_DEBIAN_VM_USER=tester "SUGARPLUM_HARNESS_DEBIAN_VM_PASSWORD=\"a pass'word\"" SUGARPLUM_HARNESS_DEBIAN_VM_PORT=1 > "$r/.env"
 echo 'one' > "$r/rust/crates/ws/src/main.rs"
@@ -33,6 +34,11 @@ for f in rust/{Cargo.toml,Cargo.lock,flake.nix,flake.lock} compat/build-lib.sh c
     runtime/session/sddm/sugarplum.desktop runtime/session/sddm/sugarplum-sddm.conf harness/macos-probe/a.c \
     config/cache-allowlists/{dock-images,finder-images,systemuiserver-images,controlcenter-images,calculator-boundary-selection}.txt docs/a.md; do echo "$f" > "$r/$f"; done
 cp "$repo/runtime/prefix-files.py" "$r/runtime/"
+# What the package has besides the payload, and its version.
+units=rust/crates/installer/setup/systemd/sugarplum-setup
+mkdir -p "$r/${units%/*}"
+for f in "$units".{service,sysusers.conf}; do echo "$f" > "$r/$f"; done
+printf '[workspace.package]\nversion = "0.1.0"\n' > "$r/rust/Cargo.toml"
 # Each build logs its name, does what the file $T/hook says, and writes what it was built from.
 cat > "$T/build-lib.sh" <<'SH'
 set -e
@@ -48,6 +54,11 @@ builder() { # SCRIPT NAME OUTPUT...
     chmod 755 "$script"
 }
 builder rust/scripts/build-windowserver.sh windowserver dist/windowserver/sugarplum-windowserver
+# The same script builds the command, too, if it is asked for that.
+{ sed 's/ windowserver$/ sugarplum/; s|^put .*|put dist/sugarplum/sugarplum|' "$r/rust/scripts/build-windowserver.sh" > "$T/build-command.sh"; }
+sed -i.bak "1a\\
+if [[ \$1 == --command ]]; then exec bash $T/build-command.sh; fi" "$r/rust/scripts/build-windowserver.sh"
+rm "$r/rust/scripts/build-windowserver.sh.bak"
 builder compat/build-overlays.sh overlays dist/overlays/System/Library/CoreServices/SystemVersion.plist \
     dist/overlays/usr/lib/lib{sugarplum-preference-access,sugarplum-mounted-volumes,sugarplum-software-opencl,sugarplum-system-gaps}.dylib
 builder rust/scripts/build-mach-o.sh mach-o dist/mach-o/{sugarplum-mach-relay,sugarplum-render-server}
@@ -94,13 +105,17 @@ cat > "$r/harness/vm/vm-ssh.sh" <<'SH'
 #!/usr/bin/env bash
 if [[ -e $T/vm-down ]]; then exit 255; fi
 echo "${1:0:60}" | head -1 >> "$T/ssh"
-cd "$T/vm" && HOME=$T/vm PATH=$T/vmbin:$PATH exec bash -c "$*"
+cd "$T/vm" && HOME=$T/vm PATH=$T/vmbin:$PATH exec bash -c "${*//cd \/opt\//cd $T/opt/}"
 SH
 # `flock FILE COMMAND` and `flock -n FD`: nobody else is on this VM (test-vm-lock.sh tests the lock), and it has no processes.
 printf '#!/bin/sh\nif [ "$1" = -n ]; then exit 0; fi\nshift\nexec "$@"\n' > "$T/vmbin/flock"
 printf '#!/bin/sh\n' > "$T/vmbin/ps"
 # macOS has no /proc, where a run reads its start time.
 printf '#!/bin/sh\ncase $1 in /proc/*) ;; *) exec /bin/cat "$@" ;; esac\n' > "$T/vmbin/cat"
+# The files of the package are below $T/package. The command says how it was called.
+printf '#!/bin/sh\nif [ "$1" != -c ]; then exec %s "$@"; fi\nsed "s|  /usr/|  $T/package/usr/|" | %s "$@" | sed "s|^$T/package||"\n' "$(type -P sha256sum)"{,} > "$T/vmbin/sha256sum"
+printf '#!/bin/sh\necho "command $*"\n[ ! -e "$T/doctor-fails" ]\n' > "$T/vmbin/sugarplum"
+printf '#!/bin/sh\n[ -e "$T/session" ] && echo 4711\n' > "$T/vmbin/pgrep"
 # Docker's answer is the images' layers; vm-test.sh samples no thermal state off macOS.
 printf '#!/bin/sh\ncat "$T/layers"\n' > "$T/bin/docker"
 printf '#!/bin/sh\necho Linux\n' > "$T/bin/uname"
@@ -115,6 +130,8 @@ cat > "$r/harness/tests/sugarplum-vm-install.sh" <<'SH'
 #!/usr/bin/env bash
 set -Eeuo pipefail
 if [[ -e $T/install-fails ]]; then echo 'install: somebody has a session'; exit 1; fi
+echo "with: $*"
+if [[ ${1:-} == package ]]; then echo "from ${0%/*}: $(cat "$2")"; exit; fi
 rm -rf "${T:?}/opt"
 mkdir -p "$T/opt/sugarplum/apple/20G1443" "$T/opt/sugarplum/images"
 cp -R "$HOME/sugarplum-work/stage/payload" "$T/opt/sugarplum/"
@@ -365,7 +382,7 @@ for f in stage/payload/shims/RunningBoard media/daemons/{launchservicesd,lsd,fil
     [[ -s $vm/sugarplum-work/$f ]] || fail "$f is not on the VM"
 done
 [[ $(cd "$vm/sugarplum-work/stage/payload/shims" && LC_ALL=C && echo *) == 'RunningBoard libapple-db-shim.dylib libapple-filecoordination-shim.dylib libapple-icons-shim.dylib libapple-lsd-shim.dylib' ]] || fail "among our libraries: $(ls "$vm/sugarplum-work/stage/payload/shims")"
-grep -q "  $darling.tar.zst\$" "$vm/sugarplum-work/stage/payload/darling-archive.sha256" || fail 'the payload does not name the Darling archive'
+grep -q "  $darling.tar.zst\$" "$vm/sugarplum-work/stage/darling-archive.sha256" && [[ ! -e $vm/sugarplum-work/stage/payload/darling-archive.sha256 ]] || fail 'nothing beside the payload names the Darling archive'
 echo new > "$r/dist/apple-lsd/icons/com.apple.new.plist"
 vm_test
 stopped && said 'dist/apple-lsd has com.apple.new.plist, which' || fail 'a file that is not known as ours was staged'
@@ -435,6 +452,91 @@ ran || fail 'the run after stale files'
 # Started by hand, without vm-test: it says that nobody compared the files with the working tree.
 run env HOME="$vm" PATH="$T/vmbin:$PATH" bash "$vm/sugarplum-work/stage/sugarplum-vm-native-events.sh"
 ((status == 0)) && said 'BINARIES UNKNOWN' && ! said 'BINARIES CURRENT' || fail 'a runner started by hand'
+
+# --- just deploy ----------------------------------------------------------------------------------------------------
+deploy() { run "$r/harness/vm/vm-deploy.sh" "$@"; }
+installs() { sed -n 's/^with: //p' "$T/out"; }
+payload_on_vm=$vm/sugarplum-work/stage/payload
+in_package=("$T"/package/usr/{bin/sugarplum,lib/systemd/system/sugarplum-setup.service,lib/sysusers.d/sugarplum-setup.conf})
+echo '# deployed' >> "$r/runtime/a.sh"
+# Nothing is copied before it is clear that this can go on.
+refuses() { # WHAT WORDS...
+    local words
+    ((status != 0)) && [[ -z $(staged) && -z $(installs) ]] || fail "$1: status $status, staged '$(staged)'"
+    for words in "${@:2}"; do said "$words" || fail "$1: it does not say '$words'"; done
+}
+deploy
+refuses 'a deploy to a VM without the package' "  /usr/bin/sugarplum is missing" "  /usr/lib/systemd/system/sugarplum-setup.service is missing" 'Run just deploy --package'
+[[ $(builds) == sugarplum ]] || fail "a deploy built '$(builds)'"
+mkdir -p "$T"/package/usr/{bin,lib/{systemd/system,sysusers.d}}
+cp "$r/dist/sugarplum/sugarplum" "${in_package[0]}"
+cp "$r/$units.service" "${in_package[1]}"
+echo old > "${in_package[2]}"
+deploy
+refuses 'a deploy to a VM with another package' "  /usr/lib/sysusers.d/sugarplum-setup.conf is another one" 'Run just deploy --package'
+! said '/usr/bin/sugarplum is' || fail 'it names a file that is the same'
+cp "$r/$units.sysusers.conf" "${in_package[2]}"
+touch "$T/session"
+deploy
+refuses 'a deploy during a session' 'Log out first'
+rm "$T/session"
+deploy
+((status == 0)) && [[ -z $(builds) && $(staged) == 'a.sh manifest.sha256' && $(installs) == "update $payload_on_vm" ]] || fail "a deploy: status $status, built '$(builds)', staged '$(staged)', installed with '$(installs)'"
+said "$(shasum -a 256 < "$ws" | cut -d' ' -f1)  bin/sugarplum-windowserver" && [[ $(tail -1 "$T/out") == 'command doctor' ]] || fail 'a deploy does not say what is installed'
+# A test needs the same manifest, although it does not need the command.
+vm_test
+ran && [[ -z $(builds) && -z $(staged) ]] || fail "a test after a deploy: built '$(builds)', staged '$(staged)'"
+touch "$T/doctor-fails"
+deploy
+((status != 0)) && said 'command doctor' || fail 'a deploy passes with a problem that the doctor found'
+rm "$T/doctor-fails"
+# Another command is built, and is not on the VM.
+echo six > "$r/rust/crates/ws/src/main.rs"
+deploy
+refuses 'a deploy with another command' "  /usr/bin/sugarplum is another one"
+[[ $(builds) == 'mach-o sugarplum windowserver' ]] || fail "a deploy with another command built '$(builds)'"
+
+# The package. The real script is tested with test-package.sh.
+cat > "$r/scripts/build-package.sh" <<'SH'
+#!/usr/bin/env bash
+set -Eeuo pipefail
+cd "$T/repo"
+echo package >> "$T/builds"
+die() { echo "$*" >&2; exit 1; }
+. scripts/lib/package.sh
+if [[ -e $T/hook-package ]]; then . "$T/hook-package"; fi
+mkdir -p dist/packages
+echo "a package of $(package_version)" > "$(package_file "$(package_version)")"
+SH
+chmod 755 "$r/scripts/build-package.sh"
+commit() { git -C "$r" -c user.name=t -c user.email=t@example.invalid -c commit.gpgsign=false -c core.hooksPath=/dev/null commit -q --allow-empty -m "$1"; }
+commit one
+before=$(find "$vm/sugarplum-work" -type f -exec shasum -a 256 {} + | sort)
+unstaged() { [[ $(find "$vm/sugarplum-work" -type f -exec shasum -a 256 {} + | sort) == "$before" && ! -e $vm/sugarplum-work/package ]]; }
+deploy --package
+((status == 0)) && [[ $(builds) == package && $(installs) == "package $vm/sugarplum-work/package/sugarplum-desktop_0.1.0~git"*.*.*+dirty_amd64.deb ]] && unstaged || fail "a deploy of the package: status $status, built '$(builds)', installed with '$(installs)'"
+said "from $vm/sugarplum-work/package: a package of 0.1.0~git" && [[ $(tail -1 "$T/out") == 'command doctor' ]] || fail 'another package was installed, or with another script'
+touch "$T/install-fails"
+deploy --package
+((status != 0)) && said 'somebody has a session' && unstaged || fail "a package that can not be installed: status $status"
+rm "$T/install-fails"
+touch "$T/session"
+deploy --package
+refuses 'a deploy of the package during a session' 'Log out first'
+rm "$T/session"
+# Not one of another commit, which can be there from before.
+echo 'git -c user.name=t -c user.email=t@example.invalid -c commit.gpgsign=false -c core.hooksPath=/dev/null commit -q --allow-empty -m two' > "$T/hook-package"
+deploy --package
+refuses 'a commit during the build of the package' 'the commit changed'
+echo 'exit 3' > "$T/hook-package"
+deploy --package
+refuses 'a package that can not be built'
+rm "$T/hook-package"
+for arguments in --other '--package --package'; do
+    # shellcheck disable=SC2086 # several
+    deploy $arguments
+    ((status == 2)) && [[ ! -s $T/ssh && -z $(builds) ]] || fail "deploy $arguments: status $status"
+done
 
 # --- another compositor on purpose ----------------------------------------------------------------------------------
 echo five > "$r/rust/crates/ws/src/main.rs"

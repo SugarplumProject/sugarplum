@@ -110,9 +110,9 @@ test-package *deb:
 extract-media *installer: (_checked-out "rust")
     harness/tools/media.sh extract "$@"
 
-# Make the VM's files current and install them for the VM's sugarplum session
-deploy:
-    harness/vm/vm-deploy.sh
+# Install the current tree for the VM's sugarplum session with `sugarplum update`; `just deploy --package` builds and installs the Debian package
+deploy *args:
+    harness/vm/vm-deploy.sh "$@"
 
 # Build and copy to the VM whatever is out of date (vm-test does this itself)
 vm-stage:
