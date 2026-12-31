@@ -273,8 +273,10 @@ run_menu_perf() {
     sleep 4 # Anything the app still has queued shows up in this window.
     snapshot menu-perf-rapid-after
     tail -n "+$rapid_first" "$log" > "$logs/menu-perf-rapid-wayland.log"
-    # Judged against RAPID_BACKLOG_BUDGET_S in the analyzer (2.0 s).
-    python3 -I "$stage/sugarplum-vm-menu-perf.py" --rapid --expect-opens "$((rapid_repeats * 6))" \
+    # Real macOS needs at most 310 ms in Finder and 63 ms in Calculator.
+    local backlog=500
+    if [[ $menu_app == calculator ]]; then backlog=200; fi
+    python3 -I "$stage/sugarplum-vm-menu-perf.py" --rapid --expect-opens "$((rapid_repeats * 6))" --backlog-budget-ms "$backlog" \
         "$logs/menu-perf-rapid-wayland.log" || status=$?
     keys 1 -1 # Close whatever menu is left open.
     sleep 1
