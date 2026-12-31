@@ -170,7 +170,7 @@ grep -qx 'LIBSEAT_BACKEND=logind' "$env_file" || fail 'LIBSEAT_BACKEND not login
 grep -qx 'DISPLAY=unset' "$env_file" || fail 'DISPLAY not unset'
 grep -qx 'WAYLAND_DISPLAY=unset' "$env_file" || fail 'WAYLAND_DISPLAY not unset'
 grep -qx "LOG_FILE=$logdir/windowserver.log" "$env_file" || fail 'SUGARPLUM_WINDOWSERVER_LOG_FILE wrong'
-grep -qx 'SUGARPLUM_LOG=info,sugarplum_windowserver=debug,sugarplum_windowserver_base=debug' "$env_file" || fail 'SUGARPLUM_LOG wrong'
+grep -qx 'SUGARPLUM_LOG=info' "$env_file" || fail 'SUGARPLUM_LOG wrong'
 grep -qx "ARGS=--backend drm --socket $state/session/windowserver.sock --width 1280 --height 800 --screenshot-dir $logdir --render-server $(realpath "$prefix")/usr/local/libexec/sugarplum-render-server" "$env_file" \
     || fail "arguments wrong: $(grep ^ARGS "$env_file")"
 for want in 'session start' 'XDG_SESSION_ID=42 XDG_VTNR=3 XDG_SESSION_TYPE=wayland XDG_SEAT=seat0' 'command: ' \
@@ -304,10 +304,11 @@ grep -qF 'session end status=7' "$cur/session.log" || fail 'the status is not in
 [[ -f $tmp/out/stopped ]] || fail 'desktop supervisor did not stop with the session'
 echo 'compositor exit during the signal handler ok'
 
-# 2b. The files os-log-debug and relay-debug turn the two debug switches on for the desktop clients, and their absence turns them off.
+# 2b. The files os-log-debug and relay-debug turn the two debug switches on for the desktop clients, and server-debug that of the
+# compositor. Their absence turns them off.
 for flag in on off; do
     rm -f "$tmp/out/term" "$tmp/out/up" "$tmp/out/desktop" "$tmp/out/stopped" "$tmp/out/oslog"
-    if [[ $flag == on ]]; then touch "$state/session/"{os-log,relay}-debug; else rm -f "$state/session/"{os-log,relay}-debug; fi
+    if [[ $flag == on ]]; then touch "$state/session/"{os-log,relay,server}-debug; else rm -f "$state/session/"{os-log,relay,server}-debug; fi
     # A value inherited from outside never counts: only the file does.
     outside=1
     if [[ $flag == on ]]; then outside=0; fi
@@ -315,11 +316,14 @@ for flag in on off; do
     pid=$!
     for _ in $(seq 1 100); do [[ -f $tmp/out/up && -s $tmp/out/oslog ]] && break; sleep 0.1; done
     [[ $(cat "$tmp/out/oslog") == $([[ $flag == on ]] && echo 1 1 || echo unset unset) ]] || fail "debug switches $flag: got $(cat "$tmp/out/oslog")"
+    want=info
+    if [[ $flag == on ]]; then want=info,sugarplum_windowserver=debug,sugarplum_windowserver_base=debug; fi
+    grep -qxF "SUGARPLUM_LOG=$want" "$tmp/out/ws.env" || fail "the compositor's log filter, switches $flag: $(grep SUGARPLUM_LOG "$tmp/out/ws.env")"
     kill -TERM "$pid"
     wait "$pid" || true
     pid=
 done
-rm -f "$state/session/"{os-log,relay}-debug
+rm -f "$state/session/"{os-log,relay,server}-debug
 echo 'the debug switches reach the desktop clients through their flag files ok'
 
 # 2c. The desktop clients get the first entry of the first keyboard layout there is: the runner's file,
@@ -659,10 +663,10 @@ finish_run() { # [RM-STATUS [WSLOG-LINE]]: the steps of finish() in a run with a
     ) | grep -avE '^(SKIP|Stock)' | xargs
 }
 got=$(finish_run)
-[[ $got == "ended state.conf kde $(printf "rm -f $tmp/runner-session/%s " keyboard-layout os-log-debug relay-debug)SDDM_SESSION_CHECK PASS" ]] || fail "finish(): $got"
+[[ $got == "ended state.conf kde $(printf "rm -f $tmp/runner-session/%s " keyboard-layout os-log-debug relay-debug server-debug)SDDM_SESSION_CHECK PASS" ]] || fail "finish(): $got"
 [[ -z $(ls "$tmp/runner-session") ]] || fail "finish() leaves $(ls "$tmp/runner-session")"
 got=$(finish_run 1)
-[[ $got == *'relay-debug SDDM_SESSION_CHECK PASS' ]] || fail "finish() stops when a session file cannot be removed: $got"
+[[ $got == *'server-debug SDDM_SESSION_CHECK PASS' ]] || fail "finish() stops when a session file cannot be removed: $got"
 # A session that ended because its render server stopped fails the run. At a logout the compositor's log ends in another way.
 got=$(finish_run 0 'INFO x: exiting reason=SIGTERM')
 [[ $got == *'SDDM_SESSION_CHECK PASS' ]] || fail "finish() after a logout: $got"

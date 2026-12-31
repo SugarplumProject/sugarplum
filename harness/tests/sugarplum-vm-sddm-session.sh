@@ -92,6 +92,7 @@ session_file() { # NAME CONTENT: write session/NAME, or remove it if there is no
 }
 if [[ ${SUGARPLUM_HARNESS_OS_LOG_DEBUG:-0} == 1 ]]; then session_file os-log-debug on; else session_file os-log-debug ''; fi
 if [[ ${SUGARPLUM_HARNESS_RELAY_DEBUG:-0} == 1 ]]; then session_file relay-debug on; else session_file relay-debug ''; fi
+session_file server-debug on # the checks read what the server logs then
 mkdir -p "$work/logs"
 logs=$(mktemp -d "$work/logs/sddm-session-$(date +%Y%m%d-%H%M%S).XXXXXX")
 echo "LOGS=$logs"
@@ -341,7 +342,7 @@ finish() {
     restore_state_conf || rc=1
     ensure_kde || { echo "VT_RESTORE_FAILED active=$(active_tty)"; rc=1; }
     # An ordinary login must not get the layout or the debug switches of this run.
-    for file in keyboard-layout os-log-debug relay-debug; do
+    for file in keyboard-layout os-log-debug relay-debug server-debug; do
         session_file "$file" '' || log "could not remove $session/$file"
     done
     log "greeter pids now: $(greeter_pids | tr '\n' ' ')"
