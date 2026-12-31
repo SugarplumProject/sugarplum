@@ -2,7 +2,7 @@
 # Sourced by sugarplum-vm-sddm-session.sh for its mode login, in a shell of its own. It drives the session only from outside, with
 # the keyboard, the mouse, the compositor's screenshots and its log, so the session can be that of a user who cannot read our
 # files. The runner supplies $stage, $payload, $logs, $sock, $ws_logdir, as_user and its functions.
-#   login_test   waits for the windows of Dock and Finder, clicks Calculator in the Dock, types 2+3= and checks the pixels: the
+#   login_test   waits for the windows of Dock and Finder, clicks Calculator in the Dock, computes 2+3 and checks the pixels: the
 #                menu bar has to be Calculator's and its display has to show 5. Leaves desktop.png and calculator.png in $logs
 #   still_there  checks the same pixels again, after another user was logged in too
 # With SUGARPLUM_HARNESS_SESSION_BESIDE_OF, login_test ends with the checks of sugarplum-vm-two-sessions.sh.
@@ -36,7 +36,8 @@ login_test() {
     aqua_input 18 mouse --hover "$ws_logdir/wayland.log" "$x,$y" || return 1
     wait_for "Calculator's window" 90 drawn_at 232x321 "$first" || return 1
     sleep 1
-    aqua_input 12 keys 3 -3 42 13 -13 -42 4 -4 13 -13 || return 1
+    # On the keypad, because its digits and its plus are the same keys in every keyboard layout.
+    aqua_input 12 keys 80 -80 78 -78 81 -81 28 -28 || return 1
     sleep 1.5
     snap calculator || return 1
     save_window_list calculator || true

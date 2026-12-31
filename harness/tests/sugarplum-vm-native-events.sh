@@ -9,7 +9,8 @@
 #     `PASS|FAIL front LABEL expected=calculator|textedit pid=... wid=...` for the front window at level 0 after each switch
 #     (lists aw-<label>.json). Before the Caps Lock step, with Calculator raised from behind TextEdit, it types 4 + 5 = there
 #     (calculator-typed.png) and opens its View menu and dismisses it with a click in TextEdit, with an APPLE_SKYLIGHT_MENU and
-#     a `PASS|FAIL menu LABEL` line each. A FAIL does not stop the sequence, but the run then exits nonzero.
+#     a `PASS|FAIL menu LABEL` line each. At the end it kills Calculator and prints `PASS|FAIL release calculator pid=...`: whether
+#     the server released the windows of its connection. A FAIL does not stop the sequence, but the run then exits nonzero.
 #   calculator  Calculator alone. It clicks 2, +, 3 and = and takes apple-skylight-result.png (5), then types Escape, 4, Shift+=
 #     (plus), 5 and = and takes apple-skylight-typed.png (9). Then it clicks View in the menu bar and the menu's Scientific item
 #     (labels menu-open and menu-chosen), then View again and Basic (menu-reopened and menu-basic), which opens the menu a
@@ -392,6 +393,26 @@ check_menu() { # LABEL yes|no
         echo "FAIL menu $label expected=$expected"
         failed_checks=$((failed_checks + 1))
     fi
+}
+# Kill Calculator, which leaves its windows behind, and check that the server releases them: it logs that for Calculator's own
+# connection, and a fresh window list ($logs/aw-released.json) has none of them. Polls for about 10 s.
+check_release() {
+    local host_pid line='' i
+    host_pid=$(ps -eo pid=,comm=,args= | awk -v exe="/Volumes/SystemRoot$SUGARPLUM_RUNTIME_APPLE/apps/Calculator.app/Contents/MacOS/Calculator" '$2=="mldr" && $3==exe {print $1}')
+    if [[ $host_pid =~ ^[0-9]+$ ]] && kill -KILL "$host_pid"; then
+        for ((i = 0; i < 20; i++)); do
+            if line=$(relay_windows_released "$logs/windowserver.log" "$calc_pid") \
+                && "$windowserver" window-list "$sock" aw-released.json --timeout 2 > /dev/null \
+                && python3 -I -c 'import json, sys; sys.exit(any(w["owner_pid"] == int(sys.argv[2]) for w in json.load(open(sys.argv[1]))["windows"]))' \
+                    "$logs/aw-released.json" "$calc_pid"; then
+                echo "PASS release calculator pid=$calc_pid windows=${line##* windows=}"
+                return 0
+            fi
+            sleep .5
+        done
+    fi
+    echo "FAIL release calculator pid=$calc_pid host_pid=${host_pid:-none}: ${line:-the server logged no release of its windows}"
+    failed_checks=$((failed_checks + 1))
 }
 # Click Calculator where TextEdit does not cover it: TextEdit at (118,54), 601x491, leaves only the top 3 points of
 # Calculator at (171,51), 232x321, visible, so a click on its buttons would hit TextEdit.
@@ -896,6 +917,7 @@ sleep 3 # as for calculator-typed
 aqua_snap "$sock" calculator-return
 snapshot_windows_and_screen deadline
 check_apps
+check_release
 if ((failed_checks)); then
     echo "paired: $failed_checks check(s) failed (see the FAIL lines)"
     exit 1

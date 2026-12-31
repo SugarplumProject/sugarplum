@@ -29,7 +29,7 @@ keep_runs=${SUGARPLUM_HARNESS_GC_KEEP_RUNS:-5}
 age_hours=${SUGARPLUM_HARNESS_GC_AGE_HOURS:-24}
 [[ $keep_runs =~ ^[0-9]+$ && $age_hours =~ ^[0-9]+$ ]] || { echo 'KEEP_RUNS and AGE_HOURS must be whole numbers' >&2; exit 2; }
 # Prefixes the runners reuse. Add a runner's new prefix here.
-keep_prefixes=' native-events finder dock db icons dock-launch relay memory cache-reserve '
+keep_prefixes=' native-events finder dock icons dock-launch memory cache-reserve '
 # Those of the runners from before the system image. The working trees of #223 and #229 still use them. Remove this line once both are
 # merged.
 keep_prefixes+='calculator-vm finder-diag apple-session apple-lsd-finder apple-db apple-icons apple-dock-launch apple-desktop memory-entry mach-relay apple-skylight image '
