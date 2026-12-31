@@ -52,7 +52,7 @@ Run `just` from the repository root for the [recipe list](Justfile):
 
 ## Build and packaging
 
-- Darling cross-build archive: `dist/darling-9898db4b29af-x86_64-debian13-opt-sugarplum-current.tar.zst` (~173 MB, rooted at `opt/sugarplum/current`, built December 28 from [our forks](docs/DARLING_FORKS.md), sha256 `efae75376ff3e36b3fc6d81b49d33d78319287cbe0511f30f6600460fe165d97`). Builds are not byte-reproducible, and the first configure of a build folder leaves unused `/work/build` search paths in the libraries that a later one does not.
+- Darling cross-build archive: `dist/darling-efee8fd4c4e7-x86_64-debian13-opt-sugarplum-current.tar.zst` (~173 MB, rooted at `opt/sugarplum/current`, built December 31 from [our forks](docs/DARLING_FORKS.md), sha256 `be89ace6da3cf50d66c3f248920f21d8b284e950f4fe4e17037631aa4948274e`). Builds are not byte-reproducible, and the first configure of a build folder leaves unused `/work/build` search paths in the libraries that a later one does not.
 - OrbStack reuses the source, build and ccache volumes `aqua4darling-src`, `aqua4darling-build-opt-sugarplum-current` and `aqua4darling-ccache`. `just build-dyld-probe` uses the same.
 
 ## Extracted Big Sur media

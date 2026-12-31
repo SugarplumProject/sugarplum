@@ -1096,3 +1096,18 @@ Moved from `HANDOFF.md`, newest first (#171). "Next" and "open" describe the tim
 
   `/usr/bin/true` never did, in 6,645 starts beside Darling. In every case the program that hung was in the state "running" and in no system call: `convert` itself, or `unix_chkpwd`, which checks the password for `sudo`. Why they don't finish is unknown. The samples are too small to say whether the fix changes how often it happens.
 - **Not tested:** the fix for Darling's libxpc itself, and Apple's `CVMServer`, which needs XPC shared memory too.
+
+## Darling shares read-only memory itself (#70)
+
+**December 31, 2026.** `xpc_shmem_create` in [our fork of Darling's libxpc](https://github.com/SugarplumProject/darling-libxpc/tree/sugarplum) now shares memory that the caller can only read, with `VM_PROT_IS_MASK`, so the workaround in `apple-lsd-shim.c` is gone. It has not been offered upstream. The build of Darling with an existing build folder took 98 seconds, and of the libraries that were compared (`dyld`, `libsystem_kernel`, `libxpc`) only the code of `libxpc` changed.
+
+- **Passed** (`BINARIES CURRENT manifest 0a26c1778be5393f3006cc442b2be55be62f9f52895753fbe57f6ba11a336406`, `fair`, stock dyld unchanged): `memory-entry`, whose case `readonly-create` is now required, and `paired`.
+- **Requests:** Finder sent `launchservicesd` 77 to 87 messages in each `menu-perf` run, as with the workaround (72 to 86). Without either it was 5,111 in a run of the night before.
+- **Speed is the same.** `menu-perf` on `main` with the workaround (`86977d3cadb1`) and with the fix in turn, each run after 30 s of `nominal`, which it then kept, and with the Mac 86 to 90% idle before it:
+
+| | Workaround | Fix in Darling |
+| --- | --- | --- |
+| Last menu after 30 rapid clicks | 3062, 4023, 3374 ms | 3151, 3229, 3441 ms |
+
+  Four earlier runs with the fix took 3384 (`fair`), 4289, 3814 and 3357 ms. So equal runs differ by up to a second, and the 2795 to 3050 ms of the night before are no baseline. `menu-perf` still fails on both sides: over the budget of 2 s, and no other menu opens when the pointer moves along the bar (#60).
+- **Not run:** `menus`, `finder-browse` and `dock-launch` with this Darling.

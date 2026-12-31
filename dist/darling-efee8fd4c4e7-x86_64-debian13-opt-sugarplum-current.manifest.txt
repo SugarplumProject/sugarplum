@@ -1,11 +1,12 @@
-commit: 9898db4b29af63e4d6180cb47bf67943e089c008
+commit: efee8fd4c4e7b59fdbc0346b55d74846df72eb9f
 upstream: a4b12bd622038b1c1209b069302c0fe2137aa996
 ours: 90945eeccf6bb379d8478f63dcb72aa55f062fae mldr: keep the private shared region free
 ours: 56decd6ba24f0daa0b9932c17a7f0b999b42f85a mldr: decrypt DSMOS-protected segments
 ours: 9898db4b29af63e4d6180cb47bf67943e089c008 Give every submodule an absolute address (not for upstream)
-built: 2026-12-28T09:30:00Z -> 2026-12-28T09:36:59Z (419s)
-base image: debian@sha256:a6a49c76a9f57125e5351d1fabd20e68b6ee5a0d4a2346dc95e793f240f081c9
-jobs: 6
+ours: efee8fd4c4e7b59fdbc0346b55d74846df72eb9f libxpc: share read-only memory with xpc_shmem_create
+built: 2026-12-31T01:02:14Z -> 2026-12-31T01:03:52Z (98s)
+base image: debian@sha256:db311a288aef4e4e0a3c2c1de9a948150774c7a16ac449fc117c899faff8902c
+jobs: 8
 
 ## clang --version
 Debian clang version 19.1.7 (3+b1)
@@ -168,7 +169,7 @@ DARLING_CROSS_BUILD:BOOL=ON
  827b26a1ee50a4331fd672ee5759fa453c775dea src/external/libunwind (remotes/origin/HEAD)
  2f7160450caec6d9c1a2a624d1a51d112ff26deb src/external/libutil (remotes/origin/HEAD)
  af964ae99cdb7fd74394be6652af00bc4b76e1ba src/external/libxml2 (v2.9.2-183-gaf964ae9)
- f65e6836d10f99a8ea56737b04e599853e852e02 src/external/libxpc (remotes/origin/HEAD)
+ 9f09f9c45bbf2083440edd0aa563db5390f3e7d9 src/external/libxpc (heads/sugarplum-70)
  cd46041baf3f131fe74032967566c7321adcaa01 src/external/libxpc/test/ctest (1.0.0-5-gcd46041)
  09ce226d115ccd28b78683496cd6309fc722c369 src/external/libxslt (v1.1.28-71-g09ce226d)
  a2b5e14faced1a5d5867f13c195651480a8e0466 src/external/lsof (remotes/origin/HEAD)
@@ -250,7 +251,7 @@ DARLING_CROSS_BUILD:BOOL=ON
  6ed70718492ff5a49f319d1d57a2896447c87086 src/external/zsh (remotes/origin/HEAD)
 
 ## ELF binaries (path relative to stage)
-opt/sugarplum/current/bin/darling: setuid ELF 64-bit LSB pie executable, x86-64, version 1 (SYSV), dynamically linked, interpreter /lib64/ld-linux-x86-64.so.2, BuildID[sha1]=4d8b4119a79dc3330e8afd589ac6bec99bfe08c5, for GNU/Linux 3.2.0, with debug_info, not stripped
+opt/sugarplum/current/bin/darling: setuid ELF 64-bit LSB pie executable, x86-64, version 1 (SYSV), dynamically linked, interpreter /lib64/ld-linux-x86-64.so.2, BuildID[sha1]=648a7c98f1d1342e881c3752304fc8b8a5335af5, for GNU/Linux 3.2.0, with debug_info, not stripped
 opt/sugarplum/current/bin/darlingserver: ELF 64-bit LSB pie executable, x86-64, version 1 (SYSV), dynamically linked, interpreter /lib64/ld-linux-x86-64.so.2, BuildID[sha1]=a3824a41dcb0cfcba9b42e0132c1a9134dc5faf8, for GNU/Linux 3.2.0, with debug_info, not stripped
 opt/sugarplum/current/libexec/darling/usr/libexec/darling/mldr: ELF 64-bit LSB pie executable, x86-64, version 1 (SYSV), dynamically linked, interpreter /lib64/ld-linux-x86-64.so.2, BuildID[sha1]=068f70993909d925527b449054a5da07e24772fa, for GNU/Linux 3.2.0, with debug_info, not stripped
 
