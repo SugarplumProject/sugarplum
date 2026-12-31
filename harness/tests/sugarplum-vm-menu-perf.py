@@ -62,9 +62,9 @@ GIVE_UP_S = 10.0
 IN_FLIGHT_S = 0.15
 BURST_GAP_S = 0.15
 # How long after the last click of the rapid phase the last menu may show. 2 s is the budget the owner
-# set on December 20, 2026; the last three runs measured 1.9 to 2.1 s. What is left is outside
-# WindowServer: HIToolbox's 236 ms fade per close, and Finder's synchronous launchservicesd requests for
-# want of XPC shared memory in Darling (roadmap goal 26). Real macOS is about 1.2 s.
+# set on December 20, 2026. Real macOS, in the Big Sur VM without a GPU and with the same clicks: 199 to 310 ms
+# in Finder and 5 to 63 ms in Calculator (harness/macos-probe/menu-perf.py). It waits out the same fade of
+# 236 ms for each close.
 RAPID_BACKLOG_BUDGET_S = 2.0
 MIN_BURST = 20
 

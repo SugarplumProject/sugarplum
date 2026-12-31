@@ -52,7 +52,7 @@ cp "$here/app/Info.plist" "$app/Contents/Info.plist"
     -o "$app/Contents/MacOS/SugarplumProbe" "$here"/app/*.m
 codesign -f -s - --identifier org.sugarplum.probe "$app"
 
-install -m 0755 "$here/probectl.py" "$here/launch.sh" "$here/tcc.sh" "$here/scenario.sh" "$here/reset.sh" "$out/"
+install -m 0755 "$here/probectl.py" "$here/menu-perf.py" "$here/launch.sh" "$here/tcc.sh" "$here/scenario.sh" "$here/reset.sh" "$out/"
 install -m 0644 "$here/common.sh" "$out/"
 install -m 0644 "$here/ws-activation.d" "$here/ws-ordering.d" "$here/ws-mig.d" "$here/client-transactions.d" "$here/key-translate.d" "$out/"
 

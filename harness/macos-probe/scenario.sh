@@ -6,7 +6,7 @@
 #   ./scenario.sh [--trace] [--ws-dtrace | --ws-dtrace-script NAME.d] [--client-dtrace APPNAME [--client-dtrace-script NAME.d]] [--trace-launched] [--trace-dock] [--app-arg ARG]... [--reset each|once|none]
 #                 [--reset-keep NAME]... [--out DIR] SCENARIO...
 #
-# Scenarios: paired click double-click drag keys-modifiers dead-key layout-key scroll scroll-wheel scroll-gesture menu-open menu-calculator status-items sheet
+# Scenarios: paired click double-click drag keys-modifiers dead-key layout-key scroll scroll-wheel scroll-gesture menu-open menu-calculator menu-perf-finder menu-perf-calculator status-items sheet
 # modal activation-launch activation-clicks close-key ordering-textedit ordering-finder ordering-raw
 # (see README.md, "Scenarios"). --trace launches TextEdit and Calculator through `launch.sh --trace`
 # (and without it `open`) go through launch.sh, which needs sudo: SUGARPLUM_HARNESS_SUDO_PASSWORD must be set.
@@ -607,6 +607,40 @@ sc_menu_calculator() {
     key "$KEY_ESCAPE"; nap 1
     pc windows >/dev/null; printf '%s\n' "$reply" >"$out/menu-calculator-closed.json"
 }
+# menu-perf-finder, menu-perf-calculator: the clicks of `just vm-test menu-perf`, timed by the tracer in the app, which writes only
+# the calls that menu-perf.py reports on. Finder is started again for it. `menu-perf.py report DIR...` on the Mac prints the times.
+menu_perf_filter=SLEventCreateNextEvent,SLSNewWindowWithOpaqueShapeAndContext,SLSSetWindowLevel,SLSTransactionSetWindowLevel,SLSOrderWindow,SLSOrderWindowList,SLSOrderFrontConditionally,SLSTransactionOrderWindow,SLSFlushWindow,SLSFlushWindowContentRegion,SLSSetWindowProperty
+menu_perf_prep() {   # menu_perf_prep BUNDLE_ID LAUNCH_ARGS...
+    local bundle=$1 log="$out/launch-menu-perf.log"
+    shift
+    mkdir -p "$out/trace-menu-perf"; chmod 0777 "$out/trace-menu-perf"
+    step "launch $bundle under the tracer"
+    "$here/launch.sh" --filter "$menu_perf_filter" "$@" >/dev/null 2>"$log" || { echo "FAIL: launch.sh $*" >&2; cat "$log" >&2; exit 1; }
+    nap 3
+    pc activate-app --bundle-id "$bundle"
+    nap 2
+}
+prep_menu_perf_finder() {
+    cap_owner=Finder
+    menu_perf_prep com.apple.finder --trace-dir "$out/trace-menu-perf" --settle 3 --launchd com.apple.Finder
+    key "$(kc n)" cmd
+    nap 2
+}
+prep_menu_perf_calculator() {
+    cap_owner=Calculator
+    menu_perf_prep com.apple.calculator --trace --relaunch /System/Applications/Calculator.app
+}
+menu_perf_drive() {
+    local marks="$out/menu-perf-$1-marks.txt" file
+    step "menu-perf on $1"
+    python3 "$here/menu-perf.py" drive "$1" >"$marks" || { echo "FAIL: menu-perf.py drive $1" >&2; exit 1; }
+    # Calculator is sandboxed, so its trace is in its container.
+    for file in "$HOME"/Library/Containers/com.apple.calculator/Data/sugarplum-trace/Calculator-*.jsonl; do
+        if [[ $1 == calculator && $file -nt $run_start_marker ]]; then cp "$file" "$out/trace-menu-perf/"; fi
+    done
+}
+sc_menu_perf_finder() { menu_perf_drive finder; }
+sc_menu_perf_calculator() { menu_perf_drive calculator; }
 # status-items: what SystemUIServer and ControlCenter send WindowServer when they start and when their menus open. Each is
 # killed (launchd starts it again), then each of its items is clicked open and closed. A stock guest shows no
 # SystemUIServer items, so the run puts Eject and Time Machine in its menuExtras; the domain is restored at the end and, if
