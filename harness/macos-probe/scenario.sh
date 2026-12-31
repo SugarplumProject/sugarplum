@@ -608,14 +608,17 @@ sc_menu_calculator() {
     pc windows >/dev/null; printf '%s\n' "$reply" >"$out/menu-calculator-closed.json"
 }
 # menu-perf-finder, menu-perf-calculator: the clicks of `just vm-test menu-perf`, timed by the tracer in the app, which writes only
-# the calls that menu-perf.py reports on. Finder is started again for it. `menu-perf.py report DIR...` on the Mac prints the times.
+# the calls that menu-perf.py reports on, or with --trace every call. Finder is started again for it. `menu-perf.py report DIR...` on the Mac prints the times.
 menu_perf_filter=SLEventCreateNextEvent,SLSNewWindowWithOpaqueShapeAndContext,SLSSetWindowLevel,SLSTransactionSetWindowLevel,SLSOrderWindow,SLSOrderWindowList,SLSOrderFrontConditionally,SLSTransactionOrderWindow,SLSFlushWindow,SLSFlushWindowContentRegion,SLSSetWindowProperty
+# Calls that are many and never leave the app. Give SUGARPLUM_HARNESS_TRACE_SKIP the same ones for a trace on Darling to compare with.
+menu_perf_skip=SLEventGetIntegerValueField,SLEventGetDoubleValueField,SLEventGetType,SLEventGetFlags,SLEventGetTimestamp,SLEventGetLocation,SLMainDisplayID,SLSMainConnectionID,SLGetDisplaysWithPoint,SLPixelAccessRelease
 menu_perf_prep() {   # menu_perf_prep BUNDLE_ID LAUNCH_ARGS...
-    local bundle=$1 log="$out/launch-menu-perf.log"
+    local bundle=$1 log="$out/launch-menu-perf.log" filter=()
     shift
+    if [[ $trace -eq 1 ]]; then filter=(--batch --skip "$menu_perf_skip" --max-calls 0); else filter=(--filter "$menu_perf_filter"); fi
     mkdir -p "$out/trace-menu-perf"; chmod 0777 "$out/trace-menu-perf"
     step "launch $bundle under the tracer"
-    "$here/launch.sh" --filter "$menu_perf_filter" "$@" >/dev/null 2>"$log" || { echo "FAIL: launch.sh $*" >&2; cat "$log" >&2; exit 1; }
+    "$here/launch.sh" ${filter[@]+"${filter[@]}"} "$@" >/dev/null 2>"$log" || { echo "FAIL: launch.sh $*" >&2; cat "$log" >&2; exit 1; }
     nap 3
     pc activate-app --bundle-id "$bundle"
     nap 2

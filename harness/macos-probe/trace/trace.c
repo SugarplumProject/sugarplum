@@ -6,11 +6,14 @@
 //   SUGARPLUM_HARNESS_TRACE_SKIP       comma-separated function names never logged (default none)
 //   SUGARPLUM_HARNESS_TRACE_MAX_CALLS  per-function cap on logged calls of generic wrappers
 //                                      (default 10000, 0 = unlimited)
+//   SUGARPLUM_HARNESS_TRACE_BATCH      1 = write the lines every 200 ms instead of one by one, for timings. A process
+//                                      that is killed loses the last ones
 #define _DARWIN_C_SOURCE
 #include "trace.h"
 
 #include <libproc.h>
 #include <dlfcn.h>
+#include <errno.h>
 #include <execinfo.h>
 #include <fcntl.h>
 #include <pthread.h>
@@ -29,6 +32,12 @@ static char *g_filter = NULL;     // ",name1,name2," or NULL
 static char *g_skip = NULL;       // ",name1,name2," or NULL
 static uint64_t g_max_calls = 10000;
 static __thread int tl_guard = 0;
+
+// Lines that wait to be written, with SUGARPLUM_HARNESS_TRACE_BATCH=1. NULL without it.
+enum { BATCH_SIZE = 8 << 20 };
+static char *g_batch = NULL;
+static size_t g_batch_len = 0;
+static pthread_mutex_t g_batch_lock = PTHREAD_MUTEX_INITIALIZER;
 
 void trace_guard_enter(void) { tl_guard++; }
 void trace_guard_leave(void) { tl_guard--; }
@@ -118,17 +127,81 @@ static void open_file(void) {
     }
 }
 
+// Call with g_batch_lock held.
+static void write_batch(void) {
+    for (size_t done = 0; done < g_batch_len;) {
+        ssize_t n = write(g_fd, g_batch + done, g_batch_len - done);
+        if (n < 0 && errno == EINTR) {
+            continue;
+        }
+        if (n <= 0) {
+            break;
+        }
+        done += (size_t)n;
+    }
+    g_batch_len = 0;
+}
+
+static void flush_batch(void) {
+    // A child of a fork has none, but the exit handler all the same.
+    if (!g_batch) {
+        return;
+    }
+    pthread_mutex_lock(&g_batch_lock);
+    write_batch();
+    pthread_mutex_unlock(&g_batch_lock);
+}
+
+static void *batch_writer(void *unused) {
+    tl_guard++;
+    for (;;) {
+        usleep(200 * 1000);
+        flush_batch();
+    }
+    return unused;
+}
+
+static void start_batches(void) {
+    pthread_t writer;
+    g_batch = (char *)malloc(BATCH_SIZE);
+    if (!g_batch) {
+        return;
+    }
+    if (pthread_create(&writer, NULL, batch_writer, NULL) != 0) {
+        free(g_batch);
+        g_batch = NULL;
+        return;
+    }
+    pthread_detach(writer);
+    atexit(flush_batch);
+}
+
 static void emit_line(jbuf *b) {
     if (g_fd < 0 || b->oom) {
         return;
     }
     jb_raw(b, "\n");
-    if (!b->oom) {
+    if (b->oom) {
+        return;
+    }
+    if (g_batch && b->len <= BATCH_SIZE) {
+        pthread_mutex_lock(&g_batch_lock);
+        if (g_batch_len + b->len > BATCH_SIZE) {
+            write_batch();
+        }
+        memcpy(g_batch + g_batch_len, b->buf, b->len);
+        g_batch_len += b->len;
+        pthread_mutex_unlock(&g_batch_lock);
+    } else {
         (void)!write(g_fd, b->buf, b->len);
     }
 }
 
 static void atfork_child(void) {
+    // The writer is not in the child, and what waits is the parent's to write. Another thread can have held the lock.
+    g_batch = NULL;
+    g_batch_len = 0;
+    pthread_mutex_init(&g_batch_lock, NULL);
     if (g_fd >= 0) {
         close(g_fd);
     }
@@ -177,6 +250,11 @@ __attribute__((constructor)) static void trace_init(void) {
     g_enabled = g_fd >= 0;
     pthread_atfork(NULL, NULL, atfork_child);
     if (g_enabled) {
+        // Exit handlers run from the last to the first: the counts have to come before the last batch is written.
+        const char *batch = getenv("SUGARPLUM_HARNESS_TRACE_BATCH");
+        if (batch && strcmp(batch, "1") == 0) {
+            start_batches();
+        }
         sp_generic_init();
         jbuf b;
         jb_init(&b);
@@ -387,12 +465,16 @@ void trace_end_skip(trace_call *c, int skip) {
 
 void trace_end(trace_call *c) {
     if (!c->on) return;
+    uint64_t end = now_ns();
     tl_guard++;
     void *frames[48];
     int n = 0;
     if (g_bt_frames > 0) {
         n = backtrace(frames, g_bt_frames + 2);
     }
+    char dur[32];
+    snprintf(dur, sizeof(dur), "%llu", (unsigned long long)(end - c->ns));
+    trace_extra_raw(c, "dur", dur);
     finish_record(c, frames, n, 2);
     tl_guard--;
 }

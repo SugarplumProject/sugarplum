@@ -64,6 +64,10 @@ run_traced "$scratch/cap" SUGARPLUM_HARNESS_TRACE_MAX_CALLS=5
 run_traced "$scratch/filter" SUGARPLUM_HARNESS_TRACE_FILTER=fk_six,fk_ten,fk_count \
     SUGARPLUM_HARNESS_TRACE_SKIP=fk_six
 run_traced "$scratch/unlimited" SUGARPLUM_HARNESS_TRACE_MAX_CALLS=0
+run_traced "$scratch/batch" SUGARPLUM_HARNESS_TRACE_MAX_CALLS=0 SUGARPLUM_HARNESS_TRACE_BATCH=1
+mkdir -p "$scratch/fork"
+env DYLD_INSERT_LIBRARIES="$scratch/libsugarplum-trace.dylib" SUGARPLUM_HARNESS_TRACE_DIR="$scratch/fork" \
+    SUGARPLUM_HARNESS_TRACE_MAX_CALLS=0 SUGARPLUM_HARNESS_TRACE_BATCH=1 "$scratch/test_main" fork
 # Sudden termination: _exit after the periodic _trace_counts interval, no atexit handlers.
 mkdir -p "$scratch/sudden"
 env DYLD_INSERT_LIBRARIES="$scratch/libsugarplum-trace.dylib" SUGARPLUM_HARNESS_TRACE_DIR="$scratch/sudden" \
@@ -72,7 +76,7 @@ ls "$scratch/full"
 
 echo "=== JSONL checks ==="
 python3 "$trace/test/check_trace.py" --full "$scratch/full" --cap "$scratch/cap" \
-    --filter "$scratch/filter" --unlimited "$scratch/unlimited" --sudden "$scratch/sudden"
+    --filter "$scratch/filter" --unlimited "$scratch/unlimited" --batch "$scratch/batch" --fork "$scratch/fork" --sudden "$scratch/sudden"
 
 echo "=== gen-trace-table.py on the real inputs ==="
 summary=$(python3 "$here/gen-trace-table.py" --out "$scratch/real-table.def")

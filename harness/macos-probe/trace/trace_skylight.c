@@ -282,7 +282,8 @@ static CGEventRef my_SLEventCreateNextEvent(void) {
         trace_arg_raw(&c, "event", f.buf);
         jb_free(&f);
         trace_ret_hex(&c, (uint64_t)(uintptr_t)ev);
-        trace_end(&c);
+        // Without a `dur`: the record begins after the call, once there is an event.
+        trace_end_skip(&c, 2);
     }
     return ev;
 }
