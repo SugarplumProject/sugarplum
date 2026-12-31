@@ -78,6 +78,7 @@ apple_trees=(ui opencl core finder-icons apps/Calculator.app apps/TextEdit.app)
 apple_signatures=(ui.sig opencl.sig core.sig finder-icons.sig)
 apple_daemons=(daemons/{launchservicesd,lsd,com.apple.lsd.plist,filecoordinationd,com.apple.FileCoordination.plist}
     daemons/{iconservicesagent,iconservicesd,com.apple.iconservices.iconservices{agent,d}.plist}
+    daemons/com.apple.{fontd.useragent,FontWorker}.plist
     daemons/{system,com.apple.iconservices{agent,d}}.sb)
 # The shared cache of 20G1443: its size, and the UUID in its header.
 cache=dyld/dyld_shared_cache_x86_64

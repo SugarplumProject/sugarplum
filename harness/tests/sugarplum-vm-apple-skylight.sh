@@ -241,6 +241,8 @@ for w in d["windows"]:
         helper_section 'RunningBoard (sugarplum-runningboardd)' 'sugarplum-runningboardd' "$DPREFIX/var/log/apple-runningboardd.stderr"
         helper_section lsd '/usr/libexec/lsd' "$DPREFIX/var/log/apple-db.stderr"
         helper_section 'filecoordinationd (starts when an app first needs it)' '/usr/sbin/filecoordinationd|apple-filecoordination' "$DPREFIX/var/log/apple-filecoordination.stderr"
+        helper_section 'fontd (starts when an app first needs it)' '/Support/fontd' "$DPREFIX/var/log/apple-fontd.stderr"
+        helper_section 'fontworker (starts when fontd needs it)' '/Support/fontworker' "$DPREFIX/var/log/apple-fontworker.stderr"
         echo "-- launchservicesd lines the run copied: $(wc -l < "$logs/launchservicesd.log" 2>/dev/null || echo 0)"
         tail -n 20 "$logs/launchservicesd.log" 2>/dev/null || true
         echo "== last 30 relay lines"

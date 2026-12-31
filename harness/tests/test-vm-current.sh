@@ -76,6 +76,7 @@ builder compat/shims/build-apple-lsd-list.sh apple-lsd-list dist/apple-lsd/list/
 builder compat/shims/build-apple-db.sh apple-db dist/apple-lsd/db/libapple-db-shim.dylib
 builder compat/shims/build-apple-filecoordination.sh apple-filecoordination dist/apple-lsd/filecoordination/libapple-filecoordination-shim.dylib
 builder compat/shims/build-apple-icons.sh apple-icons dist/apple-lsd/icons/libapple-icons-shim.dylib
+builder compat/shims/build-apple-fonts.sh apple-fonts dist/apple-lsd/fonts/libapple-fonts-shim.dylib
 builder scripts/build-dyld-probe.sh dyld-cache-probe dist/dyld-cache-probe dist/libdyld-cache-probe.dylib
 builder harness/macos-probe/build.sh trace dist/macos-probe/libsugarplum-trace.dylib
 mkdir -p "$r/scripts/container"
@@ -191,7 +192,7 @@ ran() { ((status == 0)) && said installed && said RAN; }
 # The run stopped before the test: the runner's command never reached the VM.
 stopped() { ((status != 0)) && ! grep -q '^export SUGARPLUM_HARNESS_VM_LOCK_TOKEN=' "$T/ssh"; }
 ws=$vm/sugarplum-work/stage/payload/bin/sugarplum-windowserver
-all='apple-db apple-filecoordination apple-icons apple-lsd apple-lsd-list dyld-cache-probe finder mach-o overlays probes windowserver'
+all='apple-db apple-filecoordination apple-fonts apple-icons apple-lsd apple-lsd-list dyld-cache-probe finder mach-o overlays probes windowserver'
 
 # --- current --------------------------------------------------------------------------------------------------------
 vm_test
@@ -319,7 +320,7 @@ vm_test
 ran && [[ $(builds) == 'finder overlays' ]] || fail "a changed overlay source: built '$(builds)'"
 echo changed >> "$r/compat/shims/a.c"
 vm_test
-ran && [[ $(builds) == 'apple-db apple-filecoordination apple-icons apple-lsd apple-lsd-list' ]] || fail "a changed shim source: built '$(builds)'"
+ran && [[ $(builds) == 'apple-db apple-filecoordination apple-fonts apple-icons apple-lsd apple-lsd-list' ]] || fail "a changed shim source: built '$(builds)'"
 echo changed >> "$r/harness/probes/a.c"
 vm_test
 ran && [[ $(builds) == probes ]] || fail "a changed test program: built '$(builds)'"
@@ -381,7 +382,7 @@ for f in image.manifest image/a.sh prefix-files.py; do [[ -s $vm/sugarplum-work/
 for f in stage/payload/shims/RunningBoard media/daemons/{launchservicesd,lsd,filecoordinationd,iconservicesd} stage/apple-lsd/apple-lsd-list; do
     [[ -s $vm/sugarplum-work/$f ]] || fail "$f is not on the VM"
 done
-[[ $(cd "$vm/sugarplum-work/stage/payload/shims" && LC_ALL=C && echo *) == 'RunningBoard libapple-db-shim.dylib libapple-filecoordination-shim.dylib libapple-icons-shim.dylib libapple-lsd-shim.dylib' ]] || fail "among our libraries: $(ls "$vm/sugarplum-work/stage/payload/shims")"
+[[ $(cd "$vm/sugarplum-work/stage/payload/shims" && LC_ALL=C && echo *) == 'RunningBoard libapple-db-shim.dylib libapple-filecoordination-shim.dylib libapple-fonts-shim.dylib libapple-icons-shim.dylib libapple-lsd-shim.dylib' ]] || fail "among our libraries: $(ls "$vm/sugarplum-work/stage/payload/shims")"
 grep -q "  $darling.tar.zst\$" "$vm/sugarplum-work/stage/darling-archive.sha256" && [[ ! -e $vm/sugarplum-work/stage/payload/darling-archive.sha256 ]] || fail 'nothing beside the payload names the Darling archive'
 echo new > "$r/dist/apple-lsd/icons/com.apple.new.plist"
 vm_test

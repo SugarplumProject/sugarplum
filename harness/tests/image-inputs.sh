@@ -84,7 +84,7 @@ make_payload() {
     printf "%s\n" /usr/lib/system/libquarantine.dylib /B/Two >> "$payload/images/calculator-boundary-selection.txt"
     put /F/Finder "$payload/images/finder-images.txt"
     put /D/Dock "$payload/images/dock-images.txt"
-    for f in RunningBoard sugarplum-runningboardd libapple-{lsd,db,dock-prefs,filecoordination,icons}-shim.dylib libapple-icons-cache.dylib; do put "our $f" "$payload/shims/$f"; done
+    for f in RunningBoard sugarplum-runningboardd libapple-{lsd,db,dock-prefs,filecoordination,icons,fonts}-shim.dylib libapple-icons-cache.dylib; do put "our $f" "$payload/shims/$f"; done
     for f in dyld-cache-probe libdyld-cache-probe.dylib; do put "our $f" "$payload/darling/$f"; done
     for f in sugarplum-windowserver sugarplum-mach-relay sugarplum-render-server; do put "our $f" "$payload/bin/$f"; done
     chmod 755 "$payload/bin/"*
@@ -123,9 +123,13 @@ for label, more in {
     "com.apple.lsd": {"ProgramArguments": ["/usr/libexec/lsd", "runAsRoot"]},
     "com.apple.iconservices.iconservicesd": {"ProgramArguments": [core + "iconservicesd"], "UserName": "_iconservices"},
     "com.apple.iconservices.iconservicesagent": {"ProgramArguments": [core + "iconservicesagent"]},
+    "com.apple.FontWorker": {"Program": "/System/Library/Frameworks/ApplicationServices.framework/Versions/A/Frameworks/ATS.framework/Versions/A/Support/fontworker"},
 }.items():
     with open(os.path.join(sys.argv[1], label + ".plist"), "wb") as f:
         plistlib.dump({"Label": label, **more}, f)
+# Its label is not its name.
+with open(os.path.join(sys.argv[1], "com.apple.fontd.useragent.plist"), "wb") as f:
+    plistlib.dump({"Label": "com.apple.xtyped", "ProgramArguments": ["/System/Library/Frameworks/ApplicationServices.framework/Frameworks/ATS.framework/Support/fontd"]}, f)
 PY
     sign_trees "$apple"
 }

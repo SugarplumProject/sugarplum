@@ -135,10 +135,10 @@ cleanup() {
         done
         log_since "$trace" "$trace_mark" | grep -ai iconservices > "$logs/icons.log"
         cp "$DPREFIX/var/log/apple-db.stderr" "$logs/apple-db.stderr" || rc=1
-        # launchd makes it when an app first needs the daemon.
-        if [[ -f $DPREFIX/var/log/apple-filecoordination.stderr ]]; then
-            cp "$DPREFIX/var/log/apple-filecoordination.stderr" "$logs/" || rc=1
-        fi
+        # launchd makes each when an app first needs the daemon.
+        for file in "$DPREFIX/var/log"/apple-{filecoordination,fontd,fontworker}.stderr; do
+            if [[ -f $file ]]; then cp "$file" "$logs/" || rc=1; fi
+        done
         log_since "$trace" "$trace_mark" | grep -aE '\[(lsd|Dock|apple-db-query) \(' > "$logs/db-trace.log" || rc=1
         if [[ $mode == dock-launch ]]; then
             log_since "$trace" "$trace_mark" | grep -aiE 'RunningBoard|RBSLaunch|LSOpen|executeLaunch' > "$logs/launch-trace.log" || true
