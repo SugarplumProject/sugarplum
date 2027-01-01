@@ -8,7 +8,8 @@
 #    given options. The sudo password (SUGARPLUM_HARNESS_BIGSUR_VM_PASSWORD from the environment or .env) goes over
 #    ssh's stdin into a `read`, not onto any command line. When scenario.sh exits 3 (screen locked, from reset.sh) it
 #    unlocks and retries once.
-#    While it runs, each line `HOST-INPUT wheel X,Y TURN...` of its output is a request (scenario scroll-wheel): run
+#    While it runs, each line `HOST-INPUT wheel X,Y TURN...` or `HOST-INPUT pointer STEP...` of its output is a request
+#    (scenarios scroll-wheel, minimize, tile-window and drag-window): run
 #    harness/vm/vm-input.sh --vm bigsur with those arguments and write `done` and its output, or `failed`, to
 #    host-input-reply in the output directory. Any other request is refused, which fails the scenario.
 # 3. scp -r the output directory to logs/vm/bigsur/scenarios-<date>/<NAME>/ (also after a failure) and print that path.
@@ -42,9 +43,10 @@ remote_cmd="bash -c 'IFS= read -r SUGARPLUM_HARNESS_SUDO_PASSWORD; export SUGARP
 
 # host_input REQUEST: does one HOST-INPUT request and answers it in the guest. Never reads stdin (the scenario's output).
 host_input_pattern='^wheel [0-9]{1,4},[0-9]{1,4}( (up|down|left|right)(\*[1-9][0-9]?)?(@[0-9]{1,4})?)+$'
+host_pointer_pattern='^pointer( ([0-9]{1,4},[0-9]{1,4}(@[0-9]{1,5})?|down|up|wait@[0-9]{1,5}|[+-][a-z0-9_]{1,16}))+$'
 host_input() {
     local request=$1 answer=failed output="" args
-    if [[ $request =~ $host_input_pattern ]]; then
+    if [[ $request =~ $host_input_pattern || $request =~ $host_pointer_pattern ]]; then
         read -r -a args <<<"$request"
         if output=$("$vmdir/vm-input.sh" --vm bigsur "${args[@]}" </dev/null); then answer="done"; fi
         [[ -z $output ]] || printf '%s\n' "$output"

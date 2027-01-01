@@ -6,7 +6,7 @@
 #   ./scenario.sh [--trace] [--ws-dtrace | --ws-dtrace-script NAME.d] [--client-dtrace APPNAME [--client-dtrace-script NAME.d]] [--trace-launched] [--trace-dock] [--app-arg ARG]... [--reset each|once|none]
 #                 [--reset-keep NAME]... [--out DIR] SCENARIO...
 #
-# Scenarios: paired click double-click drag keys-modifiers dead-key layout-key scroll scroll-wheel scroll-gesture menu-open menu-calculator menu-perf-finder menu-perf-calculator status-items sheet
+# Scenarios: paired click double-click drag keys-modifiers dead-key layout-key scroll scroll-wheel scroll-gesture menu-open menu-calculator menu-perf-finder menu-perf-calculator status-items minimize tile-window drag-window sheet
 # modal activation-launch activation-clicks close-key ordering-textedit ordering-finder ordering-raw
 # (see README.md, "Scenarios"). --trace launches TextEdit and Calculator through `launch.sh --trace`
 # (and without it `open`) go through launch.sh, which needs sudo: SUGARPLUM_HARNESS_SUDO_PASSWORD must be set.
@@ -763,6 +763,79 @@ sc_status_items() {
     note restore "menuExtras"
     restore_menu_extras
 }
+# ---- a window's title bar, with the VM's emulated pointer (run these through remote-scenario.sh) ----
+# point_at STEP POINTER_STEP...: input by the host, logged before and after, with the windows after it.
+point_at() {
+    local name=$1; shift
+    note "$name-start" "pointer $*"
+    host_input pointer "$@"
+    nap 1
+    snap "$name" "pointer $*"
+    pc windows --all --detail
+    printf '%s\n' "$reply" >"$out/$cur_scenario-$name-windows.json"
+}
+# minimized_tile: sets DX DY to the centre of the first minimized window in the Dock.
+minimized_tile() {
+    local line
+    pc dock-items
+    line=$(printf '%s' "$reply" | python3 -c '
+import json, sys
+for it in json.load(sys.stdin).get("items", []):
+    f = it.get("frame")
+    if it.get("subrole") == "AXMinimizedWindowDockItem" and f:
+        print("%d %d" % (f["x"] + f["w"] / 2, f["y"] + f["h"] / 2))
+        break
+')
+    [[ -n $line ]] || { echo "FAIL: no minimized window in the Dock" >&2; exit 1; }
+    read -r DX DY <<<"$line"
+}
+# minimize: TextEdit's window into the Dock and back, with the yellow button and with Cmd+M.
+prep_minimize() { ensure_textedit; }
+sc_minimize() {
+    local way
+    for way in button key; do
+        front_app TextEdit
+        winfind TextEdit
+        if [[ $way == button ]]; then
+            point_at minimize-button "$((W_X + 34)),$((W_Y + 14))" wait@300 down up wait@1500
+        else
+            point_at minimize-key +meta_l +m -m -meta_l wait@1500
+        fi
+        minimized_tile
+        point_at "restore-$way" "$DX,$DY" wait@300 down up wait@1500
+    done
+}
+# tile-window: TextEdit's window to the left half of the screen from the menu of the green button, then back.
+prep_tile_window() { ensure_textedit; }
+sc_tile_window() {
+    front_app TextEdit
+    winfind TextEdit
+    point_at tile-left "$((W_X + 54)),$((W_Y + 14))" wait@2000 "$((W_X + 150)),$((W_Y + 74))@300" wait@300 down up wait@3000
+    point_at tile-end 960,700 wait@300 down up wait@2500   # a click beside the other windows ends it: the old place again
+}
+# drag-window: title bar drags of a window in front and of one behind, at the edges of the screen, and presses that are no drag.
+prep_drag_window() {
+    ensure_textedit
+    launch_app Calculator /System/Applications/Calculator.app
+    separate_windows
+    front_app TextEdit
+}
+grip() { winfind "$1"; GX=$((W_X + W_W * 3 / 4)); GY=$((W_Y + 12)); }   # a place in the title bar without a control
+sc_drag_window() {
+    grip TextEdit; point_at press-only "$GX,$GY" wait@300 down wait@300 up
+    grip TextEdit; point_at drag-active "$GX,$GY" wait@300 down "$((GX + 60)),$((GY + 80))@400" wait@300 up
+    grip TextEdit; point_at drag-menu-bar "$GX,$GY" wait@300 down "$GX,4@400" wait@300 up
+    grip TextEdit; point_at drag-bottom "$GX,$GY" wait@300 down "$GX,798@500" wait@300 up
+    grip TextEdit; point_at drag-back "$GX,$GY" wait@300 down "$GX,80@500" wait@300 up
+    grip TextEdit; point_at drag-right "$GX,$GY" wait@300 down 1279,100@500 wait@300 up
+    grip TextEdit; point_at drag-left "$((W_X + 100)),$GY" wait@300 down 2,100@500 wait@300 up
+    grip TextEdit; point_at drag-centre "$GX,$GY" wait@300 down 700,100@500 wait@300 up
+    # a press on a button that leaves it is no drag
+    winfind TextEdit; point_at drag-from-button "$((W_X + 34)),$((W_Y + 14))" wait@300 down "$((W_X + 200)),$((W_Y + 90))@300" wait@300 up
+    grip Calculator; point_at drag-command "$GX,$GY" wait@300 +meta_l down "$((GX - 40)),$((GY + 50))@400" wait@300 up -meta_l
+    grip Calculator; point_at drag-inactive "$GX,$GY" wait@300 down "$((GX - 40)),$((GY + 50))@400" wait@300 up
+}
+
 prep_sheet() { cap_owner=SugarplumProbe; }
 sc_sheet() {
     pc test close
