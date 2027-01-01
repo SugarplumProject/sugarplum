@@ -69,6 +69,25 @@ quit_front() {
     cat "$logs/quit-$id.list"
     return 1
 }
+# Command-H. The next app with a menu bar comes to the front, never Dock, whose window is on screen too.
+hide_front() { # NAME
+    local hidden name n
+    hidden=$(ws_active_pid)
+    keys 125 35 -35 -125
+    for ((n=0; n<20; n++)); do
+        sleep .2
+        [[ $(ws_active_pid) == "$hidden" ]] || break
+    done
+    list_front "$logs/hide-$1.list"
+    for name in TextEdit finder; do
+        if [[ $(lsd_app_field "com.apple.$name" 3 "$logs/hide-$1.list") == "$(ws_active_pid)" ]]; then
+            front "$name" "hide-$1-next"
+            return
+        fi
+    done
+    echo "After $1 was hidden, neither TextEdit nor Finder is in front (pid=$(ws_active_pid))" >&2
+    return 1
+}
 # Where a window ended up, from the lines of an operations log: sets left, top, width and height. An app may draw a window once
 # at (0,0) and then only move it, so every line with a place counts, not just a frame's.
 window_frame() { # OPS WID
@@ -423,6 +442,10 @@ read -r x y < <(sed -nE "s/.*window flushed pid=$relaunch_pid .*pos=\\(([0-9]+),
 display_region="52x42+$((x+175))+$((y+30))"
 check_menu_frame calculator-relaunch
 calc_pid=$relaunch_pid
+hide_front calculator
+aqua_input 18 mouse --hover "$log" "$tx,$ty"
+sleep 2
+front calculator unhidden
 quit_front calculator
 mouse 145,185
 sleep 1

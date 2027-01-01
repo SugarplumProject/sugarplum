@@ -489,6 +489,17 @@ list "$logs/aw-deadline.json" 200 100 true 232 321
     for name in "${apple_skylight_expected_unhandled[@]}"; do echo "WARN x: unhandled routine=$name id=3"; done
 } > "$logs/windowserver.log"
 [[ $(result) == 'APPLE_SKYLIGHT_RESULT ok reasons=none' ]] || fail "expected unhandled: $(result)"
+# A UI element may be in front, but it never gets the menu bar. A pid is the app that connected from it last.
+cp "$logs/windowserver.log" "$tmp/before-bar-owner.log"
+cat >> "$logs/windowserver.log" <<'EOF'
+INFO sugarplum_windowserver_base::skylight::handshake: Mach connection pid=77 cid=65550 bundle=com.apple.dock flags=0
+INFO sugarplum_windowserver_base::operations::ordering: app activated pid=77 previous=None
+DEBUG sugarplum_windowserver_base::operations::ordering: menu bar owner pid=200 cid=65538
+EOF
+[[ $(result) == 'APPLE_SKYLIGHT_RESULT ok reasons=none' ]] || fail "Dock in front without the menu bar: $(result)"
+echo 'DEBUG sugarplum_windowserver_base::operations::ordering: menu bar owner pid=77 cid=65550' >> "$logs/windowserver.log"
+[[ $(result) == 'APPLE_SKYLIGHT_RESULT degraded reasons=bar-owner:dock' ]] || fail "Dock with the menu bar: $(result)"
+mv "$tmp/before-bar-owner.log" "$logs/windowserver.log"
 # No Mach connection for Calculator, and no log: every reason.
 grep -v 'Mach connection' <(base_log) > "$logs/windowserver.log"
 [[ $(result) == 'APPLE_SKYLIGHT_RESULT degraded reasons=no-connection,not-visible,not-drawn' ]] || fail "no connection: $(result)"
