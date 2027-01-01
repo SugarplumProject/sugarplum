@@ -70,6 +70,14 @@ mark=$(log_mark "$log")
 is 'an empty log'
 write a; rotate; write b
 is 'a log that was empty' a b
+# For some minutes after a rotation it has the time in its name.
+new_log
+write old1; rotate; write old2
+mark=$(log_mark "$log")
+write a; mv "$log" "$log.T1798808532"; write b
+is 'a log with the time in its name' a b
+mv "$log.T1798808532" "$log.0"
+is 'the same with its later name' a b
 # One that begins like the marked one, but is another.
 new_log
 write same

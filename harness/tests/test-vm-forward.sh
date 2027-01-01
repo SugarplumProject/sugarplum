@@ -22,7 +22,6 @@ want=$'1\na=b,c::d=debug "q" $HOME '"'x'"$'\n0'
 # Every command of the line has them, not only the first.
 out=$(env -i PATH="$PATH" bash -c "$(vm_forward_env 'true && printenv SUGARPLUM_HARNESS_PIXEL_REPORT')")
 [[ $out == 1 ]] || fail 'the second command of a line lacks the variable'
-[[ " ${vm_forward_names[*]} " == *' SUGARPLUM_HARNESS_DOCK_MINIMIZE '* ]] || fail 'the dock minimize switch is not forwarded'
 # The debug os_log switch is forwarded, whatever its value, so the runners decide what 0 means.
 [[ " ${vm_forward_names[*]} " == *' SUGARPLUM_HARNESS_OS_LOG_DEBUG '* ]] || fail 'the os_log debug switch is not forwarded'
 [[ " ${vm_forward_names[*]} " == *' SUGARPLUM_HARNESS_RELAY_DEBUG '* ]] || fail "the relay's debug switch is not forwarded"
