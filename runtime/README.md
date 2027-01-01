@@ -8,11 +8,13 @@ The scripts of the desktop session: what installs it, what the system image is m
 
 | Place | What it is |
 | --- | --- |
-| `/opt/sugarplum/payload` | Our files: these scripts, the compositor, the Mach relay, our libraries, and Darling. No file of Apple's. |
-| `/opt/sugarplum/payload.previous` | Our files of the version before, if there is one. |
+| `/opt/sugarplum/versions/<ID>` | The files of an installed [version](#versions): these scripts, the compositor, the Mach relay, our libraries, and Darling. No file of Apple's. |
+| `/opt/sugarplum/payload` | A link to the version that is in use. This link decides. |
+| `/opt/sugarplum/payload.previous` | A link to the version before, if there is one. |
+| `/opt/sugarplum/chosen` | A link to the version to go back to. It is there only while a temporary version is in use. |
 | `/opt/sugarplum/apple/20G1443` | Apple's files from Big Sur, with the shared cache. |
 | `/opt/sugarplum/images/<ID>` | A [system image](#the-system-image). Others than root can enter only the one in use. |
-| `/opt/sugarplum/current` | A link to the image that is in use. |
+| `/opt/sugarplum/current` | A link to the image that is in use, which is the one of `payload`. |
 | `/opt/sugarplum/previous` | A link to the image of `payload.previous`, which can be the one in use. Neither is there without the other. |
 | `/opt/sugarplum/lock` | An empty file that a running session or install has locked. |
 | `/etc/sugarplum/dsmos-key` | The DSMOS key. |
@@ -22,7 +24,7 @@ The scripts of the desktop session: what installs it, what the system image is m
 | `~/.local/share/sugarplum/prefix` | The user's Darling prefix. Each user has one. |
 | `~/.local/state/sugarplum` | The user's logs, and the socket of the running session. |
 
-Only root can change the first eleven, and every user can read them, but for the images that are not in use. The last two follow `XDG_DATA_HOME` and `XDG_STATE_HOME`.
+Only root can change the first thirteen, and every user can read them, but for the images that are not in use. The last two follow `XDG_DATA_HOME` and `XDG_STATE_HOME`.
 
 Several users can be logged in to a session at once. The contents of a window are in memory that only the app and the compositor of its session have, so other users can neither read nor change them.
 
@@ -31,27 +33,47 @@ Several users can be logged in to a session at once. The contents of a window ar
 [`install.sh`](install.sh) does it, as root. `sugarplum setup` and `sugarplum update` run it, and so does `just vm-test` on the test VM. Darling is in the payload.
 
 ```sh
-install.sh install --payload DIR [--apple DIR] [--key FILE] [--repair] [--development]
+install.sh install --payload DIR [--apple DIR] [--key FILE] [--repair] [--development] [--name NAME] [--temporary]
 install.sh rollback
+install.sh switch NAME|ID
+install.sh back
+install.sh remove NAME|ID
 install.sh uninstall
 install.sh tidy
 install.sh in-use
 ```
 
 - It can run again at any time. What has not changed stays as it is, and the shared cache is not copied again. Without `--apple` or `--key`, the installed ones stay.
-- It makes a new system image if anything that goes into one has changed, and then switches to it. The payload before stays with its image, older ones are deleted.
+- It makes a new system image if anything that goes into one has changed, and then switches to it. The version before stays with its image, and so do [versions with a name](#versions).
 - `rollback` switches to that version, and keeps the one of now. So a second `rollback` comes back. It also works after a change that is in no image, such as one of the compositor. If the image is another one, its files are checked first.
-- With `--development`, the installed payload has a file `development` with the folder that it came from, and `sugarplum doctor` says so. `sugarplum update --from FOLDER` and the harness install this way. The file goes with its payload in a `rollback`, and the next `install` without the option removes it. A payload that differs in nothing else is no new version, so the one before stays.
+- With `--development`, the installed version has a file `development` with the folder that it came from, and `sugarplum doctor` says so. `sugarplum update --from FOLDER` and the harness install this way. The file goes with its version in a switch, and the next `install` of the same files without the option removes it. A payload that differs in nothing else is no new version, so the one before stays.
 - It refuses while any user has a session or another `install.sh` runs, and it does not switch to another image while a Darling runs from one. All that a Darling uses without a session is in its image, so an update or a `rollback` of our other files does not mind it. While it runs, a login ends at once and says so.
 - `in-use` says whose session or Darling that is, and changes nothing.
-- If it is cut short, the old version is in use, or the new one, or no session starts. The next `install` or `rollback` puts that in order first.
+- If it is cut short, the old version is in use, or the new one, or no session starts. The next run that changes something puts that in order first, and `rollback` still has the right version to go to.
 - The exit codes and what `--progress` prints are at the top of the script, for programs that call it.
 - Any user can lock `/opt/sugarplum/lock`, and so keep an install waiting for as long as they like. The error then names the program and the user, so that root can end it.
-- What a run that was cut short left takes no space from the next one, which removes it first. `tidy` does only that. `sugarplum setup` runs it before it unpacks an installer.
+- What a run that was cut short left takes no space from the next one, which removes it first. `tidy` does only that, and removes the versions that do not have to stay. `sugarplum setup` runs it before it unpacks an installer.
 - It reads the given files with the rights of the user they belong to, and not with root's. If that user cannot read one of them, it fails.
 - It makes no prefix and changes none.
 - `uninstall` removes what `install` and `sugarplum setup` made, also images that are damaged and what was cut short. If something of that can't be removed, it fails. The prefixes and logs of the users stay. So does a file in `/opt/sugarplum` that isn't Sugarplum's, and it says so.
 - SDDM reads its setting only when it starts. `install` says so if SDDM has to be restarted once.
+
+### Versions
+
+Several versions can be installed side by side, so that somebody who works on Sugarplum can go from one branch to another without a new build or copy. `sugarplum versions` lists them, `sugarplum switch NAME` goes to one, and `sugarplum versions remove NAME` removes one. The names come from `sugarplum update --from FOLDER --name NAME`. [`just deploy`](../harness/README.md#deploy) and `just vm-test` use the name of the branch. All of this is for development, so the command's help does not show it, and a user who installs the package has only the version in use and the one before.
+
+- A version has an ID of 12 hex digits, and can have a name. The same files with another name are another version. Files that are the same in two versions, such as Darling's archive, are one file on the disk, and two versions can have the same image. So another version takes little space.
+- `switch` copies and builds nothing. It takes the newest version of that name, and checks the files of its image first if that is another one. The next `rollback` comes back.
+- The version in use, the one before and the chosen one always stay. Of the others, an install removes those without a name, those that have a newer one of the same name, and those whose image is gone. Of the rest the last 8 that were used stay. If the disk is full, the one that was used longest ago goes first.
+- With `--temporary` a version is in use only until `back`, which goes to the one before it: the chosen one. A temporary version never is the one that `rollback` goes to. Any other `install`, `switch` or `rollback` goes back first. `just vm-test` installs this way.
+- `remove` refuses to remove the version in use and the chosen one.
+- An installation from before there were versions becomes one with them at the next run. Nothing is copied for that.
+
+All versions use the same prefix of a user:
+
+- Each login moves away what hides a file of the image in use ([more](#what-a-login-does)), also after a switch.
+- What an app wrote with one version is there in another one, also if the older one does not know it.
+- A prefix that another version has made with another layout (`layout` in `.sugarplum-image-prefix`) is refused. `session.log` says so.
 
 ## The system image
 
@@ -60,7 +82,7 @@ An image has everything that is the same for all users: Darling, Big Sur's files
 - [`image.py`](image.py) makes an image from the payload and Apple's files. [`image.manifest`](image.manifest) says what goes in, line by line.
 - Nothing ever writes to a finished image. An update makes a new one beside it and only then moves the link `current`. A file that has not changed is the same file in both, so a new image takes little space.
 - The ID comes from all the files that the image is made from. `image.json` in the image has their hashes, and those of every file in it. `image.py verify IMAGE` compares the files with it.
-- An install reads the image in use only with `--repair`. If a file in it was damaged, it makes the image again from the payload and Apple's installed files, and exchanges the two in one step. It needs neither the installer nor the key for that. It refuses while a Darling runs. `sugarplum setup` does all of this, and `sugarplum doctor` only looks. The version before stays as it is: if it has the same damaged file, `rollback` refuses to go back to it.
+- An install reads the image in use only with `--repair`. If a file in it was damaged, it makes the image again from the payload and Apple's installed files, and exchanges the two in one step. It needs neither the installer nor the key for that. It refuses while a Darling runs. `sugarplum setup` does all of this, and `sugarplum doctor` only looks. The other versions stay as they are: if one has the same damaged file, `rollback` and `switch` refuse to go to it.
 - An image that is not in use has the mode 0700, so that nobody can start the old Darling in it, which is setuid. Its files are never touched, since they can be those of the image in use too.
 - An older image is checked before it is used again, and so is every file that a new image shares with the one before. What is damaged is made again.
 
