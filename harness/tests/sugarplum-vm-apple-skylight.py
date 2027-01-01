@@ -58,10 +58,12 @@ menu     prints one line, for a menu step the runner has just done:
 result   prints the last line of the run:
            APPLE_SKYLIGHT_RESULT ok reasons=none
            APPLE_SKYLIGHT_RESULT degraded reasons=startup,no-connection,not-visible,not-drawn,browser-not-visible,browser-not-drawn,
-                                                   menu:LABEL,layout:LETTERS,unhandled:A+B   (on one line)
+                                                   menu:LABEL,layout:LETTERS,bar-owner:A+B,unhandled:A+B   (on one line)
          `ok` only if every app's connection was made, its window is visible and drawn, and every `unhandled routine=`
          the server logged, whichever app asked, is one of the --expect-unhandled names (the runner's list of routines known
          to be missing). With more than one app the reasons about one name it, as in `textedit:not-drawn`.
+         `bar-owner` names the apps without a menu bar of their own (UI_ELEMENTS) that the server gave the menu bar to at any
+         time in the run, from its `menu bar owner pid=P` lines, whichever apps were asked about.
          --startup-failed says that the runner did not see a window it waits for, so no input step ran (`startup`).
          --require-menus says that the menu steps ran: each label whose `menu` line does not have the state MENU_STEPS
          wants, `unknown` included, is a `menu:LABEL` of its own.
@@ -79,6 +81,8 @@ from pathlib import Path
 BUNDLES = {"calculator": "com.apple.calculator", "textedit": "com.apple.textedit", "finder": "com.apple.finder",
            "dock": "com.apple.dock", "systemuiserver": "com.apple.systemuiserver",
            "controlcenter": "com.apple.controlcenter"}
+# The apps that are UI elements (LSUIElement), which can be in front but never own the menu bar.
+UI_ELEMENTS = ("dock", "systemuiserver", "controlcenter")
 MENU_LEVEL = 101  # kCGPopUpMenuWindowLevel
 DOCK_LEVEL = 20  # kCGDockWindowLevel
 STATUS_LEVEL = 25  # kCGStatusWindowLevel
@@ -101,6 +105,17 @@ def app_pid(lines, name):
             if pid is not None and pid.isdigit():
                 return int(pid)
     return None
+
+
+def ui_bar_owners(lines):
+    """The UI elements that owned the menu bar at some time. A pid counts as the app that connected from it last."""
+    names, bundles, found = {BUNDLES[name]: name for name in UI_ELEMENTS}, {}, set()
+    for line in lines:
+        if "Mach connection" in line:
+            bundles[token(line, "pid")] = token(line, "bundle")
+        elif "menu bar owner" in line and (name := names.get(bundles.get(token(line, "pid")))):
+            found.add(name)
+    return sorted(found)
 
 
 def listings(logdir, label=None):
@@ -273,6 +288,8 @@ def result_line(lines, apps, expected, startup_failed, menus, browser=None, lett
     reasons += ["menu:" + label for label, onscreen in menus.items() if onscreen != MENU_STEPS[label]]
     if letters and (got := layout_letters(lines, apps[0]["pid"])) != letters:
         reasons.append("layout:" + got)
+    if owners := ui_bar_owners(lines):
+        reasons.append("bar-owner:" + "+".join(owners))
     unexpected = sorted({m.group(1) for line in lines for m in [UNHANDLED.search(line)] if m} - set(expected))
     if unexpected:
         reasons.append("unhandled:" + "+".join(unexpected))
