@@ -24,12 +24,19 @@ check-quick: check-here
 # This repository's own checks: `check-commit` and the harness tools' offline tests, the slow ones first
 check-here: check-commit (_checked-out "rust" "skylight-protocol")
     scripts/run-parallel.sh \
+        'bash harness/tests/test-install.sh kills-named' \
+        'bash harness/tests/test-install.sh kills-chosen' \
+        'bash harness/tests/test-install.sh kills-uninstall' \
+        'bash harness/tests/test-install.sh kills-before' \
+        'bash harness/tests/test-install.sh kills-old' \
+        'bash harness/tests/test-install.sh old' \
         'bash harness/tests/test-install.sh kills' \
         'bash harness/tests/test-install.sh kills-back' \
         'bash harness/tests/test-install.sh files' \
         'bash harness/tests/test-install.sh repair' \
         'bash harness/tests/test-install.sh kills-same-image' \
         'bash harness/tests/test-install.sh versions' \
+        'bash harness/tests/test-install.sh named' \
         'bash harness/tests/test-install.sh images' \
         'bash harness/tests/test-install.sh development' \
         'bash harness/tests/test-install.sh uninstall' \

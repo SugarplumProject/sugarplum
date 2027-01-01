@@ -19,6 +19,11 @@
 # 10. --repair makes a damaged image that is in use again, with the same ID, from what is installed. Nothing damaged is taken over, and the
 #     version before stays as it is. A run that is killed or stopped leaves the damaged one or the whole one;
 # 11. with --development the installed payload says from which folder it is. That goes with it in a rollback, and is no other version.
+# 12. a version with a name stays beside others, up to the limit, and a switch to it copies and makes nothing. A file that is the same in two
+#     versions is one file, but a damaged one never gets into another. A temporary version is never the one before, and every command but
+#     another temporary install ends its use. A run that is killed at any step leaves all that to the next one;
+# 13. an installation from before there were versions becomes one with them without a copy, also one that was cut short, and after an
+#     install.sh of an older working tree.
 # The tests are in install/, in parts that are independent, each with an installation of its own. Without an argument this runs all of
 # them, some at the same time. `test-install.sh PART` runs only that one.
 # Needs Bash 5. If it is run as root, on Linux, 5 is done with a real other user too. After a change to how install.sh reads files,
@@ -27,7 +32,7 @@
 set -Eeuo pipefail
 ((BASH_VERSINFO[0] >= 5)) || { echo "FAIL: needs Bash 5 (this is $BASH_VERSION); run it from the dev shell" >&2; exit 1; }
 here=$(cd "$(dirname "$0")" && pwd)
-parts=(kills kills-back files repair kills-same-image images versions development uninstall)
+parts=(kills-chosen kills-uninstall kills-before kills-old old kills-named kills kills-back files named repair kills-same-image images versions development uninstall)
 if (($# == 0)); then
     exec "$here/../../scripts/run-parallel.sh" "${parts[@]/#/$(printf '%q' "$BASH") $(printf '%q' "$here")/test-install.sh }"
 fi

@@ -58,6 +58,7 @@ damage_all() {
     put file "$opt/versions/0123456789ab.new-abcdef/bin/file"
     put file "$opt/versions/0123456789ab/bin/file"
     ln -s versions/0123456789ab "$opt/payload.before"
+    ln -s /nowhere "$opt/chosen"
     put file "$opt/images/0123456789abcdef.new-abcdef/bin/file"
     put file "$opt/images/0123456789abcdef/bin/file"
     ln -s /nowhere "$opt/images/00000000000000ff"

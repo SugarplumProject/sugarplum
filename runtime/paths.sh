@@ -12,8 +12,9 @@
 #       image-id         the ID of the image that it made from all of this
 #       development      only if it was installed with --development, as `sugarplum update --from FOLDER` does: a line with the folder that
 #                        it came from
-#     Beside the link are others, which only install.sh changes: payload.previous to the version before, and payload.before for a moment
-#     during a switch
+#       name             only if it was installed with --name: a line with the name
+#     Beside the link are others, which only install.sh changes: payload.previous to the version before, chosen to the one to go back to
+#     while a temporary version is in use, and payload.before for a moment during a switch
 #   SUGARPLUM_RUNTIME_APPLE    Apple's files, from Big Sur 20G1443:
 #       dyld/            the shared cache
 #       daemons/         launchservicesd, lsd, filecoordinationd and the icon services as Apple ships them, with their jobs and

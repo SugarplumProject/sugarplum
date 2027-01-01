@@ -174,7 +174,11 @@ is_state() { # WHAT STATE
     is_version "$1" "$version" "$before" "$chosen"
 }
 uninstall() { installer uninstall --root "$root"; }
-
+named() { installer install --payload "$payload" --root "$root" --name "$1" "${@:2}"; } # NAME [OPTION...]
+try() { named "$1" --temporary; } # NAME
+switch() { installer switch "$1" --root "$root" "${@:2}"; } # NAME|ID [OPTION...]
+back() { installer back --root "$root" "$@"; }
+remove() { installer remove "$1" --root "$root"; } # NAME|ID
 tidy() { installer tidy --root "$root"; }
 develop() { installer install --payload "${1:-$payload}" --root "$root" --development; } # [FOLDER]
 # A Darling that starts as the image is closed: at any earlier time it is found before. The image is open again.
@@ -186,6 +190,24 @@ late_darling() { # WHAT COMMAND...
     fails 4 'Darling is running (pid 4711)' "$1"
     [[ $(cat "$tmp/mode") == 755 && $(stat -c %a "$opt/$(active)") == 755 ]] || fail "$1: the image is closed"
     aside "$root/proc/4711"
+}
+# Three named versions, of which n-three is in use and n-two is the one before. two-b in n-one has the same image as two. In the other one
+# the temporary version n-four is in use.
+make_named() {
+    local version
+    use "$tmp/start-named"
+    mkdir -p "$root/proc"
+    give first
+    install_all
+    for version in one:two-b two:two three:three; do
+        give "${version#*:}"
+        named "n-${version%:*}"
+    done
+    is_state 'the named versions' three,two,
+    copy_root "$root" "$tmp/start-chosen"
+    give four
+    try n-four
+    is_state 'the temporary version' four,two,three
 }
 # The first with the version three, and two-b before it. The others with two and one, and with two-b and two.
 make_versions() {
