@@ -46,7 +46,7 @@ prepare_in_prefix() {
     mkdir -p "$prefix/private/tmp"
     chmod 1777 "$prefix/private/tmp"
     # A log of an earlier run would be taken for one of this run.
-    rm -f "$prefix/var/log"/{apple-{launchservicesd,filecoordination,db,fontd,fontworker,runningboardd},iconservices{d,agent}}.stderr
+    rm -f "$prefix/var/log"/{apple-{launchservicesd,filecoordination,appleeventsd,db,fontd,fontworker,runningboardd},iconservices{d,agent}}.stderr
     # +[_LSDefaults userContainerURL] checks the first of these before calling _dirhelper.
     mkdir -p "$prefix/var"/{log,db/{aqua-lsd,aqua-icon-cache,sugarplum/fonts}}
     # Darwin's vault creation operation returns ENOTSUP on this prefix, so this is an ordinary directory that only the user can enter.

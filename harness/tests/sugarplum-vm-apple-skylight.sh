@@ -241,6 +241,7 @@ for w in d["windows"]:
         helper_section 'RunningBoard (sugarplum-runningboardd)' 'sugarplum-runningboardd' "$DPREFIX/var/log/apple-runningboardd.stderr"
         helper_section lsd '/usr/libexec/lsd' "$DPREFIX/var/log/apple-db.stderr"
         helper_section 'filecoordinationd (starts when an app first needs it)' '/usr/sbin/filecoordinationd|apple-filecoordination' "$DPREFIX/var/log/apple-filecoordination.stderr"
+        helper_section 'appleeventsd (starts when an app first needs it)' '/CoreServices/appleeventsd|apple-appleeventsd' "$DPREFIX/var/log/apple-appleeventsd.stderr"
         helper_section 'fontd (starts when an app first needs it)' '/Support/fontd' "$DPREFIX/var/log/apple-fontd.stderr"
         helper_section 'fontworker (starts when fontd needs it)' '/Support/fontworker' "$DPREFIX/var/log/apple-fontworker.stderr"
         echo "-- launchservicesd lines the run copied: $(wc -l < "$logs/launchservicesd.log" 2>/dev/null || echo 0)"
@@ -252,5 +253,5 @@ for w in d["windows"]:
 }
 # The host's Darling processes (pid, parent, state, command) at this moment: which helpers run and under which pid.
 snapshot_processes() {
-    ps -eo pid=,ppid=,stat=,args= | grep -E 'mldr|launchservicesd|runningboard|/lsd|filecoordination|sugarplum-mach-relay|sugarplum-render-server|darlingserver|launchd' | grep -v grep > "$1" || true
+    ps -eo pid=,ppid=,stat=,args= | grep -E 'mldr|launchservicesd|runningboard|/lsd|filecoordination|appleeventsd|sugarplum-mach-relay|sugarplum-render-server|darlingserver|launchd' | grep -v grep > "$1" || true
 }
