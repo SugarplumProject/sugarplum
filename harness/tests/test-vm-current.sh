@@ -26,7 +26,7 @@ cp "$repo"/harness/tools/{tree-sig.py,media.sh} "$r/harness/tools/"
 cp "$repo"/scripts/{in-submodule,submodule-pin}.sh "$r/scripts/"
 mkdir "$r/scripts/lib"
 cp "$repo"/scripts/lib/{builds,package}.sh "$r/scripts/lib/"
-cp "$here/sugarplum-vm-binaries.sh" "$r/harness/tests/"
+cp "$here"/sugarplum-vm-{binaries,back}.sh "$r/harness/tests/"
 printf '%s\n' SUGARPLUM_HARNESS_DEBIAN_VM_USER=tester "SUGARPLUM_HARNESS_DEBIAN_VM_PASSWORD=\"a pass'word\"" SUGARPLUM_HARNESS_DEBIAN_VM_PORT=1 > "$r/.env"
 echo 'one' > "$r/rust/crates/ws/src/main.rs"
 for f in rust/{Cargo.toml,Cargo.lock,flake.nix,flake.lock} compat/build-lib.sh compat/src/a.c compat/shims/a.c harness/probes/a.c \
@@ -132,10 +132,14 @@ cat > "$r/harness/tests/sugarplum-vm-install.sh" <<'SH'
 set -Eeuo pipefail
 if [[ -e $T/install-fails ]]; then echo 'install: somebody has a session'; exit 1; fi
 echo "with: $*"
+# The script that vm-deploy.sh has to copy with this one.
+[[ -s ${0%/*}/sugarplum-vm-back.sh ]]
 if [[ ${1:-} == package ]]; then echo "from ${0%/*}: $(cat "$2")"; exit; fi
 rm -rf "${T:?}/opt"
-mkdir -p "$T/opt/sugarplum/apple/20G1443" "$T/opt/sugarplum/images"
-cp -R "$HOME/sugarplum-work/stage/payload" "$T/opt/sugarplum/"
+mkdir -p "$T/opt/sugarplum/apple/20G1443" "$T/opt/sugarplum/images" "$T/opt/sugarplum/versions"
+cp -R "$HOME/sugarplum-work/stage/payload" "$T/opt/sugarplum/versions/0123456789ab"
+ln -s versions/0123456789ab "$T/opt/sugarplum/payload"
+echo "$2" > "$T/opt/sugarplum/payload/name"
 cp -R "$HOME/sugarplum-work/media/daemons" "$T/opt/sugarplum/apple/20G1443/"
 python3 - "$T/opt/sugarplum" <<'PY'
 import hashlib, json, pathlib, shutil, sys
@@ -172,7 +176,7 @@ aqua_binaries_proc=$HOME/proc aqua_binaries_root=$opt prefix_own=('.*' 'Library/
 mkdir -p "$logs" "$prefix"/{usr/lib,private/var} "$HOME/proc/7"
 source "$stage/sugarplum-vm-binaries.sh"
 printf 'layout 1\nimage %s\n' "$(basename "$(readlink -f "$opt/current")")" > "$prefix/.sugarplum-image-prefix"
-ln -sfn "$(cat "$T/running" 2>/dev/null || echo "$opt/payload/bin/sugarplum-windowserver")" "$HOME/proc/7/exe"
+ln -sfn "$(cat "$T/running" 2>/dev/null || echo "$opt/versions/0123456789ab/bin/sugarplum-windowserver")" "$HOME/proc/7/exe"
 eval "$(cat "$T/hook-runner" 2>/dev/null)"
 aqua_check_binaries 7 "$prefix"
 echo "RAN $*"
@@ -200,7 +204,7 @@ ran || fail 'the first run'
 [[ $(builds) == "$all" ]] || fail "the first run built: $(builds)"
 [[ $(cat "$ws") == *one* && -x $ws ]] || fail 'the compositor did not reach the payload'
 said "BINARIES CURRENT manifest $(shasum -a 256 < "$vm/sugarplum-work/stage/manifest.sha256" | cut -d' ' -f1)" || fail 'no proof line'
-said "BINARY OK $(shasum -a 256 < "$ws" | cut -d' ' -f1) $opt/payload/bin/sugarplum-windowserver (running, pid 7)" || fail 'the compositor hash is not printed'
+said "BINARY OK $(shasum -a 256 < "$ws" | cut -d' ' -f1) $opt/versions/0123456789ab/bin/sugarplum-windowserver (running, pid 7)" || fail 'the compositor hash is not printed'
 [[ $(grep -c '^BINARY OK' "$vm/logs/binaries.txt") == 14 ]] || fail "the log directory lacks the compositor, the image, its two files, Darling's four, Apple's daemon or the prefix: $(cat "$vm/logs/binaries.txt")"
 said "BINARY OK the image's Darling is $darling.tar.zst, and pinned is $pin1" || fail 'the commit of the Darling is not printed'
 cmp -s "$vm/logs/manifest.sha256" "$vm/sugarplum-work/stage/manifest.sha256" || fail 'the log directory lacks the manifest'
@@ -213,6 +217,17 @@ if grep -rq "pass'word\|vm-askpass" "$vm/logs"; then fail 'the logs mention the 
 [[ $(sh "$vm/sugarplum-work/stage/vm-askpass.sh") == "a pass'word" ]] || fail 'the askpass script'
 [[ -z $(find "$vm" -name '.incoming*') && ! -e $r/target/vm-stage/manifest.sha256.files ]] || fail 'temporary files are left'
 
+# The version has the name of the branch, or of the commit, with the characters that a name can have.
+installs() { sed -n 's/^with: //p' "$T/out"; }
+named() { # BRANCH NAME
+    git -C "$r" symbolic-ref HEAD "refs/heads/$1"
+    vm_test
+    ran && [[ $(installs) == "--name $2 --temporary" ]] || fail "the name of the branch $1: $(installs)"
+}
+named 'wip@home(x)=ü' wip-home-x----
+named 0123456789ab branch-0123456789ab
+named _x branch-_x
+named feature/a-b feature/a-b
 # A runner never starts on what an earlier installation left.
 touch "$T/install-fails"
 vm_test
@@ -413,6 +428,12 @@ refused && said "BINARY STALE $(shasum -a 256 < "$T/old" | cut -d' ' -f1)" || fa
 echo "$ws" > "$T/running"
 vm_test
 refused && said "BINARY STALE $(shasum -a 256 < "$ws" | cut -d' ' -f1) $ws" || fail 'a compositor from another place passed'
+# Nor that of another version, which was /opt/sugarplum/payload until now.
+mkdir -p "$T/versions/other/bin"
+cp "$ws" "$T/versions/other/bin/sugarplum-windowserver"
+echo "$T/versions/other/bin/sugarplum-windowserver" > "$T/running"
+vm_test
+refused && said "BINARY STALE $(shasum -a 256 < "$ws" | cut -d' ' -f1) $T/versions/other/bin/" || fail 'the same compositor of another version passed'
 rm "$T/running"
 stale() { # WHAT COMMANDS WORDS: refuses a run in which COMMANDS happened before the check
     echo "$2" > "$T/hook-runner"
@@ -439,6 +460,12 @@ stale 'an image of another payload' 'echo other > "$opt/payload/image-id"' "and 
 stale 'an image made from another library' 'sed -i.bak "s/\"payload:darling\/dyld-cache-probe\": \"[0-9a-f]*/\"payload:darling\/dyld-cache-probe\": \"0/" "$opt/current/image.json"' \
     'payload:darling/dyld-cache-probe, which the image was made from'
 stale 'no image' 'rm "$opt/current"' 'is no image of the payload'
+stale 'a missing daemon of Apple' 'rm "$opt/apple/20G1443/daemons/lsd"' '< '
+# All installed versions share Apple's folder, and another tree can need more in there.
+echo 'echo x > "$opt/apple/20G1443/daemons/appleeventsd"' > "$T/hook-runner"
+vm_test
+ran && said 'staged files. Of another tree are:' && said '  ./appleeventsd' || fail "a file of Apple's that only another tree needs is taken for a stale one"
+rm -f "$opt/apple/20G1443/daemons/appleeventsd"
 # What the user and the running system have in the prefix, and what the image lacks, hides nothing.
 echo 'mkdir -p "$prefix"/{Library/Caches,usr/local/libexec}; echo x | tee "$prefix/private/var/a" "$prefix/Library/Caches/b" > "$prefix/usr/local/libexec/a-probe"' > "$T/hook-runner"
 vm_test
@@ -456,7 +483,6 @@ run env HOME="$vm" PATH="$T/vmbin:$PATH" bash "$vm/sugarplum-work/stage/sugarplu
 
 # --- just deploy ----------------------------------------------------------------------------------------------------
 deploy() { run "$r/harness/vm/vm-deploy.sh" "$@"; }
-installs() { sed -n 's/^with: //p' "$T/out"; }
 payload_on_vm=$vm/sugarplum-work/stage/payload
 in_package=("$T"/package/usr/{bin/sugarplum,lib/systemd/system/sugarplum-setup.service,lib/sysusers.d/sugarplum-setup.conf})
 echo '# deployed' >> "$r/runtime/a.sh"
@@ -482,7 +508,7 @@ deploy
 refuses 'a deploy during a session' 'Log out first'
 rm "$T/session"
 deploy
-((status == 0)) && [[ -z $(builds) && $(staged) == 'a.sh manifest.sha256' && $(installs) == "update $payload_on_vm" ]] || fail "a deploy: status $status, built '$(builds)', staged '$(staged)', installed with '$(installs)'"
+((status == 0)) && [[ -z $(builds) && $(staged) == 'a.sh manifest.sha256' && $(installs) == "--name feature/a-b update $payload_on_vm" ]] || fail "a deploy: status $status, built '$(builds)', staged '$(staged)', installed with '$(installs)'"
 said "$(shasum -a 256 < "$ws" | cut -d' ' -f1)  bin/sugarplum-windowserver" && [[ $(tail -1 "$T/out") == 'command doctor' ]] || fail 'a deploy does not say what is installed'
 # A test needs the same manifest, although it does not need the command.
 vm_test
@@ -512,6 +538,11 @@ SH
 chmod 755 "$r/scripts/build-package.sh"
 commit() { git -C "$r" -c user.name=t -c user.email=t@example.invalid -c commit.gpgsign=false -c core.hooksPath=/dev/null commit -q --allow-empty -m "$1"; }
 commit one
+cp "$r/dist/sugarplum/sugarplum" "${in_package[0]}"
+git -C "$r" checkout -q --detach
+deploy
+[[ $(installs) == "--name commit-$(git -C "$r" rev-parse --short HEAD) update $payload_on_vm" ]] || fail "the name of a commit: $(installs)"
+git -C "$r" symbolic-ref HEAD refs/heads/feature/a-b
 before=$(find "$vm/sugarplum-work" -type f -exec shasum -a 256 {} + | sort)
 unstaged() { [[ $(find "$vm/sugarplum-work" -type f -exec shasum -a 256 {} + | sort) == "$before" && ! -e $vm/sugarplum-work/package ]]; }
 deploy --package
@@ -593,7 +624,7 @@ run env PATH="$T/vmbin:$PATH" HOME="$T/nobody" SUGARPLUM_HARNESS_MANIFEST="$(sha
     as_user() { echo "$1" >> "$logs/as-user"; "$@"; }
     aqua_binaries_as=(as_user)
     aqua_check_binaries 7 "$5"' _ "$login_work" "$T/login-logs" "$vm/proc" "$opt" "$vm/prefix"
-((status == 0)) && said 'BINARIES CURRENT' && said "$opt/payload/bin/sugarplum-windowserver (running, pid 7)" || fail "the installed session: status $status"
+((status == 0)) && said 'BINARIES CURRENT' && said "$opt/versions/0123456789ab/bin/sugarplum-windowserver (running, pid 7)" || fail "the installed session: status $status"
 [[ $(sort -u "$T/login-logs/as-user" | xargs) == 'cat python3 readlink' ]] || fail "as the session's user ran: $(cat "$T/login-logs/as-user")"
 
 # --- the real runners -----------------------------------------------------------------------------------------------

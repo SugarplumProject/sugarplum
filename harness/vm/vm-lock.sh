@@ -104,7 +104,8 @@ vm_unlock() {
     [[ -n $vm_lock_pid ]] || return 0
     vm_lock_pid=
     exec 9>&-
-    # Its output ends when it has released the lock. Normally that is at once.
-    while IFS= read -r -t "$((vm_lock_kill_after + 30))" line <&8; do printf '%s\n' "$line" >&2; done
+    # Its output ends when it has released the lock. Normally that is at once, or after some seconds if the VM has to go back to another
+    # version. That can take 80 seconds without a word.
+    while IFS= read -r -t "$((vm_lock_kill_after + 100))" line <&8; do printf '%s\n' "$line" >&2; done
     exec 8<&-
 }

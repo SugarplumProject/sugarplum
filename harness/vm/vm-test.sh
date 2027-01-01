@@ -1,12 +1,13 @@
 #!/usr/bin/env bash
 # `just vm-test MODE`: builds what is out of date with the working tree, copies what differs to the VM (vm-current.sh), installs
-# it there for everybody, as just deploy does (sugarplum-vm-install.sh), then runs MODE there with what is installed. No build,
-# vm-stage or deploy is needed before it, and a failed build, copy or install ends it before the test. An install fails while
-# somebody has a Sugarplum session on the VM. The runner fails if the files or the running compositor are not the ones staged here
-# (sugarplum-vm-binaries.sh).
+# it there for everybody (sugarplum-vm-install.sh), then runs MODE there with what is installed. That is a temporary version with the
+# name of the branch: when the run is over, also if it failed or was stopped, the VM goes back to the version that it had before
+# (vm-lock-holder.sh). No build, vm-stage or deploy is needed before it, and a failed build, copy or install ends it before the test.
+# An install fails while somebody has a Sugarplum session on the VM. The runner fails if the files or the running compositor are not the
+# ones staged here (sugarplum-vm-binaries.sh).
 # From the copying on it has the VM for itself, and it stops before that if somebody else has it (vm-lock.sh).
 # SUGARPLUM_HARNESS_WINDOWSERVER_BIN=PATH tests another compositor on purpose, a file on this Mac; the run then says
-# `NOT THE CURRENT TREE`. It stays installed on the VM until the next vm-test or deploy without it.
+# `NOT THE CURRENT TREE`.
 # SUGARPLUM_HARNESS_BACKEND=drm (and SUGARPLUM_HARNESS_VT) are forwarded to the VM runners.
 # Stream macOS Foundation thermal states to the VM over this test's SSH connection.
 set -eu
@@ -62,9 +63,11 @@ case ${1:-paired} in
     paired|calculator|layout-de|textedit-windows|scroll) command="SUGARPLUM_HARNESS_MODE=${1:-paired} $native" ;;
     *) echo "Usage: $0 [paired|calculator|layout-de|textedit-windows|scroll|finder-browse|menus|menu-perf|lifecycle|icons|dock-launch|suite|drm-smoke|memory-entry|mach-latency|image-update|sddm-session|desktop-session|controlcenter]" >&2; exit 2 ;;
 esac
+# It has no character that a shell acts on.
+version_name=$(vm_version_name) || exit 1
 vm_make_current "just vm-test ${1:-paired}"
 if ((${#menu_files[@]})); then "$here/vm-scp.sh" -r "${menu_files[@]}" vm:sugarplum-work/stage/ || exit 1; fi
-command="export SUGARPLUM_HARNESS_MANIFEST=$VM_MANIFEST; bash $stage/sugarplum-vm-install.sh || exit 1; $command"
+command="export SUGARPLUM_HARNESS_MANIFEST=$VM_MANIFEST; bash $stage/sugarplum-vm-install.sh --name $version_name --temporary || exit 1; $command"
 # Forward the harness variables (SUGARPLUM_HARNESS_BACKEND=drm just vm-test calculator) to the whole remote command line.
 # shellcheck source=vm-forward.sh
 . "$here/vm-forward.sh"

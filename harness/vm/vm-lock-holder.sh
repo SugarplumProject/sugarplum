@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # VM side of the lock on the Debian VM. vm-lock.sh sends this file as an ssh command, so it needs nothing on the VM. It takes
 # the flock on ~/.sugarplum-vm.lock, prints LOCKED and keeps it until its stdin ends, which is when the script on the Mac ends
-# in any way or the connection is cut. If the locked run is still alive then, it ends it before the lock is free.
+# in any way or the connection is cut. If the locked run is still alive then, it ends it before the lock is free. And it goes back to the
+# version of Sugarplum that was chosen on the VM, if the run has installed a temporary one.
 #   stdin: `TOKEN WAIT KILL_AFTER` (seconds), then a line that says who takes the lock (fields separated by tabs)
 #   exit:  75 if the VM is in use (after it said by whom), 1 on another error
 # While the lock is held, the lock file has one line: the token, then who has it. The token is `-` once the run may not start
@@ -66,6 +67,25 @@ watched() {
     return 1
 }
 
+# A test installs a temporary version, and the link `chosen` says which one to go back to. This is done after each run, and before the next
+# one if the VM has crashed meanwhile. The staged script does it, if the tree that staged last has it. Whatever it does, the lock
+# must be free soon: it gets a time limit, and nothing that it starts has the lock. Its output goes to a file, as the connection can be
+# gone.
+go_back() {
+    local name=sugarplum-vm-back out=$lock.back
+    local script=$HOME/sugarplum-work/stage/$name.sh
+    if [[ ! -L /opt/sugarplum/chosen || ! -e $script ]]; then return 0; fi
+    echo 'Going back to the version of Sugarplum that was chosen on the VM'
+    if ! timeout -k 5 75 bash "$script" < /dev/null > "$out" 2>&1 8>&-; then
+        cat "$out"
+        # The limit ends the script, but not what root runs for it.
+        echo 'ERROR: the way back from the temporary version of a test failed or took too long, see above. That version can still be in use, or the'
+        echo 'way back is still going on. The next run tries this again. To do it yourself, run'
+        echo '  sudo bash /opt/sugarplum/payload/runtime/install.sh back'
+    fi
+    rm -f "$out"
+}
+
 deadline=$((SECONDS + wait)) said=
 while :; do
     flock -n 8
@@ -94,6 +114,7 @@ while :; do
     read -r -t 1 _
     (($? > 128)) || exit 1
 done
+go_back
 echo LOCKED
 
 while read -r _; do :; done
@@ -120,5 +141,6 @@ fi
 # A DRM runner that ended without its cleanup leaves that to its watchdog, which gives the screen back to KDE within seconds.
 deadline=$((SECONDS + 15))
 while watched && ((SECONDS < deadline)); do sleep .2 8>&-; done
+go_back
 rm -f "$run"
 : > "$lock"

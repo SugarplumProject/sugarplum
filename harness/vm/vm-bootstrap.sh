@@ -235,7 +235,7 @@ check_prefixes() {
     if ((!prefixes)); then ok "skipped (just deploy --package installs the login session, and a user's first login makes the prefix; or pass --prefixes)"; return 0; fi
     local state
     # What install.sh adds.
-    if vmx 'diff -rq --exclude=image-id --exclude=development ~/sugarplum-work/stage/payload /opt/sugarplum/payload > /dev/null'; then
+    if vmx 'diff -rq --exclude=image-id --exclude=development --exclude=name ~/sugarplum-work/stage/payload /opt/sugarplum/payload > /dev/null'; then
         ok 'what is staged is installed'
         state=$(vmx 'bash /opt/sugarplum/payload/runtime/prefix.sh check' || true)
         if [[ $state == ok ]]; then ok "the prefix of the VM user's session is ready"
@@ -246,7 +246,7 @@ check_prefixes() {
     return "$missing"
 }
 do_prefixes() {
-    vm_run_locked 'bash ~/sugarplum-work/stage/sugarplum-vm-install.sh && bash /opt/sugarplum/payload/runtime/prepare.sh'
+    vm_run_locked "bash ~/sugarplum-work/stage/sugarplum-vm-install.sh --name $(vm_version_name)"' && bash /opt/sugarplum/payload/runtime/prepare.sh'
 }
 
 # ---------------------------------------------------------------- main
