@@ -3,8 +3,8 @@
 # shellcheck disable=SC2034,SC2154 # from setup.sh, which uses what is set here
 plain=1
 make_starts
-at_once start-two 'an update of our files' install_all two one two-b 2 1
-at_once start-two-b 'a second update of our files' install_all two-b two two-c 3 0
-at_once start-two-b 'an update after one of our files' install_all two-b two three 1 0
-at_once start-two-b 'a rollback of our files' rollback two-b two two 0 1
+at_once start-two 'an update of our files' install_all two-b 1 '' 'two,one,>one,two,' 'two-b,two,>two,two-b,'
+at_once start-two-b 'a second update of our files' install_all two-c 0 '' 'two-b,two,>two,two-b,' 'two-c,two-b,>two-b,two-c,'
+at_once start-two-b 'an update after one of our files' install_all three 0 '' 'two-b,two,>two,two-b,' 'three,two-b,>two-b,three,'
+at_once start-two-b 'a rollback of our files' rollback two 1 two-b,two, 'two-b,two,>two,two-b,' 'two,two-b,>two-b,two,'
 all_passed

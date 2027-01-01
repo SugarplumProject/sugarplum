@@ -3,8 +3,6 @@
 # shellcheck disable=SC2034,SC2154 # from setup.sh, which uses what is set here
 plain=1
 make_starts
-at_once start-two 'an update' install_all two one three 0 1
-at_once start-two 'an install of the version before' install_all two one one 0 1
-at_once start-two 'a rollback' rollback two one one 0 1
-at_once start-two 'an update to a development version' develop_copy two one three 0 1
+at_once start-two 'an update' install_all three 1 '' 'two,one,>one,two,' 'three,two,>two,three,'
+at_once start-two 'an update to a development version' develop_copy three 1 '' 'two,one,>one,two,' 'three,two,>two,three,'
 all_passed

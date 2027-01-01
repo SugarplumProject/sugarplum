@@ -16,7 +16,7 @@ done
 put image "$opt/images/1/file"
 put prefix "$root/home/carol/.local/share/sugarplum/prefix/file"
 put other "$root/etc/sddm.conf.d/other.conf"
-mkdir "$opt/payload.new-abcdef" "$into.new-abcdef"
+mkdir "$opt/payload.new-abcdef" "$opt/versions/0123456789ab.new-abcdef" "$into.new-abcdef"
 touch "$root"/{etc/sugarplum/dsmos-key,usr/local/bin/sugarplum-session,usr/local/share/wayland-sessions/sugarplum.desktop,etc/sddm.conf.d/sugarplum.conf}.new-abcdef
 printf 'if [[ "$*" == *%q ]]; then ls %q > %q; fi\n' "$opt/lock" "$opt" "$tmp/at-the-end" > "$tmp/at-rm"
 installer uninstall --root "$root"
@@ -55,6 +55,9 @@ damage_all() {
     mv "$tmp/empty" "$opt/current/image.json"
     put file "$opt/setup/apple/ui/file"
     put file "$opt/payload.new-abcdef/bin/file"
+    put file "$opt/versions/0123456789ab.new-abcdef/bin/file"
+    put file "$opt/versions/0123456789ab/bin/file"
+    ln -s versions/0123456789ab "$opt/payload.before"
     put file "$opt/images/0123456789abcdef.new-abcdef/bin/file"
     put file "$opt/images/0123456789abcdef/bin/file"
     ln -s /nowhere "$opt/images/00000000000000ff"
@@ -70,10 +73,10 @@ uninstall
 gone 'an uninstall without a link'
 for step in mv rm; do
     damage_all
-    echo 'if [[ "$*" == *.new-remove ]]; then kill -KILL "$(< '"$tmp/pid"')"; exit 1; fi' > "$tmp/at-$step"
+    echo 'if [[ "$*" == */images/*.new-remove ]]; then kill -KILL "$(< '"$tmp/pid"')"; exit 1; fi' > "$tmp/at-$step"
     uninstall
     rm "$tmp/at-$step"
-    [[ $status == 137 && -d $opt/images && ! -e $opt/payload ]] || fail "an uninstall that is killed at an image ($step): status $status"
+    [[ $status == 137 && -d $opt/images && ! -L $opt/payload ]] || fail "an uninstall that is killed at an image ($step): status $status"
     uninstall
     gone "an uninstall after one that was killed at an image ($step)"
 done

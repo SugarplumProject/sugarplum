@@ -98,7 +98,7 @@ process() { # EXE ARGUMENT...
 }
 kept() { # WHAT: all is as it was, but there can be a new image, and something left over in the folders of our files, which changes their size
     local gone
-    gone=$(LC_ALL=C comm -23 <(echo "$before") <(listing) | grep -vE "^'?\./(opt/sugarplum(/images|/apple)?|etc/sugarplum)'? " || true)
+    gone=$(LC_ALL=C comm -23 <(echo "$before") <(listing) | grep -vE "^'?\./(opt/sugarplum(/images|/versions|/apple)?|etc/sugarplum)'? " || true)
     [[ -z $gone ]] || fail "$1: changed $gone"
 }
 compositor=/opt/sugarplum/payload/bin/sugarplum-windowserver launcher=/usr/local/bin/sugarplum-session
@@ -129,12 +129,29 @@ fails() { # CODE WORDS WHAT: with that as the last line
     [[ $status == "$1" && $(last) == "install.sh: "*"$2"* ]] || fail "$3: status $status, $(last)"
 }
 matches() { [[ $(cat "$opt/payload/image-id") == "$(basename "$(active)")" ]]; }
-# Everything belongs together, and nothing is left over. BEFORE is the other version, or empty if there is none.
-is_version() { # WHAT VERSION BEFORE
-    local found before='' image
-    found="$(cat "$opt/payload/bin/sugarplum-windowserver") $(cat "$opt/current/$in_image") $(tail -n 1 "$root/usr/local/bin/sugarplum-session")"
-    [[ $found == "$2 ${2%-?} # $2" ]] && matches || fail "$1: not $2, but $found"
-    if [[ -L $opt/previous || -e $opt/payload.previous ]]; then
+version() { local target; target=$(readlink "$opt/${1:-payload}") && echo "${target#versions/}"; } # [LINK]: its ID
+versions() { (cd "$opt/versions" && LC_ALL=C && echo *); }
+# Everything belongs together, and nothing is left over. BEFORE is the other version, or empty if there is none, and CHOSEN the one to go
+# back to from a temporary one.
+is_version() { # WHAT VERSION BEFORE [CHOSEN]
+    local found before='' image version
+    found="$(cat "$opt/payload/bin/sugarplum-windowserver") $(cat "$opt/current/$in_image")"
+    [[ $found == "$2 ${2%-?}" ]] && matches || fail "$1: not $2, but $found"
+    # A run that was cut short had not come to the launcher, and only a whole one brings it.
+    [[ -n ${only_settled:-} || $(tail -n 1 "$root/usr/local/bin/sugarplum-session") == "# $2" ]] || fail "$1: not the launcher of $2"
+    for version in "$opt"/versions/*; do
+        if [[ -n ${was_stopped:-} && $version == *.new-remove ]]; then continue; fi
+        [[ $version =~ /[0-9a-f]{12}$ && -d $version && ! -L $version && -s $version/image-id ]] || fail "$1: $version is left"
+    done
+    for found in payload payload.previous chosen payload.before; do
+        if [[ -L $opt/$found ]]; then
+            [[ -d $opt/versions/$(version "$found") ]] || fail "$1: $found leads to $(readlink "$opt/$found")"
+        elif [[ -e $opt/$found ]]; then
+            fail "$1: $found is no link"
+        fi
+    done
+    [[ ! -L $opt/payload.before && $(content chosen) == "${4:-}" ]] || fail "$1: the chosen version is not '${4:-}', but '$(content chosen)'"
+    if [[ -L $opt/previous || -L $opt/payload.previous ]]; then
         before="$(cat "$opt/payload.previous/bin/sugarplum-windowserver") $(cat "$opt/previous/$in_image")"
         [[ $(cat "$opt/payload.previous/image-id") == "$(basename "$(readlink "$opt/previous")")" ]] || fail "$1: the payload before is not the one of its image"
     fi
@@ -147,7 +164,17 @@ is_version() { # WHAT VERSION BEFORE
     # A run that was stopped can leave a link beside its place, and an image that was to go.
     [[ -n ${was_stopped:-} || -z $(find "$root" -name '*.new-*') ]] || fail "$1: $(find "$root" -name '*.new-*' | head -3) is left"
 }
+content() { cat "$opt/$1/bin/sugarplum-windowserver" 2>/dev/null || true; } # LINK
+found_state() { echo "$(content payload),$(content payload.previous),$(content chosen)"; }
+# A STATE is what is installed: the version in use, the one before and the chosen one, with commas between. The last two can be empty.
+is_state() { # WHAT STATE
+    local version before chosen
+    IFS=, read -r version before chosen <<< "$2"
+    [[ $(found_state) == "$2" ]] || fail "$1: $(found_state), and not $2"
+    is_version "$1" "$version" "$before" "$chosen"
+}
 uninstall() { installer uninstall --root "$root"; }
+
 tidy() { installer tidy --root "$root"; }
 develop() { installer install --payload "${1:-$payload}" --root "$root" --development; } # [FOLDER]
 # A Darling that starts as the image is closed: at any earlier time it is found before. The image is open again.
@@ -188,14 +215,14 @@ make_starts() {
 # --- a run that is cut short at each step ---------------------------------------------------------------------------
 # A run is killed or stopped before the first, the second ... change that it makes from the switch on. A kill leaves what is there then,
 # so a run that is not killed shows them all: this keeps a copy of each. (8 really kills it.) There is one of the two versions, or no
-# session starts, and an install and a rollback both have to find their way from there. A signal that it can act on leaves one of the
-# two, whole, and one before it.
+# session starts, and each command that comes next has to find its way from there. A signal that it can act on leaves one of the two,
+# whole, and the right one before it.
 cat > "$tmp/at" <<'EOF'
 case $program in
     mv | ln | chmod | touch | rm) changes=1 ;;
     *) changes= ;;
 esac
-if [[ -n $changes ]] && [[ -e $tmp/count || "$program $*" == 'chmod 0700 -- '* || "$program $*" == 'mv --exchange '* ]]; then
+if [[ -n $changes ]] && [[ -e $tmp/count || "$program $*" == 'chmod 0700 -- '* || "$program $*" == 'mv --exchange '* || "$*" == *versions/* ]]; then
     count=0
     if [[ -e $tmp/count ]]; then count=$(< "$tmp/count"); fi
     echo $((++count)) > "$tmp/count"
@@ -207,74 +234,92 @@ if [[ -n $changes ]] && [[ -e $tmp/count || "$program $*" == 'chmod 0700 -- '* |
     fi
 fi
 EOF
-both() { echo "$(cat "$opt/payload/bin/sugarplum-windowserver"),$(cat "$opt/payload.previous/bin/sugarplum-windowserver" 2>/dev/null || true)"; }
-one_of() { # WHAT VERSION,BEFORE...
-    local found pair
-    found=$(both)
-    for pair in "${@:2}"; do
-        if [[ $found == "$pair" ]]; then is_version "$1" "${pair%,*}" "${pair#*,}"; return 0; fi
-    done
-    fail "$1: $found, and not one of ${*:2}"
-}
-run_at() { # FOLDER AT COMMAND: on a copy of the folder
+run_at() { # FOLDER AT COMMAND...: on a copy of the folder
     copy_root "$1" "$tmp/cut"
     if [[ -e $tmp/count ]]; then aside "$tmp/count"; fi
     { printf 'tmp=%q at=%q real_cp=%q\n' "$tmp" "$2" "$(type -P cp)"; cat "$tmp/at"; } > "$tmp/at-any"
-    "$3"
+    "${@:3}"
     aside "$tmp/at-any"
 }
-# STOPS says if it is stopped by the signal at each step too. In LOST of the states the new version is in use and the one before it is still BEFORE, and not FROM.
-interrupt() { # WHAT COMMAND FROM BEFORE NEW LOST STOPS
-    local what=$1 command=$2 from=$3 before=$4 new=$5 lost=$6 stops=$7 at states state outcome='' result found=0 folder=$tmp/start was_stopped=''
-    give "$new"
+# All that the next run can tell about a folder in $root: each name with its kind, mode, owner, size and time, and where a link leads. Of what
+# is in a folder beside its place (NAME.new-XXXXXX), which every run only removes, just the modes.
+traits() { # FOLDER
+    find "$1" -path "$1/proc" -prune -o -type d -name '*.new-??????' -printf '%P\n' -prune -o -printf '%P %y %m %U %s %T@ %l\n' | LC_ALL=C sort
+    find "$1" -path '*.new-??????/*' -printf '%y %m\n' | LC_ALL=C sort -u
+}
+# The command goes through these STATEs, from the one that is there to the one that it is for. Behind each is the one that a rollback has to
+# find from there. Once it has left a STATE, it must not fall back to it. AGAIN is the STATE after the command is run once more from the
+# last one: that one, if nothing is said. STOPS says if it is stopped by the signal at each step too.
+interrupt() { # WHAT COMMAND GIVEN STOPS AGAIN STATE>AFTER-A-ROLLBACK...
+    local what=$1 command=$2 stops=$4 again=$5 at states cut result outcome='' reached=0 all=("${@:6}") n folder=$tmp/start was_stopped='' only_settled=''
+    local end=${all[-1]%>*} known='' traits skipped=0
+    again=${again:-$end}
+    give "$3"
     run_at "$folder" each "$command"
     ((status == 0)) || fail "$what: status $status"
-    is_version "$what" "$new" "$from"
+    is_state "$what" "$end"
     states=$(< "$tmp/count")
     for ((at = 1; at <= states; at++)); do
-        state="$what, killed at step $at ($(cat "$tmp/state-$at.txt"))"
+        # A step within a folder that is not in its place yet makes no difference to what comes next.
+        traits=$(traits "$tmp/state-$at")
+        if [[ $traits == "$known" ]]; then skipped=$((skipped + 1)); continue; fi
+        known=$traits
+        cut="$what, killed at step $at ($(cat "$tmp/state-$at.txt"))"
         use "$tmp/state-$at"
         result=none
-        if matches; then
-            result=$(cat "$opt/payload/bin/sugarplum-windowserver")
+        if [[ -e $opt/current ]] && matches; then
+            result=$(content payload)
             # The file goes with its version at each step.
             if [[ $command == develop_copy ]]; then
-                [[ $(cat "$opt/payload/development" 2>/dev/null) == "$([[ $result != "$new" ]] || echo "$payload")" ]] || fail "$state: the file development is not the one of $result"
+                [[ $(cat "$opt/payload/development" 2>/dev/null) == "$([[ $result != "${end%%,*}" ]] || echo "$payload")" ]] || fail "$cut: the file development is not the one of $result"
             fi
-            [[ $(cat "$opt/current/$in_image") == "${result%-?}" ]] || fail "$state: a mixture"
+            [[ $(cat "$opt/current/$in_image") == "${result%-?}" ]] || fail "$cut: a mixture"
             if [[ $(stat -c %a "$opt/$(active)") == 700 ]]; then result+=-closed; fi
         fi
+        # No session starts then, and only this link says that `back` has to be run again.
+        if [[ $command == back && -L $tmp/start/opt/sugarplum/chosen && ! -L $opt/chosen && $result =~ ^none$|-closed$ ]]; then
+            fail "$cut: the link chosen is gone, and no session can start ($result)"
+        fi
         if [[ $outcome != *" $result" ]]; then outcome+=" $result"; fi
+        # Only what each command begins with.
         copy_root "$tmp/state-$at" "$tmp/more"
-        install_all
-        ((status == 0)) || fail "$state, then installed: status $status"
-        one_of "$state, then installed" "$new,$from" "$new,$before"
-        if [[ $(both) != "$new,$from" ]]; then found=$((found + 1)); fi
+        tidy
+        ((status == 0)) || fail "$cut, then tidied: status $status"
+        for ((n = reached; n < ${#all[@]}; n++)); do if [[ $(found_state) == "${all[n]%>*}" ]]; then break; fi; done
+        ((n < ${#all[@]})) || fail "$cut, then tidied: $(found_state), and not one of ${all[*]:reached}"
+        reached=$n only_settled=1
+        is_state "$cut, then tidied" "${all[n]%>*}"
+        only_settled=
+        copy_root "$tmp/state-$at" "$tmp/more"
+        "$command"
+        ((status == 0)) || fail "$cut, then again: status $status"
+        if [[ ${all[n]%>*} == "$end" ]]; then is_state "$cut, then again" "$again"; else is_state "$cut, then again" "$end"; fi
         use "$tmp/state-$at"
         rollback
-        ((status == 0)) || fail "$state, then rolled back: status $status"
-        # From the old version to the one before it, or from the new one to the old.
-        one_of "$state, then rolled back" "$before,$from" "$from,$new" "$before,$new"
+        if [[ ${all[n]#*>} == none ]]; then
+            fails 6 'there is no version before' "$cut, then rolled back"
+        else
+            ((status == 0)) || fail "$cut, then rolled back: status $status"
+            is_state "$cut, then rolled back" "${all[n]#*>}"
+        fi
     done
-    ((found == lost)) || fail "$what: the version before is an older one after $found of $states steps, not $lost"
+    ((reached == ${#all[@]} - 1)) || fail "$what: no step leaves $end"
     for ((at = 1; stops; at++)); do
         run_at "$folder" "$at" "$command"
         if ((status == 0)); then break; fi
         ((status == 143)) && [[ $(last) == *'stopped by a signal' ]] || fail "$what, stopped at step $at: status $status"
-        # The launcher comes after the switch.
-        cp "$opt/payload/runtime/session/sugarplum-session.sh" "$tmp/own-launcher"
-        mv "$tmp/own-launcher" "$root/usr/local/bin/sugarplum-session"
-        was_stopped=1
-        one_of "$what, stopped at step $at" "$from,$before" "$new,$from" "$new,$before"
-        was_stopped=
+        was_stopped=1 only_settled=1
+        for n in "${all[@]}"; do if [[ $(found_state) == "${n%>*}" ]]; then break; fi; done
+        is_state "$what, stopped at step $at" "${n%>*}"
+        was_stopped='' only_settled=''
         # From here on the image is there already, and need not be made for each step.
-        if [[ $at == 1 && $(both) == "$from,$before" ]]; then
+        if [[ $at == 1 && $(found_state) == "${all[0]%>*}" ]]; then
             copy_root "$root" "$tmp/early"
             folder=$tmp/early
         fi
     done
     ((at > 2 || !stops)) || fail "$what: only $at steps"
-    echo "$what: ok at each of $states steps:$outcome"
+    echo "$what: ok at each of $states steps, of which $skipped change only what the next run removes:$outcome"
 }
 # What is given has the two files of an installed payload, with the ID of the image in use.
 develop_copy() {

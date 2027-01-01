@@ -25,6 +25,7 @@ check-quick: check-here
 check-here: check-commit (_checked-out "rust" "skylight-protocol")
     scripts/run-parallel.sh \
         'bash harness/tests/test-install.sh kills' \
+        'bash harness/tests/test-install.sh kills-back' \
         'bash harness/tests/test-install.sh files' \
         'bash harness/tests/test-install.sh repair' \
         'bash harness/tests/test-install.sh kills-same-image' \

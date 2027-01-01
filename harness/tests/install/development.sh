@@ -1,5 +1,5 @@
 # shellcheck shell=bash
-# A development version (11 in test-install.sh), and installations from before there was a payload.previous (9).
+# A development version (11 in test-install.sh).
 # shellcheck disable=SC2034,SC2154 # from setup.sh, which uses what is set here
 plain=1
 make_versions
@@ -33,7 +33,7 @@ chmod 600 "$opt/payload/development"
 develop
 [[ $status == 0 && $(listing) == "$before" ]] || fail "a closed file: status $status"
 # The same files from another place, or from the package: only the file changes, and that is no other version.
-all_but_the_mark() { listing | grep -vE "/payload(/development)?'? "; }
+all_but_the_mark() { listing | grep -vE "/versions/[0-9a-f]{12}(/development)?'? "; }
 only_the_mark() { # WHAT NOW COMMAND...
     local before
     before=$(all_but_the_mark)
@@ -95,49 +95,13 @@ tidy
 copy_root "$tmp/versions" "$tmp/other"
 basename "$(active)" > "$elsewhere/image-id"
 aside "$opt/payload/image-id"
-echo 'if [[ "$*" == *" check --no-links "*/payload.new-* ]]; then mv -T -- "${@: -3:1}/bin" "'"$tmp"'/aside/half"; kill -KILL "$(< '"$tmp/pid"')"; exit 1; fi' > "$tmp/at-python3"
+echo 'if [[ "$*" == *" check --no-links "*/versions/*.new-* ]]; then mv -T -- "${@: -3:1}/bin" "'"$tmp"'/aside/half"; kill -KILL "$(< '"$tmp/pid"')"; exit 1; fi' > "$tmp/at-python3"
 develop "$elsewhere"
 aside "$tmp/at-python3"
-[[ $status == 137 && -e $tmp/aside/half/sugarplum-windowserver && -n $(find "$opt" -maxdepth 1 -name 'payload.new-*') ]] || fail "killed as the payload is copied: status $status"
+[[ $status == 137 && -e $tmp/aside/half/sugarplum-windowserver && -n $(find "$opt/versions" -name '*.new-*') ]] || fail "killed as the payload is copied: status $status"
 tidy
 [[ $status == 0 && -z $(find "$opt" -name '*.new-*') && $(cat "$opt/payload/bin/sugarplum-windowserver") == three ]] || fail "half a payload is taken for the installed one: status $status, $(ls "$opt/payload")"
 develop "$elsewhere"
 ((status == 0)) && matches || fail "after half a payload: status $status"
 says 'after half a payload' "$elsewhere" -
 echo 'a development version ok'
-
-# From before there was a payload.previous: `previous` is there without one, and every image can be entered.
-as_before() {
-    rm -r "${opt:?}/payload.previous"
-    chmod 755 "$opt/images/"*
-}
-copy_root "$tmp/versions" "$tmp/old"
-as_before
-rollback
-fails 6 'there is no version before' 'a rollback of an old installation'
-[[ $(stat -c %a "$opt/images/"* | sort | xargs) == '700 755' ]] || fail 'the images of an old installation stay open'
-for version in three three-b four; do
-    copy_root "$tmp/versions" "$tmp/old"
-    as_before
-    give "$version"
-    install_all
-    ((status == 0)) || fail "an old installation: status $status"
-    is_version "an old installation, and the version $version" "$version" "$([[ $version == three ]] || echo three)"
-done
-rollback
-is_version 'a rollback to an old installation' three four
-# One that was cut short between the payload and the link.
-for links in current 'current previous'; do
-    copy_root "$tmp/versions" "$tmp/old"
-    as_before
-    rm -r "$opt/payload"
-    cp -R "$payload" "$opt/payload"
-    id=$(builder id --payload "$payload" --apple "$opt/apple/20G1443")
-    echo "$id" > "$opt/payload/image-id"
-    builder build --payload "$payload" --apple "$opt/apple/20G1443" --out "$opt/images/$id" > /dev/null
-    if [[ $links == *previous ]]; then ln -sfn "$(active)" "$opt/previous"; fi
-    install_all
-    ((status == 0)) || fail "an old installation that was cut short ($links): status $status"
-    is_version "an old installation that was cut short ($links)" four ''
-done
-echo 'old installations ok'

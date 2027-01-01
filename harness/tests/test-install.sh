@@ -7,15 +7,14 @@
 #  4. it refuses while anybody has a session, and nobody gets one while it runs. It says who has the lock;
 #  5. files that belong to a user are read with that user's rights alone;
 #  6. uninstall removes what install and a setup made, also damaged images and what a run that was cut short left, and nothing else. If
-#     something of that stays, it fails;
+#     something of that stays, it fails. One that is killed leaves no version that seems complete and is not;
 #  7. the key is never in the output or in the arguments of a program;
 #  8. a changed library gives a new image and changes nothing in the old one, which stays as `previous`. Older ones go, but no folder that
 #     is not an image of ours. Nothing is switched while a Darling runs, and a run that was cut short leaves a system that is all old or
 #     that the next run completes;
 #  9. rollback goes to the version before and back again, also if both have the same image. Only the image in use can be entered by others.
 #     A run that is killed or stopped at any step of a switch leaves one of the two versions, or what the next run completes: this looks
-#     at what is there before each change that it makes. An installation from before there was a
-#     payload.previous is updated. Each reason to refuse that a user can do something about has its own exit code, and is the last line.
+#     at what is there before each change that it makes. Each reason to refuse that a user can do something about has its own exit code, and is the last line.
 #     What a run that was cut short left takes no space from the next one;
 # 10. --repair makes a damaged image that is in use again, with the same ID, from what is installed. Nothing damaged is taken over, and the
 #     version before stays as it is. A run that is killed or stopped leaves the damaged one or the whole one;
@@ -28,7 +27,7 @@
 set -Eeuo pipefail
 ((BASH_VERSINFO[0] >= 5)) || { echo "FAIL: needs Bash 5 (this is $BASH_VERSION); run it from the dev shell" >&2; exit 1; }
 here=$(cd "$(dirname "$0")" && pwd)
-parts=(kills files repair kills-same-image versions images development uninstall)
+parts=(kills kills-back files repair kills-same-image images versions development uninstall)
 if (($# == 0)); then
     exec "$here/../../scripts/run-parallel.sh" "${parts[@]/#/$(printf '%q' "$BASH") $(printf '%q' "$here")/test-install.sh }"
 fi

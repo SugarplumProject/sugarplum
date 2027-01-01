@@ -113,7 +113,7 @@ for lost in payload.previous/image-id previous/image.json payload.previous; do
     aside "$opt/$lost"
     rollback
     fails 6 'there is no version before' "without $lost"
-    [[ ! -e $opt/payload.previous && ! -L $opt/previous && $(cat "$opt/current/$in_image") == three ]] || fail "without $lost: something is left"
+    [[ ! -L $opt/payload.previous && ! -L $opt/previous && $(cat "$opt/current/$in_image") == three ]] || fail "without $lost: something is left"
 done
 # The link only says what the payload says too.
 copy_root "$tmp/versions" "$tmp/other"
@@ -203,21 +203,27 @@ rm "$tmp/plain/df"
 # tidy: what a run that was cut short left goes, and nothing else.
 copy_root "$tmp/versions" "$tmp/other"
 before=$(listing)
-mkdir "$opt/payload.new-abcdef" "$opt/apple/20G1443.new-abcdef" "$opt/images/$(basename "$(active)").new-abcdef"
+mkdir "$opt/payload.new-abcdef" "$opt/versions/$(version).new-abcdef" "$opt/apple/20G1443.new-abcdef" "$opt/images/$(basename "$(active)").new-abcdef"
 put '{"format": 1, "id": "0000000000000000"}' "$opt/images/0000000000000000/image.json"
 tidy
 ((status == 0)) || fail "tidy: status $status"
 kept tidy
 is_version tidy three two-b
 [[ $(images | wc -w) == 2 ]] || fail "tidy leaves the images $(images)"
-echo 'if [[ "$*" == *previous.new-switch ]]; then kill -KILL "$(< '"$tmp/pid"')"; exit 1; fi' > "$tmp/at-ln"
-install_all
-rm "$tmp/at-ln"
-[[ $status == 137 ]] && ! matches || fail "cut short before the switch: status $status"
-tidy
-((status == 0)) || fail "tidy after a run that was cut short: status $status"
-is_version 'tidy after a run that was cut short' three two-b
-[[ $(images | wc -w) == 2 ]] || fail "tidy leaves the images $(images)"
+# The link `payload` decides which version it is.
+for cut in 'payload three two-b' 'current four three'; do
+    read -r link now past <<< "$cut"
+    echo 'if [[ "$*" == */'"$link"'.new-switch ]]; then kill -KILL "$(< '"$tmp/pid"')"; exit 1; fi' > "$tmp/at-ln"
+    install_all
+    rm "$tmp/at-ln"
+    [[ $status == 137 && $link == payload ]] || ! matches || fail "cut short before the link $link: status $status"
+    tidy
+    ((status == 0)) || fail "tidy after a run that was cut short before $link: status $status"
+    only_settled=1
+    is_version "tidy after a run that was cut short before $link" "$now" "$past"
+    only_settled=
+    [[ $(images | wc -w) == 2 && $(versions | wc -w) == 2 ]] || fail "tidy leaves the images $(images) and the versions $(versions)"
+done
 before=$(listing)
 process "$compositor" sugarplum-windowserver
 tidy

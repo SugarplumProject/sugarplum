@@ -44,30 +44,35 @@ chmod 777 "$payload" "$payload/bin"
 echo new >> "$payload/bin/sugarplum-mach-relay"
 : > "$tmp/arguments"
 # shellcheck disable=SC2016
-printf 'if [[ "$*" == "-I - check"* ]]; then stat -c %%a %q.new-* >> %q; fi\n' "$opt/payload" "$tmp/modes" > "$tmp/at-python3"
+printf 'if [[ "$*" == "-I - check"* ]]; then stat -c %%a %q/*.new-* >> %q; fi\n' "$opt/versions" "$tmp/modes" > "$tmp/at-python3"
 install_all
 rm "$tmp/at-python3"
 ((status == 0)) && [[ $(cat "$tmp/modes") == 700 ]] || fail "the mode of the copy: status $status, $(cat "$tmp/modes")"
-order=$(sed -nE "s#$opt/payload\\.new-[A-Za-z0-9]{6}#NEW#g; s#$opt/images/[0-9a-f]{16}\\.new-[A-Za-z0-9]{6}#IMAGE.new#g; s#$opt/images/[0-9a-f]{16}#IMAGE#g; s#$opt#OPT#g; /^(sync|mv|ln|touch) |^chmod .* IMAGE|^rm -rf -- NEW\$/p" "$tmp/arguments")
+order=$(sed -nE "s#$opt/versions/[0-9a-f]{12}\\.new-[A-Za-z0-9]{6}#VERSION.new#g; s#versions/[0-9a-f]{12}#VERSION#g; s#$opt/images/[0-9a-f]{16}\\.new-[A-Za-z0-9]{6}#IMAGE.new#g; s#images/[0-9a-f]{16}#IMAGE#g; s#$opt/#OPT/#g; s#$opt\$#OPT#; /^(sync|mv|ln|touch) |^chmod .* OPT.IMAGE/p" "$tmp/arguments")
 [[ $order == 'sync -f IMAGE.new
-mv -T -- IMAGE.new IMAGE
+mv -T -- IMAGE.new OPT/IMAGE
 sync -f OPT/images
-sync -f NEW
-touch -- IMAGE/libexec/darling
-chmod 0700 -- IMAGE
-mv --exchange -T -- NEW OPT/payload
+sync -f VERSION.new
+touch -- OPT/IMAGE/libexec/darling
+chmod 0700 -- OPT/IMAGE
+mv -T -- VERSION.new OPT/VERSION
+sync -f OPT/versions
+touch -- OPT/VERSION
+ln -sfn -- VERSION OPT/payload.before.new-switch
+mv -fT -- OPT/payload.before.new-switch OPT/payload.before
+ln -sfn -- VERSION OPT/payload.new-switch
+mv -fT -- OPT/payload.new-switch OPT/payload
 sync -f OPT
-ln -sfn -- images/'*' OPT/previous.new-switch
-mv -fT -- OPT/previous.new-switch OPT/previous
-ln -sfn -- images/'*' OPT/current.new-switch
+mv -fT -- OPT/payload.before OPT/payload.previous
+ln -sfn -- IMAGE OPT/current.new-switch
 mv -fT -- OPT/current.new-switch OPT/current
 sync -f OPT
-mv --exchange -T -- NEW OPT/payload.previous
-sync -f OPT
-chmod 0755 -- IMAGE
+chmod 0755 -- OPT/IMAGE
 sync -f OPT/images
-rm -rf -- NEW
-mv -T -- IMAGE '* ]] || fail "the order in which the payload and the image are replaced: $order"
+ln -sfn -- IMAGE OPT/previous.new-switch
+mv -fT -- OPT/previous.new-switch OPT/previous
+mv -T -- OPT/VERSION VERSION.new
+mv -T -- OPT/IMAGE IMAGE.new' ]] || fail "the order in which the payload and the image are replaced: $order"
 put newer "$apple/core/Versions/A/file"
 sign_trees "$apple"
 : > "$tmp/arguments"
@@ -84,11 +89,12 @@ install_all
     cmp -s "$root/usr/local/bin/sugarplum-session" "$payload/runtime/session/sugarplum-session.sh" || fail 'installed files that were changed'
 # An installed cache of another size, and what a run that was killed left.
 truncate -s 4096 "$into/$cache"
-mkdir "$opt/payload.new-abcdef" "$opt/payload.new-by-hand"
+mkdir "$opt/"{payload.new-abcdef,versions/0123456789ab.new-abcdef,payload.new-by-hand}
+ln -s versions/0123456789ab "$opt/versions/0123456789ab"
 leftovers=("$root"/{etc/sugarplum/dsmos-key,usr/local/bin/sugarplum-session,usr/local/share/wayland-sessions/sugarplum.desktop,etc/sddm.conf.d/sugarplum.conf}.new-abcdef)
 touch "${leftovers[@]}"
 install_all
-[[ $status == 0 && $(stat -c %s "$into/$cache") == 2449473536 && ! -e $opt/payload.new-abcdef && -z $(ls -d "${leftovers[@]}" 2>/dev/null || true) && -d $opt/payload.new-by-hand ]] ||
+[[ $status == 0 && $(stat -c %s "$into/$cache") == 2449473536 && ! -e $opt/payload.new-abcdef && $(versions) =~ ^[0-9a-f]{12}\ [0-9a-f]{12}$ && -z $(ls -d "${leftovers[@]}" 2>/dev/null || true) && -d $opt/payload.new-by-hand ]] ||
     fail 'a broken cache and leftovers'
 aside "$opt/payload.new-by-hand"
 # The harness has some of Apple's trees, a signature and the cache behind links.
@@ -183,6 +189,8 @@ during() {
 }
 process "$compositor" sugarplum-windowserver --tty
 during compositor
+process /opt/sugarplum/versions/0123456789ab/bin/sugarplum-windowserver sugarplum-windowserver --tty
+during 'compositor of a version'
 process "$compositor (deleted)" sugarplum-windowserver
 during 'compositor of before'
 process /usr/bin/bash bash "$launcher"
@@ -274,6 +282,7 @@ EOF
     chmod +x "$tmp/bin/setpriv"
     aside "$into"
     aside "$opt/payload"
+    aside "$opt/versions"
     aside "$root/etc/sugarplum/dsmos-key"
     : > "$tmp/arguments"
     status=0

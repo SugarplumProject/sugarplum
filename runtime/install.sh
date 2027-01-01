@@ -5,17 +5,17 @@
 #                      switches to it, and installs the login session: the launcher, its entry in SDDM's list and an SDDM setting.
 #                      DIR and FILE are laid out as paths.sh describes them. Without --apple or --key, those that are installed stay.
 #                      With --repair it also reads the image in use, and makes it again if a file in it was damaged.
-#                      With --development the installed payload says that it is a development version from DIR (`development` in paths.sh)
+#                      With --development the installed version says that it is a development version from DIR (`development` in paths.sh).
 #   install.sh rollback
-#                      switches to the payload and the image that were in use before the last install that changed one of them, and
-#                      keeps those of now. So a second one comes back
+#                      switches to the version that was in use before the last install, and keeps the one of now. So a second
+#                      one comes back
 #   install.sh uninstall
 #                      removes all of that, also what a run or a setup that was cut short has left and images that are damaged. Then
 #                      nothing of ours is there any more, or it fails. What the users have in their homes, their prefixes too, stays, and
 #                      so does a file in /opt/sugarplum that is not ours, which it names
 #   install.sh tidy
-#                      only removes what a run that was cut short has left, after it completed that one or took it back, and images that
-#                      are not in use any more. So there is as much space as there can be
+#                      only removes what a run that was cut short has left, after it completed that one or took it back, and the
+#                      versions and images that an install would not keep. So there is as much space as there can be
 #   install.sh in-use
 #                      says who keeps the others from running, and changes nothing. A line for the first session and one for the first
 #                      Darling that it finds, with tabs between: `session PID USER` and `darling PID USER PREFIX` (the prefix can be empty).
@@ -37,17 +37,25 @@
 # that is cut short leaves the old files or the new ones, never half of them.
 # An image is images/ID (image.py), and `current` is a link to the one in use. An image is never changed: an update makes a new one, in
 # which what is the same is hard links into the old one. A damaged one is made again as a whole, beside its place, and takes only files
-# from the damaged one that are still right. image-id in a payload says which image it belongs to. The payload that was in
-# use before stays, as payload.previous, and `previous` is a link to its image. That can be the one in use, since not every file of a
-# payload is in the image. Neither is there without the other.
-# `development` in a payload says how that version was last installed, and goes with it in a rollback. It is no part of the version: one
-# that is only installed in another way than before gets or loses the file, and the version before stays. A given payload can have both
+# from the damaged one that are still right.
+# A version is versions/ID, a whole payload, where ID is random. image-id in there says which image it belongs to, and is written last, so
+# a version that has one is complete. Its time is when the version was installed, and that of the folder when it was last switched to.
+# Nobody ever changes a file of a version, so files that are the same are one file in all of them.
+# The links, all relative, say which version is what:
+#   payload            the one in use. This link decides
+#   payload.previous   the one before, for a rollback. Without its image it is none, and the link goes
+#   payload.before     only within a switch: the one that was in use
+# `current` and `previous` lead to the images of the first two, and only follow them. That can be the same image, since not every file of
+# a payload is in the image.
+# An install keeps the first two and removes the others (remove_versions).
+# `development` in a version says how it was last installed, and goes with it in a rollback. It is no part of the version: one
+# that is only installed in another way than before gets or loses the file, and the version before stays. A given payload can have these
 # files, as a copy of an installed one has. They are not taken from there.
 # Only the image in use can be entered by others than root (0755). The others have a setuid launcher too, so their top folder is 0700.
 # No mode of a file in an image is ever changed, since the file can be in several.
-# A switch is several renames. The link `current` decides which version is in use, and a session starts only with the payload of
-# that image (prepare.sh). All that a Darling uses without a session is in its image, so it only matters if that changes. If a run
-# is cut short in between, settle() puts the payloads where they belong, as the next run starts.
+# A switch is several renames. First a link says which version was in use, then the link `payload` changes, and settle() does the rest. A
+# session starts only if `current` is the image of `payload` (prepare.sh). All that a Darling uses without a session is in its image, so it
+# only matters if that changes. If a run is cut short in between, the next one begins with settle(), which completes the switch.
 # Whoever supplies the payload is trusted: root runs its image.py, and installs a setuid program that is in it. The care about links
 # and owners is against others: another user who can write to a folder on the way, and files that change while this runs.
 # The files it is given may belong to a user. Root never opens them: a user could put a link to a
@@ -60,8 +68,10 @@ set -Eeuo pipefail
 umask 022
 
 payload=/opt/sugarplum/payload
+versions=/opt/sugarplum/versions
 previous_payload=/opt/sugarplum/payload.previous
-# Beside its place in the payload, for the name that a new one has first.
+payload_before=/opt/sugarplum/payload.before
+# `development` beside its place in the payload, for the name that a new one has first.
 mark=/opt/sugarplum/development
 lock=/opt/sugarplum/lock
 apple=/opt/sugarplum/apple/20G1443
@@ -87,6 +97,7 @@ cache_id='2449473536 189a6052c4843fd580ef60e6747735c8'
 payload_files=(runtime/{paths,prepare,desktop}.sh runtime/image.{py,manifest} runtime/session/sugarplum-session.sh
     runtime/session/sddm/sugarplum{.desktop,-sddm.conf} bin/sugarplum-windowserver bin/sugarplum-mach-relay
     bin/sugarplum-render-server darling/darling.tar.zst)
+id_pattern='^[0-9a-f]{12}$'
 root=
 scratch=()
 reader=()
@@ -94,7 +105,7 @@ progress=
 with_repair=
 # What `development` in the payload has to say, or nothing if there must be none.
 development=
-# Set while the image in use can be closed, or the payloads are not where they belong.
+# Set while the image in use can be closed, or the links do not belong together.
 switching=
 in_session=3 has_darling=4 is_locked=5 no_previous=6 no_space=7 bad_key=8 is_damaged=9
 
@@ -107,10 +118,8 @@ step() { if [[ -n $progress ]]; then echo "step $1"; fi; }
 cleanup() {
     local status=$? full=0
     trap '' INT TERM HUP
-    if [[ -n $switching ]]; then
-        # What is left beside its place may be a payload that is needed. Then the next run settles it.
-        (settle) > /dev/null 2>&1 || return 0
-    fi
+    # What it cannot do is up to the next run.
+    if [[ -n $switching ]]; then (settle) > /dev/null 2>&1 || true; fi
     # Before what was made is removed again. The program that had no space has said so in its own words.
     if ((status == 1)) && [[ -d $root/opt/sugarplum ]] && (($(free_space) < 16 << 10)); then full=1; fi
     if ((${#scratch[@]})); then rm -rf -- "${scratch[@]}"; fi
@@ -125,7 +134,7 @@ need_space() { # KB WHAT
     free=$(free_space)
     if ((free < $1)); then
         # Those that a run could not remove at its end. A finished one of a run that was cut short is among them, and is made again.
-        remove_images "$root$current" "$root$previous"
+        remove_images
         free=$(free_space)
     fi
     if ((free < $1)); then fail "$no_space" "$2 needs $(($1 >> 10)) MB in /opt/sugarplum, and $((free >> 10)) MB are free"; fi
@@ -136,7 +145,13 @@ size_of() { # PATH...: in KB, as far as its owner can read it
 # What a run that was killed left beside the places of its files.
 remove_leftovers() {
     local path
-    for path in "$payload" "$mark" "$apple" "$key" "$launcher" "$desktop" "$sddm" "$current" "$previous"; do rm -rf -- "$root$path".new-??????; done
+    for path in "$payload" "$previous_payload" "$payload_before" "$mark" "$apple" "$key" "$launcher" "$desktop" "$sddm" "$current" "$previous"; do
+        rm -rf -- "$root$path".new-??????
+    done
+    for path in "$root$versions"/*; do
+        # A link there is from convert().
+        if [[ ${path##*/} =~ ^[0-9a-f]{12}\.new-[A-Za-z0-9]{6}$ || ( ${path##*/} =~ $id_pattern && -L $path ) ]]; then rm -rf -- "$path"; fi
+    done
     for path in "$root$images"/*; do
         if [[ ${path##*/} =~ ^[0-9a-f]{16}\.new-[A-Za-z0-9]{6}$ ]]; then rm -rf -- "$path"; fi
     done
@@ -148,7 +163,7 @@ session_pid() {
     for proc in "$root"/proc/[0-9]*; do
         exe=$(readlink "$proc/exe" 2>/dev/null) || continue
         exe=${exe% (deleted)}
-        if [[ $exe == "$payload/bin/sugarplum-windowserver" ]]; then echo "${proc##*/}"; return 0; fi
+        if [[ $exe == "$versions"/*/bin/sugarplum-windowserver || $exe == "$payload/bin/sugarplum-windowserver" ]]; then echo "${proc##*/}"; return 0; fi
         case ${exe##*/} in bash | sh | dash) ;; *) continue ;; esac
         while IFS= read -r -d '' argument; do
             if [[ $argument == "$launcher" ]]; then echo "${proc##*/}"; return 0; fi
@@ -394,57 +409,128 @@ put_in_place() { # NEW PATH
     echo "installed $2"
 }
 exchange() { # FOLDER PATH: what is at PATH, if anything, is FOLDER then
-    if [[ -e $root$2 ]]; then mv --exchange -T -- "$1" "$root$2"; else mv -T -- "$1" "$root$2"; fi && sync -f "$root${2%/*}"
+    if [[ -e $root$2 || -L $root$2 ]]; then mv --exchange -T -- "$1" "$root$2"; else mv -T -- "$1" "$root$2"; fi && sync -f "$root${2%/*}"
 }
 
-# The payload, the image that is made from it, and the switch to that. The image comes first, from the new payload beside its place:
+# The version, the image that is made from it, and the switch to that. The image comes first, from the new version beside its place:
 # then only renames are left, which take no time.
 install_payload() { # SOURCE
-    local new='' file want have from=$root$payload id repair=
+    local new='' file want have='' from='' each same='' now id='' repair='' how=''
     step payload
     set_reader "$1" || die "cannot read $1"
     for file in "${payload_files[@]}"; do as_owner test -s "$1/$file" || die "$1/$file is missing: that is not our payload"; done
     want=$(tree_of_owner list --no-links "$1" . | without_own)
-    have=$(tree list --installed "$from" . 2>/dev/null | without_own) || have=
-    if [[ $want != "$have" ]]; then
-        if [[ $(without_modes <<< "$want") == "$(without_modes <<< "$have")" ]]; then repair=1; fi
+    now=$(version_of "$payload")
+    # An installed version with the same files: the one in use, or else the newest.
+    for each in $now $(list_versions image-id); do
+        if [[ $each == "$now" && -n $have ]]; then continue; fi
+        have=$(tree list --installed "$root$versions/$each" . 2>/dev/null | without_own) || have=-
+        if [[ $have != "$want" ]]; then
+            if [[ $each == "$now" && $(without_modes <<< "$have") == "$(without_modes <<< "$want")" ]]; then repair=1; fi
+            continue
+        fi
+        if [[ -z $same ]]; then
+            same=$each
+            id=$(id_of_payload "$root$versions/$same")
+        fi
+        if [[ $(image_of_version "$each") == "$id" ]]; then from=$each; break; fi
+    done
+    if [[ -z $from && -n $same ]]; then
+        # The same files, but Apple's are others. That is a copy of the installed version, which the ID was made from. The given one can have
+        # changed since.
+        set_reader "$root$versions/$same" || die "cannot read $versions/$same"
+        new_payload "$root$versions/$same"
+    elif [[ -z $from ]]; then
         new_payload "$1"
-        from=$new
+        id=$(id_of_payload "$new")
     fi
-    # Root runs this copy, which nobody else can change.
-    id=$(python3 -I "$from/runtime/image.py" id --payload "$from" --apple "$root$apple") && [[ $id =~ ^[0-9a-f]{16}$ ]] ||
-        die 'cannot say which image this gives. Nothing but the files of Apple was changed'
-    if [[ $(image_in_use) != "$id" ]]; then refuse_darling 'The payload and the image stay as they were'; fi
+    if [[ $(image_in_use) != "$id" ]]; then refuse_darling 'The version and the image in use stay as they were'; fi
     step image
-    make_image "$from" "$id"
+    make_image "${new:-$root$versions/$from}" "$id"
     step switch
-    if [[ -z $new && $(image_of_payload "$root$payload") == "$id" ]]; then
+    if [[ -n $from && $from == "$now" && $(image_in_use) == "$id" ]]; then
         echo "unchanged $payload"
-        if [[ $(image_in_use) == "$id" ]]; then
-            echo "unchanged $current"
-            mark_payload
-            return 0
-        fi
+        echo "unchanged $current"
     else
-        # The same files, but Apple's are others. The payload has to name the new image, and is replaced as a whole for that: by a copy of
-        # the installed one, which the ID and the image were made from. The given one can have changed since.
-        if [[ -z $new ]]; then
-            set_reader "$from" || die "cannot read $payload"
-            new_payload "$from"
+        if [[ -n $new ]]; then finish_payload "$id"; fi
+        # If only modes were others, that is no other version, and the one before stays.
+        if [[ -z $repair || $(image_in_use) != "$id" ]]; then
+            how=before
         fi
+        switch_to "${from:-$new_id}" "$how" "$payload stays as it was" "$new"
     fi
-    switch_image "$id" "$new" "$repair"
+    # A new one says it already.
     if [[ -z $new ]]; then mark_payload; fi
 }
 # For a list of tree: without our own files in an installed payload, and without the modes.
 without_own() { sed -E "/^'(image-id|development)['\/]/d"; }
 without_modes() { sed -E 's/ 0o[0-7]+ [0-9]+//'; }
-new_payload() { # SOURCE: sets new
+# Root runs this copy, which nobody else can change.
+id_of_payload() { # FOLDER
+    local id
+    id=$(python3 -I "$1/runtime/image.py" id --payload "$1" --apple "$root$apple") && [[ $id =~ ^[0-9a-f]{16}$ ]] ||
+        die 'cannot say which image this gives. Nothing but the files of Apple was changed'
+    echo "$id"
+}
+new_payload() { # SOURCE: sets new, and new_id, which is the version that it will be
     need_space "$(size_of "$1")" 'Our files'
-    new_folder "$payload"
-    # Not even for a moment: settle() takes a payload with an image-id for complete.
+    pick_id
+    new_folder "$versions/$new_id"
     copy "$1" "$new" --anchored --exclude=./image-id --exclude=./development .
     tree check --no-links "$new" .
+}
+pick_id() { # sets new_id
+    make_folder "$versions"
+    while
+        new_id=$(od -An -N6 -tx1 /dev/urandom | tr -d ' \n')
+        [[ -e $root$versions/$new_id || -L $root$versions/$new_id ]]
+    do :; done
+}
+finish_payload() { # IMAGE-ID: adds what $new lacks to be a version
+    local others=() each
+    if [[ -n $development ]]; then echo "$development" > "$new/development"; fi
+    tree modes "$new"
+    for each in $(version_of "$payload") $(list_versions image-id); do others+=("$root$versions/$each"); done
+    share_files "$new" "${others[@]}"
+    # Last, as a version that has one is complete.
+    echo "$1" > "$new/image-id"
+    sync -f "$new"
+}
+# Has each file in NEW be the one of the first VERSION that has the same there, with its mode and owner. It reads both, so a damaged file
+# is never taken.
+share_files() { # NEW VERSION...
+    python3 -I - "$@" <<'PY'
+import filecmp, os, stat, sys
+new, *versions = sys.argv[1:]
+own = {"image-id", "development"}
+spare = os.path.join(new, f".share-{os.getpid()}")
+
+def kind(status):
+    return status.st_dev, status.st_size, status.st_mode, status.st_uid, status.st_gid
+
+for folder, _, names in os.walk(new):
+    for name in names:
+        path = os.path.join(folder, name)
+        relative = os.path.relpath(path, new)
+        status = os.lstat(path)
+        if relative in own or not stat.S_ISREG(status.st_mode):
+            continue
+        tried = set()
+        for version in versions:
+            other = os.path.join(version, relative)
+            try:
+                found = os.lstat(other)
+                if found.st_ino in tried or kind(found) != kind(status):
+                    continue
+                tried.add(found.st_ino)
+                if filecmp.cmp(path, other, shallow=False):
+                    os.link(other, spare)
+                    os.replace(spare, path)
+                    break
+            except OSError:
+                # Then it stays a file of its own.
+                continue
+PY
 }
 # Has the installed payload say how it is installed now, in one step. What it says is no other version, so nothing else changes.
 mark_payload() {
@@ -476,7 +562,28 @@ id_of_image() { # IMAGE
 }
 image_of_link() { if [[ -L $root$1 ]]; then id_of_image "$root$1"; fi; } # PATH
 image_in_use() { image_of_link "$current"; }
+# These take what is not there or not complete for nothing.
 image_of_payload() { head -c 17 "$1/image-id" 2>/dev/null | sed -nE '1s/^([0-9a-f]{16})$/\1/p' || true; } # FOLDER
+target_of() { readlink -- "$root$1" 2>/dev/null || true; } # LINK
+image_of_version() { image_of_payload "$root$versions/$1"; } # ID
+is_complete() { [[ $1 =~ $id_pattern && -d $root$versions/$1 && ! -L $root$versions/$1 && -n $(image_of_version "$1") ]]; } # ID
+version_of() { # LINK: the ID of the version that it leads to
+    local target
+    target=$(target_of "$1")
+    if [[ $target == versions/* ]] && is_complete "${target#versions/}"; then echo "${target#versions/}"; fi
+}
+has_image() { # ID: as far as its record says
+    local image
+    image=$(image_of_version "$1")
+    [[ -n $image && $(id_of_image "$root$images/$image") == "$image" ]]
+}
+# The IDs of the versions, the one that was installed last first, or for `.` the one that was switched to last.
+list_versions() { # image-id|.
+    local path
+    for path in "$root$versions"/*; do
+        if is_complete "${path##*/}"; then echo "$(stat -c %.9Y -- "$path/$1") ${path##*/}"; fi
+    done | LC_ALL=C sort -rn | cut -d ' ' -f 2
+}
 make_image() { # PAYLOAD ID
     local image=$root$images/$2 new base differences in_place=
     make_folder "$images"
@@ -519,7 +626,7 @@ make_image() { # PAYLOAD ID
     # Nobody but root can enter it before it is in use (settle).
     sync -f "$new"
     if [[ -n $in_place ]]; then
-        # Its name and all links to it stay. So there is only this one step, and the payloads and `previous` have no part in it.
+        # Its name and all links to it stay. So there is only this one step, and the versions have no part in it.
         refuse_session 'The image stays as it was'
         close_image 'The image stays as it was'
         exchange "$new" "$images/$2"
@@ -547,82 +654,62 @@ close_image() { # WHAT-NOW
     fi
     refuse_darling "$1"
 }
-switch_image() { # ID NEW-PAYLOAD REPAIR: no new payload if the installed one is that of the image. REPAIR if only modes are others
-    local old keep=
-    old=$(image_in_use)
-    if [[ -e $root$current && ! -L $root$current ]]; then die "$current is not a link"; fi
-    if [[ -n $2 ]]; then
-        if [[ -n $development ]]; then echo "$development" > "$2/development"; fi
-        tree modes "$2"
-        # Last, as settle() takes a payload that has one for complete.
-        echo "$1" > "$2/image-id"
-        sync -f "$2"
-    fi
-    if [[ -n $old && $(image_of_payload "$root$payload") == "$old" ]]; then keep=1; fi
-    # That is no other version, so the one before stays.
-    if [[ $old == "$1" && -n $3 ]]; then keep=; fi
-    if [[ $old != "$1" ]]; then look_newer "$1"; fi
-    refuse_session "$payload stays as it was"
+# The switch to a version. HOW says what becomes of the one that is in use, if that is one that can be used: `before` for the version before,
+# `exchange` if the two change places, as in a rollback, or nothing. A new
+# version is still in FOLDER, and gets its place only when nothing keeps this from switching.
+switch_to() { # ID HOW WHAT-NOW [FOLDER]
+    local now image id
+    now=$(image_in_use) image=$(image_of_payload "${4:-$root$versions/$1}") id=$(version_of "$payload")
+    refuse_session "$3"
     switching=1
-    if [[ $old != "$1" ]]; then close_image "$payload stays as it was"; fi
-    if [[ -n $2 ]]; then
-        exchange "$2" "$payload"
-        echo "installed $payload"
+    if [[ $now != "$image" ]]; then
+        look_newer "$image"
+        close_image "$3"
     fi
-    # In this order, by which settle() can tell how far it came.
-    if [[ -n $keep ]]; then put_link "images/$old" "$previous"; fi
-    if [[ $old != "$1" ]]; then
-        put_link "images/$1" "$current"
-        sync -f "$root${current%/*}"
-        echo "installed $current -> images/$1"
+    if [[ -n ${4:-} ]]; then
+        mv -T -- "$4" "$root$versions/$1"
+        sync -f "$root$versions"
+    fi
+    touch -- "$root$versions/$1"
+    if [[ -z $id || $now != "$(image_of_version "$id")" ]]; then id=; fi
+    case $2 in
+        before) if [[ -n $id ]]; then put_link "versions/$id" "$payload_before"; fi ;;
+    esac
+    if [[ $2 == exchange ]]; then
+        # Both links at once.
+        mv --exchange -T -- "$root$previous_payload" "$root$payload"
     else
-        echo "unchanged $current"
+        put_link "versions/$1" "$payload"
     fi
-    if [[ -n $keep ]]; then exchange "$2" "$previous_payload"; fi
+    sync -f "$root${payload%/*}"
+    echo "installed $payload -> versions/$1"
     settle
     switching=
-    if [[ -n $2 ]]; then rm -rf -- "$2"; fi
+    if [[ $now == "$image" ]]; then echo "unchanged $current"; else echo "installed $current -> images/$image"; fi
 }
 # Darling sets a prefix up again if a folder in the top levels of the image is newer than its last boot. The image can be an old one
 # that is used again.
 look_newer() { touch -- "$root$images/$1/libexec/darling"; } # ID
 
-# Puts everything where it belongs, whatever a run that was cut short has left, and closes the images that are not in use. Each payload
-# names its image. This is what there can be, where * is a payload beside its place (payload.new-XXXXXX):
-#   current  previous  payload  payload.previous  *
-#   old      older     new      older             old    an install before it changed a link: back to the old version
-#   old      old       new      older             old    an install between the two links: on to the new one
-#   new      old       new      older             old    an install after them: only the payload before is not in its place
-#   now      before    before   now                      a rollback before it changed the links, which it does in one step: back
-# If the image stays the same, `new` and `old` are the same in there, and a rollback is one step. Then it is the third line, or, before
-# `previous` is changed, all is in its place: the new version is in use, and the one before it is still the older one. That is also so if
-# `older` and `old` are the same image: nothing says then which of the two payloads was in use last.
+# Has all links say what `payload` says, whatever a run that was cut short has left, and closes the images that are not in use. A switch
+# begins with `payload.before`. If `payload` still leads to the same version, it had not come further, and nothing was
+# switched. Else this completes it. Each step can be the last one of a run: the next one finds what is left to do.
 # It uses no `set -e`, since cleanup calls it where that has no effect.
 settle() {
-    local now before given old from image mode changed=
-    now=$(image_in_use) before=$(image_of_link "$previous") given=$(image_of_payload "$root$payload")
-    if [[ -n $now && $given != "$now" ]]; then
-        if [[ -n $given && $before == "$now" && $(id_of_image "$root$images/$given") == "$given" ]]; then
-            refuse_darling 'An update that was cut short has to be completed'
-            put_link "images/$given" "$current" && sync -f "$root${current%/*}" || return 1
-            if from=$(find_payload "$now"); then exchange "$from" "$previous_payload" || return 1; fi
-            now=$given
-        elif from=$(find_payload "$now") || { [[ -n $given && $given == "$before" ]] && from=$(find_payload "$now" "$root$previous_payload"); }; then
-            refuse_darling 'An update that was cut short has to be undone'
-            exchange "$from" "$payload" || return 1
+    local image mode changed=
+    convert || return 1
+    if [[ -L $root$payload_before ]]; then
+        if [[ -n $(version_of "$payload_before") && $(target_of "$payload_before") != "$(target_of "$payload")" ]]; then
+            mv -fT -- "$root$payload_before" "$root$previous_payload" || return 1
+        else
+            rm -f -- "$root$payload_before" || return 1
         fi
     fi
-    old=$(image_of_payload "$root$previous_payload")
-    if [[ -n $before && $before != "$old" ]] && from=$(find_payload "$before"); then
-        exchange "$from" "$previous_payload" || return 1
-        old=$before
-    fi
-    if [[ -n $old && $(id_of_image "$root$images/$old") == "$old" ]]; then
-        if [[ $before != "$old" ]]; then put_link "images/$old" "$previous" || return 1; fi
-    else
-        # Installations from before there was a payload.previous have such a link too.
-        if [[ -L $root$previous ]]; then rm -f -- "$root$previous" || return 1; fi
-        rm -rf -- "$root$previous_payload" || return 1
+    image=$(image_of_payload "$root$payload")
+    if [[ -n $image && $(image_in_use) != "$image" && $(id_of_image "$root$images/$image") == "$image" ]]; then
+        if [[ -e $root$current && ! -L $root$current ]]; then die "$current is not a link"; fi
+        refuse_darling 'A switch that was cut short has to be completed'
+        put_link "images/$image" "$current" && sync -f "$root${current%/*}" || return 1
     fi
     for image in "$root$images"/*; do
         [[ ${image##*/} =~ ^[0-9a-f]{16}$ && -d $image && ! -L $image ]] || continue
@@ -636,74 +723,116 @@ settle() {
     done
     # After a power loss the image in use would still be closed, and no session could start.
     if [[ -n $changed ]]; then sync -f "$root$images" || return 1; fi
+    image=$(version_of "$previous_payload")
+    if [[ -n $image && $(target_of "$previous_payload") != "$(target_of "$payload")" ]] && has_image "$image"; then
+        image=images/$(image_of_version "$image")
+        if [[ $(target_of "$previous") != "$image" ]]; then put_link "$image" "$previous" || return 1; fi
+    else
+        rm -rf -- "$root$previous" "$root$previous_payload" || return 1
+    fi
 }
-# The payload of an image, if there is one beside its place or among PATH.
-find_payload() { # ID [PATH...]
-    local path
-    for path in "$root$payload".new-?????? "${@:2}"; do
-        if [[ -d $path && ! -L $path && $(image_of_payload "$path") == "$1" ]]; then echo "$path"; return 0; fi
+# Makes versions of the folders `payload` and `payload.previous`. They are folders in an installation from before there were versions, and
+# after an install.sh of an older working tree. That one exchanged a new payload beside its place (payload.new-XXXXXX) with `payload`,
+# changed `previous` and `current`, and then exchanged what was beside its place, the old one, with `payload.previous`. A rollback
+# exchanged the two folders, and then the two links. If it was cut short, the folder of the image `current` is the one in use, and the one
+# of `previous` is the one before. `payload` becomes a link last, and until then all of this is done again.
+# This can go when nobody has such an installation or working tree any more.
+convert() {
+    local path now before
+    if [[ -d $root$payload && ! -L $root$payload ]]; then
+        # Somebody has installed since with the older script, which does not know this.
+        rm -f -- "$root$payload_before" || return 1
+        now=$(image_in_use) before=$(image_of_link "$previous")
+        if [[ -n $now && $(image_of_payload "$root$payload") != "$now" ]]; then
+            for path in "$root$payload".new-?????? "$root$previous_payload"; do
+                if [[ $(image_of_payload "$path") == "$now" ]]; then exchange "$path" "$payload" || return 1; break; fi
+            done
+        elif [[ -n $before && $(image_of_payload "$root$previous_payload") != "$before" ]]; then
+            for path in "$root$payload".new-??????; do
+                if [[ $(image_of_payload "$path") == "$before" ]]; then exchange "$path" "$previous_payload" || return 1; break; fi
+            done
+        fi
+    fi
+    for path in "$previous_payload" "$payload"; do
+        [[ -d $root$path && ! -L $root$path ]] || continue
+        pick_id
+        # In one step the folder gets its new name, and the link its place.
+        ln -s -- "versions/$new_id" "$root$versions/$new_id" && exchange "$root$versions/$new_id" "$path" || return 1
     done
-    return 1
 }
 
+# Says what is wrong with a version, if its files or its image are not there.
+problem_of() { # ID
+    local file
+    for file in "${payload_files[@]}"; do
+        if [[ ! -s $root$versions/$1/$file ]]; then echo "$versions/$1/$file is missing"; return 0; fi
+    done
+    has_image "$1" || echo "its image $images/$(image_of_version "$1") is gone"
+}
+# Before a switch to an older version. Its own image.py knows how the image was made. One that is in use stays so, whatever is in it.
+verify_version() { # ID WHICH
+    local problem image
+    problem=$(problem_of "$1") image=$(image_of_version "$1")
+    [[ -z $problem ]] || fail "$is_damaged" "$2 is damaged: $problem. This one stays"
+    if [[ $image != "$(image_in_use)" ]] && ! problem=$(python3 -I "$root$versions/$1/runtime/image.py" verify "$root$images/$image" 2>&1); then
+        head -n 5 <<< "$problem"
+        fail "$is_damaged" "$2 is damaged: see the files of $images/$image above. This one stays"
+    fi
+}
 roll_back() {
-    local now id differences file
-    now=$(image_in_use) id=$(image_of_link "$previous")
+    local now id
+    now=$(image_in_use) id=$(version_of "$previous_payload")
     [[ -n $id ]] || fail "$no_previous" 'there is no version before this one'
     [[ -n $now && $(image_of_payload "$root$payload") == "$now" ]] || die 'the installed files are not those of the image in use. Install Sugarplum again'
-    if [[ $id != "$now" ]]; then refuse_darling 'This version stays'; fi
+    if [[ $(image_of_version "$id") != "$now" ]]; then refuse_darling 'This version stays'; fi
     step verify
-    for file in "${payload_files[@]}"; do
-        [[ -s $root$previous_payload/$file ]] || fail "$is_damaged" "the version before is damaged: $previous_payload/$file is missing. This one stays"
-    done
-    # With its own image.py, which knows how it was made. An image that is in use stays so, whatever is in it.
-    if [[ $id != "$now" ]] && ! differences=$(python3 -I "$root$previous_payload/runtime/image.py" verify "$root$images/$id" 2>&1); then
-        head -n 5 <<< "$differences"
-        fail "$is_damaged" "the version before is damaged: see the files of $images/$id above. This one stays"
-    fi
+    verify_version "$id" 'the version before'
     step switch
-    refuse_session 'This version stays'
-    if [[ $id != "$now" ]]; then
-        look_newer "$id"
-        close_image 'This version stays'
-    fi
-    exchange "$root$previous_payload" "$payload"
-    echo "installed $payload"
-    if [[ $id != "$now" ]]; then
-        # Both links at once.
-        mv --exchange -T -- "$root$current" "$root$previous"
-        sync -f "$root${current%/*}"
-        echo "installed $current -> images/$id"
-    else
-        echo "unchanged $current"
-    fi
-    settle
-    switching=
+    switch_to "$id" exchange 'This version stays'
 }
 put_link() { # TARGET PATH
     local new=$root$2.new-switch
-    ln -sfn -- "$1" "$new"
-    mv -fT -- "$new" "$root$2"
+    ln -sfn -- "$1" "$new" && mv -fT -- "$new" "$root$2"
 }
-# Removes our images but for those that the links KEEP lead to. Without a KEEP it is each one that has the name of an image, else only
-# those that are whole enough to say that they are ours.
-remove_images() { # KEEP...
-    local image link
+# Under another name first: if this is cut short, there must be nothing that is half under its own, and the next run removes the rest
+# (remove_leftovers).
+remove_whole() { # PATH: in $root, which is there or not
+    if [[ ! -e $1 && ! -L $1 ]]; then return 0; fi
+    mv -T -- "$1" "$1.new-remove"
+    rm -rf -- "$1.new-remove"
+}
+# Removes the images that no version has and that are not in use, if they are whole enough to say that they are ours. With `all` it is each
+# one that has the name of an image.
+remove_images() { # [all]
+    local image version keep=' '
     # One of a Darling that is not in use any more. The next run removes it.
     if darling_pid > /dev/null; then
-        if ((!$#)); then refuse_darling 'Some of Sugarplum is removed already. Then run this again'; fi
+        if [[ ${1:-} == all ]]; then refuse_darling 'Some of Sugarplum is removed already. Then run this again'; fi
         return 0
     fi
+    for version in "$root$versions"/*; do keep+="$(image_of_payload "$version") "; done
     for image in "$root$images"/*; do
         [[ ${image##*/} =~ ^[0-9a-f]{16}$ ]] || continue
-        if (($#)); then [[ -d $image && ! -L $image && $(id_of_image "$image") == "${image##*/}" ]] || continue; fi
-        for link in "$@"; do
-            if [[ $image -ef $link ]]; then continue 2; fi
-        done
-        # Under another name first: if this is cut short, there must be no half image under its own, and the next run removes the rest.
-        mv -T -- "$image" "$image.new-remove"
-        rm -rf -- "$image.new-remove"
+        if [[ ${1:-} != all ]]; then
+            [[ -d $image && ! -L $image && $(id_of_image "$image") == "${image##*/}" && $keep != *" ${image##*/} "* && ! $image -ef $root$current ]] || continue
+        fi
+        remove_whole "$image"
         echo "removed $images/${image##*/}"
+    done
+}
+# Whether a version may go by itself.
+is_spare() { # ID
+    [[ versions/$1 != "$(target_of "$payload")" && versions/$1 != "$(target_of "$previous_payload")" ]]
+}
+remove_version() { # ID
+    remove_whole "$root$versions/$1"
+    echo "removed the version $1"
+}
+# The ones that are neither in use nor the one before.
+remove_versions() {
+    local path
+    for path in "$root$versions"/*; do
+        if [[ ${path##*/} =~ $id_pattern ]] && is_spare "${path##*/}"; then remove_version "${path##*/}"; fi
     done
 }
 
@@ -882,7 +1011,8 @@ main() {
             install_payload "$from_payload"
             install_session
             step clean
-            remove_images "$root$current" "$root$previous" ;;
+            remove_versions
+            remove_images ;;
         rollback)
             step check
             refuse_session 'Nothing was changed'
@@ -903,16 +1033,20 @@ main() {
             step remove
             switching=
             rm -f -- "$root$launcher" "$root$desktop" "$root$sddm" "$root$key"
-            # For a link this is the link.
-            rm -rf -- "$root$current" "$root$previous" "$root$payload" "$root$previous_payload" "$root$apple" "$root$staging"
-            remove_images
+            rm -rf -- "$root$current" "$root$previous" "$root$payload_before" "$root$staging"
+            # Before the rest, which needs their names.
             remove_leftovers
-            for folder in "$images" "${apple%/*}" "${key%/*}" /opt/sugarplum; do
+            # For a link this is the link.
+            for path in "$root$payload" "$root$previous_payload" "$root$apple" "$root$versions"/*; do
+                if [[ ${path%/*} != "$root$versions" || ${path##*/} =~ $id_pattern ]]; then remove_whole "$path"; fi
+            done
+            remove_images all
+            for folder in "$images" "$versions" "${apple%/*}" "${key%/*}" /opt/sugarplum; do
                 # The lock last, as from then on an install or a login can start.
                 if [[ $folder == /opt/sugarplum ]]; then rm -f -- "$root$lock"; fi
                 if [[ -d $root$folder ]]; then rmdir --ignore-fail-on-non-empty -- "$root$folder"; fi
             done
-            echo "removed $launcher $desktop $sddm $key $payload $apple $current and our images. The users' files, with their prefixes, are still there"
+            echo "removed $launcher $desktop $sddm $key $payload $apple $current, our versions and our images. The users' files, with their prefixes, are still there"
             if [[ -d $root/opt/sugarplum ]]; then left=$(cd "$root/opt/sugarplum" && find . -mindepth 1 \( ! -type d -o -empty \) -printf '%P\n' | awk 'NR <= 5' | paste -sd' ' -); fi
             if [[ -n $left ]]; then echo "NOTE: /opt/sugarplum stays, because there is something in it that is not Sugarplum's: ${left//[[:cntrl:]]/?}"; fi ;;
         tidy)
@@ -922,7 +1056,8 @@ main() {
             take_lock
             settle
             remove_leftovers
-            remove_images "$root$current" "$root$previous" ;;
+            remove_versions
+            remove_images ;;
         *) usage ;;
     esac
 }

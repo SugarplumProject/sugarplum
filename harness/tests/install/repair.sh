@@ -17,7 +17,7 @@ spoil() { # IMAGE...: the same damaged file in each
 }
 differences() { builder verify "$opt/$1" 2>&1 || true; }
 # All but the image in use.
-others() { [[ $opt/previous -ef $opt/current ]] || image_files "$(readlink "$opt/previous")"; (cd "$opt" && find payload payload.previous apple -type f -exec stat -c '%n %a %i %Y' {} + | LC_ALL=C sort); readlink "$opt/current" "$opt/previous"; }
+others() { [[ $opt/previous -ef $opt/current ]] || image_files "$(readlink "$opt/previous")"; (cd "$opt" && find payload/ payload.previous/ apple -type f -exec stat -c '%n %a %i %Y' {} + | LC_ALL=C sort); readlink "$opt/current" "$opt/previous"; }
 repairs() { # START WORDS WHAT COMMAND...: what the command does to the image is repaired. WORDS are what is said about it
     local kept
     copy_root "$tmp/$1" "$tmp/other"
