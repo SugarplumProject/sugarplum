@@ -133,6 +133,7 @@ cat > "$r/harness/tests/sugarplum-vm-install.sh" <<'SH'
 #!/usr/bin/env bash
 set -Eeuo pipefail
 if [[ -e $T/install-fails ]]; then echo 'install: somebody has a session'; exit 1; fi
+if [[ $1 == package && -e $T/hook-apt ]]; then r=$T/repo; . "$T/hook-apt"; fi
 echo "with: $*"
 # The script that vm-deploy.sh has to copy with this one.
 [[ -s ${0%/*}/sugarplum-vm-back.sh ]]
@@ -488,23 +489,55 @@ deploy() { run "$r/harness/vm/vm-deploy.sh" "$@"; }
 payload_on_vm=$vm/sugarplum-work/stage/payload
 in_package=("$T"/package/usr/{bin/sugarplum,lib/systemd/system/sugarplum-setup.service,lib/sysusers.d/sugarplum-setup.conf})
 echo '# deployed' >> "$r/runtime/a.sh"
+# The package. The real script is tested with test-package.sh.
+cat > "$r/scripts/build-package.sh" <<'SH'
+#!/usr/bin/env bash
+set -Eeuo pipefail
+cd "$T/repo"
+echo package >> "$T/builds"
+die() { echo "$*" >&2; exit 1; }
+. scripts/lib/package.sh
+if [[ -e $T/hook-package ]]; then . "$T/hook-package"; fi
+mkdir -p dist/packages
+echo "a package of $(package_version)" > "$(package_file "$(package_version)")"
+SH
+chmod 755 "$r/scripts/build-package.sh"
+commit() { git -C "$r" -c user.name=t -c user.email=t@example.invalid -c commit.gpgsign=false -c core.hooksPath=/dev/null commit -q --allow-empty -m "$1"; }
+commit one
 # Nothing is copied before it is clear that this can go on.
 refuses() { # WHAT WORDS...
     local words
     ((status != 0)) && [[ -z $(staged) && -z $(installs) ]] || fail "$1: status $status, staged '$(staged)'"
     for words in "${@:2}"; do said "$words" || fail "$1: it does not say '$words'"; done
 }
+# The VM has no package, or another one: it is installed first.
+with_package() { # WHAT WORDS...
+    local words
+    [[ $status == 0 && $(installs) == "package $vm/sugarplum-work/package/sugarplum-desktop_"*_amd64.deb$'\n'"--name feature/a-b update $payload_on_vm" ]] ||
+        fail "$1: status $status, installed with '$(installs)'"
+    for words in "${@:2}"; do said "$words" || fail "$1: it does not say '$words'"; done
+}
+touch "$T/session"
 deploy
-refuses 'a deploy to a VM without the package' "  /usr/bin/sugarplum is missing" "  /usr/lib/systemd/system/sugarplum-setup.service is missing" 'Run just deploy --package'
-[[ $(builds) == sugarplum ]] || fail "a deploy built '$(builds)'"
-mkdir -p "$T"/package/usr/{bin,lib/{systemd/system,sysusers.d}}
-cp "$r/dist/sugarplum/sugarplum" "${in_package[0]}"
-cp "$r/$units.service" "${in_package[1]}"
+refuses 'a deploy without the package during a session' 'Log out first'
+rm "$T/session"
+touch "$T/install-fails"
+deploy
+((status != 0)) && said 'could not install the package' && [[ -z $(staged) ]] || fail "a deploy whose package can not be installed: status $status"
+rm "$T/install-fails"
+# What apt does with the package.
+echo 'mkdir -p "$T"/package/usr/{bin,lib/{systemd/system,sysusers.d}}
+cp "$r/dist/sugarplum/sugarplum" "$T/package/usr/bin/sugarplum"
+cp "$r/rust/crates/installer/setup/systemd/sugarplum-setup.service" "$T/package/usr/lib/systemd/system/sugarplum-setup.service"
+cp "$r/rust/crates/installer/setup/systemd/sugarplum-setup.sysusers.conf" "$T/package/usr/lib/sysusers.d/sugarplum-setup.conf"' > "$T/hook-apt"
+deploy
+with_package 'a deploy to a VM without the package' "  /usr/bin/sugarplum is missing" "  /usr/lib/systemd/system/sugarplum-setup.service is missing"
+echo '# deployed again' >> "$r/runtime/a.sh"
 echo old > "${in_package[2]}"
 deploy
-refuses 'a deploy to a VM with another package' "  /usr/lib/sysusers.d/sugarplum-setup.conf is another one" 'Run just deploy --package'
+with_package 'a deploy to a VM with another package' "  /usr/lib/sysusers.d/sugarplum-setup.conf is another one"
 ! said '/usr/bin/sugarplum is' || fail 'it names a file that is the same'
-cp "$r/$units.sysusers.conf" "${in_package[2]}"
+echo '# and again' >> "$r/runtime/a.sh"
 touch "$T/session"
 deploy
 refuses 'a deploy during a session' 'Log out first'
@@ -522,25 +555,9 @@ rm "$T/doctor-fails"
 # Another command is built, and is not on the VM.
 echo six > "$r/rust/crates/ws/src/main.rs"
 deploy
-refuses 'a deploy with another command' "  /usr/bin/sugarplum is another one"
-[[ $(builds) == 'mach-o sugarplum windowserver' ]] || fail "a deploy with another command built '$(builds)'"
-
-# The package. The real script is tested with test-package.sh.
-cat > "$r/scripts/build-package.sh" <<'SH'
-#!/usr/bin/env bash
-set -Eeuo pipefail
-cd "$T/repo"
-echo package >> "$T/builds"
-die() { echo "$*" >&2; exit 1; }
-. scripts/lib/package.sh
-if [[ -e $T/hook-package ]]; then . "$T/hook-package"; fi
-mkdir -p dist/packages
-echo "a package of $(package_version)" > "$(package_file "$(package_version)")"
-SH
-chmod 755 "$r/scripts/build-package.sh"
-commit() { git -C "$r" -c user.name=t -c user.email=t@example.invalid -c commit.gpgsign=false -c core.hooksPath=/dev/null commit -q --allow-empty -m "$1"; }
-commit one
-cp "$r/dist/sugarplum/sugarplum" "${in_package[0]}"
+with_package 'a deploy with another command' "  /usr/bin/sugarplum is another one"
+[[ $(builds) == 'mach-o package sugarplum windowserver' ]] || fail "a deploy with another command built '$(builds)'"
+rm "$T/hook-apt"
 git -C "$r" checkout -q --detach
 deploy
 [[ $(installs) == "--name commit-$(git -C "$r" rev-parse --short HEAD) update $payload_on_vm" ]] || fail "the name of a commit: $(installs)"
