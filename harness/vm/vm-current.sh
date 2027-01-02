@@ -44,9 +44,7 @@ media_state() { "$root/harness/tools/media.sh" check; }
 vm_file_table() {
     local stage=sugarplum-work/stage payload=sugarplum-work/stage/payload o=dist/overlays f place mode rows
     for f in harness/tests/sugarplum-vm-*.sh harness/tests/sugarplum-vm-*.py; do echo "$f|$stage/${f##*/}|700"; done
-    for f in harness/tests/sugarplum-vm-*.gdb config/cache-allowlists/{systemuiserver,controlcenter}-images.txt; do
-        echo "$f|$stage/${f##*/}|644"
-    done
+    for f in harness/tests/sugarplum-vm-*.gdb; do echo "$f|$stage/${f##*/}|644"; done
     rows=$(payload_table) || exit 1
     while IFS='|' read -r f place mode; do echo "$f|$payload/$place|$mode"; done <<< "$rows"
     echo "dist/$darling_build.tar.zst.sha256|$stage/darling-archive.sha256|644"

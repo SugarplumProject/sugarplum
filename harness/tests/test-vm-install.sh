@@ -34,7 +34,7 @@ make_apple "$apple"
 pin "$stage/payload" "$apple"
 # Apple's files where vm-bootstrap.sh and vm-current.sh put them, which is not where install.sh looks.
 mkdir -p "$stage/bootstrap" "$stage/media/20G1443/root/System/Applications" "$stage/textedit" "$work/media/dyld"
-mv "$apple"/{ui,opencl,core,finder-icons,wallpaper}{,.sig} "$stage/bootstrap/"
+mv "$apple"/{ui,opencl,core,finder-icons,wallpaper,menu-bar}{,.sig} "$stage/bootstrap/"
 mv "$apple/apps/Calculator.app" "$stage/media/20G1443/root/System/Applications/"
 mv "$apple/apps/TextEdit.app" "$stage/textedit/"
 mv "$apple/daemons" "$work/media/"

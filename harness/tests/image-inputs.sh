@@ -84,6 +84,7 @@ make_payload() {
     printf "%s\n" /usr/lib/system/libquarantine.dylib /B/Two >> "$payload/images/calculator-boundary-selection.txt"
     put /F/Finder "$payload/images/finder-images.txt"
     put /D/Dock "$payload/images/dock-images.txt"
+    for f in controlcenter systemuiserver; do put "/$f" "$payload/images/$f-images.txt"; done
     for f in RunningBoard sugarplum-runningboardd libapple-{lsd,db,dock-prefs,filecoordination,icons,fonts,appleevents}-shim.dylib libapple-icons-cache.dylib; do put "our $f" "$payload/shims/$f"; done
     for f in dyld-cache-probe libdyld-cache-probe.dylib; do put "our $f" "$payload/darling/$f"; done
     for f in sugarplum-windowserver sugarplum-mach-relay sugarplum-render-server; do put "our $f" "$payload/bin/$f"; done
@@ -109,6 +110,7 @@ make_apple() {
     put types "$apple/finder-icons/$core/CoreTypes.bundle/Contents/Info.plist"
     for f in CoreGlyphs CoreGlyphsPrivate; do put glyphs "$apple/finder-icons/$core/$f.bundle/Contents/Resources/Assets.car"; done
     put 'a picture' "$apple/wallpaper/DefaultBackground.jpg"
+    for f in ControlCenter.app SystemUIServer.app 'Menu Extras/Eject.menu'; do put "$f" "$apple/menu-bar/$f/Contents/MacOS/$(basename "${f%.*}")"; done
     for f in Calculator TextEdit; do put "$f" "$apple/apps/$f.app/Contents/MacOS/$f"; done
     for f in launchservicesd lsd filecoordinationd appleeventsd iconservicesagent iconservicesd; do
         macho "$apple/daemons/$f" "$f" "$kind"
@@ -137,7 +139,7 @@ PY
 }
 sign_trees() {
     local tree
-    for tree in ui opencl core finder-icons wallpaper; do python3 -I "$image_inputs_here/../tools/tree-sig.py" "$1/$tree" > "$1/$tree.sig"; done
+    for tree in ui opencl core finder-icons wallpaper menu-bar; do python3 -I "$image_inputs_here/../tools/tree-sig.py" "$1/$tree" > "$1/$tree.sig"; done
 }
 pin() {
     python3 -I - "$1" "$2" <<'PY'
@@ -158,10 +160,11 @@ for number, line in enumerate(lines):
         content = image.thin(open(f"{apple}/{words[1].removeprefix('apple:')}", "rb").read(), words[1])
     else:
         name = words[1].rpartition("/")[2]
-        content = open(f"{apple}/core/{name}.app/Contents/MacOS/{name}", "rb").read()
+        tree = "core" if name in ("Finder", "Dock") else "menu-bar"
+        content = open(f"{apple}/{tree}/{name}.app/Contents/MacOS/{name}", "rb").read()
     lines[number] = re.sub("sha256=[0-9a-f]{64}", "sha256=" + hashlib.sha256(content).hexdigest(), line)
     pinned += 1
-assert pinned == 8, pinned
+assert pinned == 10, pinned
 open(path, "w").write("\n".join(lines) + "\n")
 PY
 }

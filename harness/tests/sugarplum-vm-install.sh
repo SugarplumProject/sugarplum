@@ -24,7 +24,7 @@ source "$(dirname "$0")/sugarplum-vm-back.sh"
 link_apple_files() {
     local tree
     mkdir -p "$work/media/apps"
-    for tree in ui opencl core finder-icons wallpaper; do
+    for tree in ui opencl core finder-icons wallpaper menu-bar; do
         ln -sfn "../stage/bootstrap/$tree" "$work/media/$tree"
         ln -sfn "../stage/bootstrap/$tree.sig" "$work/media/$tree.sig"
     done

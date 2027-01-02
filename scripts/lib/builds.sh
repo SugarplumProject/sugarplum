@@ -182,7 +182,7 @@ payload_table() {
     local o=dist/overlays f place
     for f in runtime/*.sh runtime/*.py runtime/session/*.sh; do echo "$f|$f|755"; done
     for f in runtime/image/*.sh runtime/image.manifest runtime/session/sddm/{sugarplum.desktop,sugarplum-sddm.conf}; do echo "$f|$f|644"; done
-    for f in calculator-boundary-selection finder-images dock-images; do
+    for f in calculator-boundary-selection {finder,dock,controlcenter,systemuiserver}-images; do
         echo "config/cache-allowlists/$f.txt|images/$f.txt|644"
     done
     # What runtime/image.manifest puts in an image, and Darling, which is the most of it.

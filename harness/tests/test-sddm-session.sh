@@ -10,7 +10,11 @@ set -Eeuo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
 runtime=$(cd "$here/../../runtime" && pwd)
 tmp=$(mktemp -d)
-cleanup() { [[ -z ${pid:-} ]] || kill "$pid" 2>/dev/null || true; rm -rf "$tmp"; }
+cleanup() {
+    local each
+    for each in "${desktop_pid:-}" "${pid:-}" "${holder:-}"; do [[ -z $each ]] || kill "$each" 2>/dev/null || true; done
+    rm -rf "$tmp"
+}
 trap cleanup EXIT
 fail() { echo "FAIL: $*" >&2; exit 1; }
 
@@ -470,7 +474,8 @@ SUGARPLUM_RUNTIME_PAYLOAD=$tmp/not-installed/payload bash "$launcher" 2> "$tmp/r
 [[ $status == 1 && ! -e $tmp/out/ws.env && $(cat "$tmp/refuse.err") == *'Sugarplum is not installed'* ]] || fail "a session without a payload: status $status"
 
 # 5. The desktop clients' script: the layout, the relay and the render server are in the prefix when Darling boots, no client starts
-# before both serve, and one that does not start ends the session.
+# before both serve, and one that does not start ends the session. ControlCenter and SystemUIServer are started again when they end, but
+# never once the session ends.
 desk=$tmp/desk
 dpayload=$desk/payload
 dprefix=$desk/.local/share/sugarplum/prefix
@@ -482,10 +487,13 @@ echo job > "$dprefix/System/Library/LaunchDaemons/com.apple.runningboard.plist" 
 printf '/A/One\n/B/Two\n' > "$dpayload/images/calculator-boundary-selection.txt"
 echo /F/Finder > "$dpayload/images/finder-images.txt"
 echo /D/Dock > "$dpayload/images/dock-images.txt"
+echo /S/SystemUI > "$dpayload/images/systemuiserver-images.txt"
+echo /C/Control > "$dpayload/images/controlcenter-images.txt"
 printf '%064d' 0 > "$desk/dsmos-key"
 printf '#!/bin/sh\n' > "$desk/no-sleep/sleep"
 # Records what it is asked to do, with what is there at that moment. The relay serves a while after the boot, and the render server
-# a while after that.
+# a while after that. DESK_CONTROLCENTER and DESK_SYSTEMUISERVER say how each start of that app ends, one word for each: with a status, or
+# with 1 after a `long` run. One without a word stays until the file gone is there, which stands for the end of its connection.
 cat > "$desk/bin/darling" <<'STUB'
 #!/usr/bin/env bash
 relay=$DPREFIX/System/Library/LaunchDaemons/org.sugarplum.mach-relay.plist
@@ -494,13 +502,27 @@ layout=$(echo "$DPREFIX"/Users/*/Library/Preferences/com.apple.HIToolbox.plist)
 case "$*" in
     'shell uname -a')
         echo "boot relay=$([[ -s $relay ]] && echo yes) render=$([[ -s $render ]] && echo yes) layout=$([[ -s $layout ]] && echo yes)" >> "$DESK_OUT/steps"
-        if [[ -z ${DESK_NO_RELAY:-} ]]; then (sleep 1; echo 'serving a service port' > "$DESK_OUT/mach-relay.log") > /dev/null 2>&1 & fi
-        if [[ -z ${DESK_NO_RENDER:-} ]]; then (sleep 2; echo 'render server ready' > "$DESK_OUT/render-server.log") > /dev/null 2>&1 & fi ;;
+        if [[ -n ${DESK_BLOCKED:-} ]]; then touch "$DESK_OUT/$DESK_BLOCKED"; fi
+        if [[ -z ${DESK_NO_RELAY:-} ]]; then (sleep "${DESK_DELAY:-1}"; echo 'serving a service port' > "$DESK_OUT/mach-relay.log") > /dev/null 2>&1 & fi
+        if [[ -z ${DESK_NO_RENDER:-} ]]; then (sleep "${DESK_DELAY:-2}"; echo 'render server ready' > "$DESK_OUT/render-server.log") > /dev/null 2>&1 & fi ;;
     'shell sw_vers') printf 'BuildVersion:\t20G1443\n' ;;
     'shell /usr/bin/env '*)
         for arg; do case $arg in */Contents/MacOS/*) name=${arg##*/} ;; esac; done
         printf '%s\n' "${@:3}" > "$DESK_OUT/$name.args"
-        echo "client serving=$(cat "$DESK_OUT"/{mach-relay,render-server}.log 2>/dev/null | wc -l | tr -d ' ')" >> "$DESK_OUT/steps" ;;
+        number=$(($(grep -c "^$name " "$DESK_OUT/steps") + 1))
+        echo "$name serving=$(cat "$DESK_OUT"/{mach-relay,render-server}.log 2>/dev/null | wc -l | tr -d ' ') finder=$([[ -s $DESK_OUT/Finder/host.pid ]] && echo yes)" >> "$DESK_OUT/steps"
+        echo "start $number"
+        case $name in
+            ControlCenter) read -ra ends <<< "${DESK_CONTROLCENTER:-}" ;;
+            SystemUIServer) read -ra ends <<< "${DESK_SYSTEMUISERVER:-}" ;;
+            *) ends=() ;;
+        esac
+        case ${ends[number - 1]:-} in
+            long) sleep 3; exit 1 ;;
+            ?*) exit "${ends[number - 1]}" ;;
+        esac
+        while [[ ! -e $DESK_OUT/gone ]]; do sleep .1; done
+        exit 1 ;;
 esac
 STUB
 chmod +x "$desk/bin/darling" "$desk/no-sleep/sleep"
@@ -508,21 +530,76 @@ chmod +x "$desk/bin/darling" "$desk/no-sleep/sleep"
 (cd "$desk" && python3 -I -c 'import socket; socket.socket(socket.AF_UNIX).bind("ws.sock")')
 desk_env=("HOME=$desk" "SUGARPLUM_RUNTIME_PAYLOAD=$dpayload" SUGARPLUM_RUNTIME_APPLE=/opt/apple "SUGARPLUM_RUNTIME_KEY=$desk/dsmos-key"
     "DESK_OUT=$dlogs" "PATH=$desk/bin:$PATH")
-run_desktop() { # NAME=VALUE...: the output is in $desk/out, the status in $desktop_status; $compositor says if that still runs
+# Like a session, but with a shorter pause before a restart, and a run of 2 s is a long one.
+limits() { # PAUSE
+    sed -i.bak "s/^restart_pause=.*/restart_pause=$1 restart_limit=3 long_run=2/" "$dpayload/runtime/desktop.sh"
+}
+grep -qxF 'restart_pause=2 restart_limit=3 long_run=60' "$dpayload/runtime/desktop.sh" || fail 'the limits of the restarts'
+limits .5
+# Starts it, with a compositor, which is $pid. The output is in $desk/out. With $zombie, nobody asks for the compositor's status.
+zombie=
+start_desktop() { # NAME=VALUE...
     rm -rf "$dlogs"
     mkdir "$dlogs"
-    sleep 60 &
-    pid=$!
+    if [[ -n $zombie ]]; then
+        python3 -I -c 'import subprocess, time; print(subprocess.Popen(["sleep", "60"]).pid, flush=True); time.sleep(60)' > "$desk/compositor" &
+        holder=$!
+        until [[ -s $desk/compositor ]]; do sleep .1; done
+        pid=$(cat "$desk/compositor")
+        : > "$desk/compositor"
+    else
+        sleep 60 &
+        pid=$!
+    fi
+    env "${desk_env[@]}" "$@" bash "$dpayload/runtime/desktop.sh" "$dlogs" "$desk/ws.sock" "$pid" de > "$desk/out" 2>&1 &
+    desktop_pid=$!
+}
+# Waits for its end: its status is in $desktop_status, and $compositor says if that still runs.
+desktop_ended() {
     desktop_status=0
-    env "${desk_env[@]}" "$@" bash "$dpayload/runtime/desktop.sh" "$dlogs" "$desk/ws.sock" "$pid" de > "$desk/out" 2>&1 || desktop_status=$?
+    wait "$desktop_pid" || desktop_status=$?
+    desktop_pid=
     compositor=stopped
     if [[ $(ps -o stat= -p "$pid" || true) == [!Z]* ]]; then compositor=up; kill "$pid"; fi
-    wait "$pid" 2>/dev/null || true
+    if [[ -n $zombie ]]; then
+        kill "$holder"
+        wait "$holder" 2>/dev/null || true
+        holder=
+    else
+        wait "$pid" 2>/dev/null || true
+    fi
     pid=
 }
-run_desktop
-[[ $desktop_status == 0 && $compositor == up ]] || fail "the desktop script failed: $(cat "$desk/out")"
-[[ $(cat "$dlogs/steps") == $'boot relay=yes render=yes layout=yes\nclient serving=2\nclient serving=2' ]] || fail "the order of the desktop's steps: $(cat "$dlogs/steps")"
+run_desktop() { start_desktop "$@"; desktop_ended; } # NAME=VALUE...
+started() { [[ $(grep -c "^$1 " "$dlogs/steps" 2>/dev/null) == "$2" ]]; } # APP TIMES
+both_started() { started ControlCenter 1 && started SystemUIServer 1; }
+says() { grep -qxF "$1" "$desk/out"; } # LINE
+wait_until() { # WHAT COMMAND...
+    local what=$1 _
+    shift
+    for _ in $(seq 1 150); do
+        if "$@"; then return 0; fi
+        sleep .1
+    done
+    fail "$what: $(cat "$desk/out" "$dlogs/steps")"
+}
+# The launcher's signal ends it at once, with the two apps and a pause. Nothing of it may be left, or Darling could boot again.
+stop_desktop() {
+    local began=$SECONDS left
+    kill -TERM "$desktop_pid"
+    desktop_ended
+    [[ $desktop_status == 0 && $compositor == up ]] || fail "the desktop script ended with $desktop_status, and the compositor is $compositor: $(cat "$desk/out")"
+    ((SECONDS - began < 4)) || fail "it took $((SECONDS - began)) s to stop the desktop script"
+    sleep .2 # until the apps have got their signal
+    left=$(pgrep -lf "$desk/bin/darling|$dpayload/runtime/desktop.sh|^sleep 7\.25" || true)
+    [[ -z $left ]] || fail "the desktop script leaves $left"
+}
+start_desktop
+wait_until 'not all clients start' both_started
+stop_desktop
+[[ $(head -1 "$dlogs/steps") == 'boot relay=yes render=yes layout=yes' && $(sed 1d "$dlogs/steps" | sed 's/ finder=.*//' | LC_ALL=C sort) == $'ControlCenter serving=2\nDock serving=2\nFinder serving=2\nSystemUIServer serving=2' ]] ||
+    fail "the order of the desktop's steps: $(cat "$dlogs/steps")"
+[[ $(grep -cE '^(ControlCenter|SystemUIServer) .* finder=yes$' "$dlogs/steps") -eq 2 ]] || fail "ControlCenter or SystemUIServer starts before Finder: $(cat "$dlogs/steps")"
 grep -q '^KEYBOARD_LAYOUT layout=de source=com.apple.keylayout.German$' "$desk/out" || fail "the apps' layout is not the one given: $(cat "$desk/out")"
 # Finder and Dock are on Apple's SkyLight, with the libraries that every app gets. Calculator, which
 # RunningBoard starts, has its output in its own directory.
@@ -557,25 +634,12 @@ expect_client Finder "/F/Finder:$apple_images" ":$libexec/libapple-db-shim.dylib
 # Dock has its own shims before those.
 expect_client Dock "/F/Finder:/D/Dock:$apple_images" \
     ":$libexec/libapple-db-shim.dylib:$libexec/libapple-icons-cache.dylib:$libexec/libapple-dock-prefs-shim.dylib"
-# SystemUIServer and ControlCenter, which the desktop test starts by these two lines, one after the other. Both are on
-# Apple's SkyLight.
-starts=$(grep -E '^ *start_desktop_client (SystemUIServer|ControlCenter) ' "$here/sugarplum-vm-desktop-test.sh")
-[[ $(wc -l <<< "$starts") -eq 2 ]] || fail "how the desktop test starts SystemUIServer and ControlCenter: $starts"
-(
-    export "${desk_env[@]}" DPREFIX="$dprefix"
-    logs=$dlogs
-    dsmos_key=$(cat "$desk/dsmos-key")
-    images=/C/Cache:/A/One:/B/Two:/S/Images paths='"/M/Eject.menu"'
-    source "$dpayload/runtime/apps.sh"
-    source "$dpayload/runtime/skylight.sh"
-    eval "$starts"
-    wait
-)
-expect_client SystemUIServer "/S/Images:$apple_images" ":$libexec/libapple-db-shim.dylib" -menuExtras '("/M/Eject.menu")'
+# SystemUIServer has no menu extras unless a test run wants some.
+expect_client SystemUIServer "/F/Finder:/D/Dock:/S/SystemUI:$apple_images" ":$libexec/libapple-db-shim.dylib"
 # ControlCenter also gets STUB_VERBOSE, and TZ where the machine has a zone.
 grep -qxF STUB_VERBOSE=1 "$dlogs/ControlCenter.args" || fail "ControlCenter's environment lacks STUB_VERBOSE=1"
 sed -i.bak -E '/^(STUB_VERBOSE|TZ)=/d' "$dlogs/ControlCenter.args"
-expect_client ControlCenter "/S/Images:$apple_images" ":$libexec/libapple-db-shim.dylib"
+expect_client ControlCenter "/F/Finder:/D/Dock:/S/SystemUI:/C/Control:$apple_images" ":$libexec/libapple-db-shim.dylib"
 grep -qxF "SUGARPLUM_RBS_CHILD_LOG=/Volumes/SystemRoot$dlogs/calculator/app.log" "$dprefix/var/db/sugarplum-runningboard.env" || fail "Calculator's output does not go to calculator/app.log"
 # What names a user names carol, and nobody else has a home there.
 for each in HOME=/Users/carol USER=carol LOGNAME=carol; do
@@ -603,10 +667,92 @@ grep -q 'the Mach relay did not start' "$desk/out" || fail 'a relay that does no
 [[ $(cat "$dlogs/steps") == 'boot relay=yes render=yes layout=yes' ]] || fail 'a client was started without the relay'
 echo 'desktop clients ok'
 
+# 5a. The menu extras of a test run. A name that could lead to another file is left out.
+extras_file=$desk/.local/state/sugarplum/session/menu-extras
+mkdir -p "${extras_file%/*}"
+with_extras() { # CONTENT [ARGUMENT...]: what SystemUIServer gets
+    printf %s "$1" > "$extras_file"
+    shift
+    start_desktop DESK_DELAY=0
+    wait_until 'not all clients start' both_started
+    stop_desktop
+    expect_client SystemUIServer "/F/Finder:/D/Dock:/S/SystemUI:$apple_images" ":$libexec/libapple-db-shim.dylib" "$@"
+}
+menus='/System/Library/CoreServices/Menu Extras'
+with_extras $'Eject\nTimeMachine\n' -menuExtras "(\"$menus/Eject.menu\",\"$menus/TimeMachine.menu\")"
+if grep -q 'menu extra' "$desk/out"; then fail "good names are refused: $(cat "$desk/out")"; fi
+with_extras $'../Evil\nEject' -menuExtras "(\"$menus/Eject.menu\")"
+says "no menu extra has the name '../Evil', which is in $extras_file" || fail "a bad name is not reported: $(cat "$desk/out")"
+with_extras $'Eject.menu"\n'
+rm "$extras_file"
+echo 'menu extras ok'
+
+# 5b. An app that ends is started again, and the logs of each start stay. The other one and the session go on.
+start_desktop DESK_DELAY=0 DESK_CONTROLCENTER='3 0'
+wait_until 'ControlCenter is not started again' started ControlCenter 3
+for each in '3: starting it again (1 of 3)' '0: starting it again (2 of 3)'; do
+    says "ControlCenter ended with status $each" || fail "the restarts are not logged: $(cat "$desk/out")"
+done
+wait_until 'the newest start has no log' grep -qx 'start 3' "$dlogs/ControlCenter/app.log"
+[[ $(cat "$dlogs"/ControlCenter-{1,2}/app.log) == $'start 1\nstart 2' && ! -e $dlogs/ControlCenter-3 ]] || fail "the logs of the starts: $(ls "$dlogs")"
+started SystemUIServer 1 || fail 'SystemUIServer was started again with ControlCenter'
+stop_desktop
+# It gives up after three restarts in a row, and the rest goes on.
+start_desktop DESK_DELAY=0 DESK_SYSTEMUISERVER='9 9 9 9'
+wait_until 'it does not give up' says 'SystemUIServer ended with status 9 after 3 restarts in a row: giving up'
+sleep 1
+if ! started SystemUIServer 4 || ! started ControlCenter 1; then fail "the starts until it gives up: $(cat "$dlogs/steps")"; fi
+stop_desktop
+# After a long run the count starts again.
+start_desktop DESK_DELAY=0 DESK_CONTROLCENTER='1 1 long 1 1 1'
+wait_until 'it does not give up after a long run' says 'ControlCenter ended with status 1 after 3 restarts in a row: giving up'
+started ControlCenter 6 || fail "the starts with a long run: $(cat "$dlogs/steps")"
+stop_desktop
+# One that cannot even be started, since its log folder cannot be made.
+start_desktop DESK_DELAY=0 DESK_BLOCKED=ControlCenter
+wait_until 'ControlCenter does not start after a failure' both_started
+says 'ControlCenter ended with status 1: starting it again (1 of 3)' || fail "a failed start is not logged: $(cat "$desk/out")"
+stop_desktop
+# Nor does a list of images that is missing end the session.
+mv "$dpayload/images/controlcenter-images.txt" "$desk/"
+start_desktop DESK_DELAY=0
+wait_until 'not all clients start without a list' both_started
+stop_desktop
+mv "$desk/controlcenter-images.txt" "$dpayload/images/"
+echo 'restarts ok'
+
+# 5c. A logout: the compositor is gone, and the apps end before the launcher's signal comes. None is started again, also if nobody has asked
+# for the compositor's status yet.
+for zombie in '' yes; do
+    start_desktop DESK_DELAY=0
+    wait_until 'not all clients start' both_started
+    kill "$pid"
+    touch "$dlogs/gone"
+    desktop_ended
+    [[ $desktop_status == 0 && $compositor == stopped ]] || fail "the desktop script after the compositor: status $desktop_status"
+    both_started || fail "an app was started after the compositor had ended (zombie: $zombie): $(cat "$dlogs/steps")"
+    if grep -q ' ended with status ' "$desk/out"; then fail "a logout is taken for a crash: $(cat "$desk/out")"; fi
+done
+zombie=
+# The signal comes in the pause before a restart.
+limits 7.25
+start_desktop DESK_DELAY=0
+wait_until 'not all clients start' both_started
+touch "$dlogs/gone"
+pauses() { [[ $(pgrep -f '^sleep 7\.25' | wc -l) -eq 2 ]]; }
+wait_until 'no pause before the restarts' pauses
+stop_desktop
+both_started || fail "an app was started after the signal: $(cat "$dlogs/steps")"
+echo 'the apps at a logout ok'
+
 # 6. The runner leaves the layout as a file for the launcher, or removes it, once finish() and the watchdog are there to
 # remove it after the run. It checks the binaries once the relay serves. For another user it does all of it as that user.
 runner=$here/sugarplum-vm-sddm-session.sh
 [[ $(sed -n '/^log "watchdog started /,$p' "$runner" | grep -c '^session_file keyboard-layout "${SUGARPLUM_HARNESS_KEYBOARD_LAYOUT:-}"$') == 1 ]] || fail 'the runner does not write the layout after it has started the watchdog'
+[[ $(sed -n '/^log "watchdog started /,$p' "$runner" | grep -c '^session_file menu-extras "$menu_extras"$') == 1 ]] || fail 'the runner does not write the menu extras after it has started the watchdog'
+# Only controlcenter has some: every other mode removes the file.
+[[ $(grep -cE '^ *menu_extras=' "$runner") == 2 ]] && grep -q '^menu_extras= ' "$runner" && [[ $(grep -A1 'if .*mode == controlcenter .*; then$' "$runner") == *"menu_extras=\$'Eject\\nTimeMachine'"* ]] ||
+    fail 'which modes have menu extras'
 eval "$(sed -n '/^session_file() {/,/^}/p' "$runner")"
 sudo() { [[ "$1 $2 $3 $4" == '-A -u dave -H' ]] || return 9; echo dave >> "$tmp/out/as"; "${@:5}"; }
 for as_user in '' 'sudo -A -u dave -H'; do
@@ -642,6 +788,7 @@ finish_run() { # [RM-STATUS [WSLOG-LINE]]: the steps of finish() in a run with a
         ws_logdir='' work=$HOME/sugarplum-work as_user=() watchdog_file=$tmp/no-watchdog stock=stock before_dyld=same results=()
         mkdir -p "$session" "$logs"
         echo de > "$session/keyboard-layout"
+        echo Eject > "$session/menu-extras"
         rm -rf "$logs/session"
         if [[ -n ${2:-} ]]; then mkdir "$logs/session"; echo "$2" > "$logs/session/windowserver.log"; fi
         session_verdict() { :; }
@@ -663,7 +810,7 @@ finish_run() { # [RM-STATUS [WSLOG-LINE]]: the steps of finish() in a run with a
     ) | grep -avE '^(SKIP|Stock)' | xargs
 }
 got=$(finish_run)
-[[ $got == "ended state.conf kde $(printf "rm -f $tmp/runner-session/%s " keyboard-layout os-log-debug relay-debug server-debug)SDDM_SESSION_CHECK PASS" ]] || fail "finish(): $got"
+[[ $got == "ended state.conf kde $(printf "rm -f $tmp/runner-session/%s " keyboard-layout menu-extras os-log-debug relay-debug server-debug)SDDM_SESSION_CHECK PASS" ]] || fail "finish(): $got"
 [[ -z $(ls "$tmp/runner-session") ]] || fail "finish() leaves $(ls "$tmp/runner-session")"
 got=$(finish_run 1)
 [[ $got == *'server-debug SDDM_SESSION_CHECK PASS' ]] || fail "finish() stops when a session file cannot be removed: $got"
@@ -676,6 +823,7 @@ got=$(finish_run 0 'ERROR x: the render server stopped: ending the session')
 (
     session=$tmp/runner-session saved=$tmp/state.conf.saved
     echo de > "$session/keyboard-layout"
+    echo Eject > "$session/menu-extras"
     for f in "$saved" "$saved.owner" "$saved.mode"; do echo x > "$f"; done
     sudo() { echo "$*" > "$SUDO_ASKPASS"; return 1; }
     export -f sudo
@@ -688,6 +836,37 @@ got=$(finish_run 0 'ERROR x: the render server stopped: ending the session')
 )
 [[ $(sed -n '/^step_e() {/,/^}/p' "$runner" | grep -oE 'wait_for .the Mach relay. .*relay_serving|aqua_check_binaries' | awk '{print $1}' | xargs) == 'wait_for aqua_check_binaries' ]] \
     || fail 'the runner checks the binaries before the relay serves'
+# What a logout leaves: a Mac program of that user, and a Darling with that user's prefix.
+left_of() { # PROGRAMS SERVERS: what the runner says is left, when `ps` prints these
+    (
+        session_user=dave prefix=/home/dave/prefix programs=$1 servers=$2
+        ps() { case $* in '-u dave -o pid=,comm=') echo "$programs" ;; '-C darlingserver -o pid=,args=') echo "$servers" ;; *) fail "ps $*" ;; esac; }
+        eval "$(sed -n '/^left_after_logout() {/,/^}/p' "$runner")"
+        left_after_logout | xargs
+    )
+}
+left=$(left_of $' 5 bash\n 6 kwin_wayland' ' 7 /opt/image/bin/darlingserver /home/carol/prefix 1000 1000')
+[[ -z $left ]] || fail "after a good logout: $left"
+[[ $(left_of '' ' 7 darlingserver /home/dave/prefix 1001 1001') == 'darlingserver 7' ]] || fail 'a Darling that was booted again passed'
+[[ $(left_of $' 5 bash\n 42 mldr' '') == 'mldr 42' ]] || fail 'a Mac program that is left passed'
+# Whether the apps of the menu bar still run, and never ended. $ran and $logged are the processes and the earlier logs.
+apps_run() {
+    (
+        log() { echo "$*"; }
+        menu_bar_app() { printf %s "${ran[$1]}"; }
+        earlier_starts() { printf %s "$logged"; }
+        eval "$(sed -n '/^menu_bar_apps_run() {/,/^}/p' "$here/sugarplum-vm-session-login.sh")"
+        menu_bar_apps_run && echo ok
+    ) || true
+}
+declare -A ran=([ControlCenter]=41 [SystemUIServer]=42)
+logged=
+[[ $(apps_run) == ok ]] || fail "two apps that run: $(apps_run)"
+logged=ControlCenter-1
+[[ $(apps_run) == 'started again, see the logs in ControlCenter-1' ]] || fail "an app that was started again passed: $(apps_run)"
+logged=
+ran[SystemUIServer]=
+[[ $(apps_run) == 'SystemUIServer does not run once: no process' ]] || fail "an app that is gone passed: $(apps_run)"
 echo 'runner ok'
 
 # 7. The runner's verdict on the apps on Apple's SkyLight, from the session's logs. finish() judges only the apps that were
@@ -740,10 +919,10 @@ window_list() { # LABEL APP-DIR...: a saved window list with a window of each of
     done
     echo "{\"count\":$#,\"windows\":[$windows]}" > "$session_logs/aw-$label.json"
 }
-desktop_run() { # [LAYOUT]: a whole desktop run, which quits Calculator and TextEdit after their lists
+desktop_run() { # [LAYOUT]: a whole desktop run, which quits Calculator and TextEdit after their lists. SystemUIServer has no window
     mode=desktop
-    session_of "${1:-us}" Dock Finder calculator textedit
-    window_list desktop Dock Finder
+    session_of "${1:-us}" Dock Finder ControlCenter SystemUIServer calculator textedit
+    window_list desktop Dock Finder ControlCenter
     window_list finder Dock Finder
     window_list calculator Dock Finder calculator
     window_list textedit-ready Dock Finder calculator textedit
@@ -755,6 +934,7 @@ expect_verdict() { # LABEL WANTED [RC]
     [[ $got == "$2" ]] || fail "$1: $got"
 }
 images=$'APPLE_SKYLIGHT_IMAGE app=calculator skylight=apple \nAPPLE_SKYLIGHT_IMAGE app=finder skylight=apple \nAPPLE_SKYLIGHT_IMAGE app=textedit skylight=apple \nAPPLE_SKYLIGHT_IMAGE app=dock skylight=apple \n'
+images+=$'APPLE_SKYLIGHT_IMAGE app=controlcenter skylight=apple \nAPPLE_SKYLIGHT_IMAGE app=systemuiserver skylight=apple \n'
 us_layout=$'APPLE_SKYLIGHT_LAYOUT app=calculator expected=qwertyuiop\n'
 failed=$'FAIL the verdict on the apps on Apple\'s SkyLight\n'
 desktop_run
@@ -763,7 +943,7 @@ grep -q '^== last 30 relay lines' "$session_logs/apple-skylight-report.txt" || f
 tail -1 "$session_logs/apple-skylight-report.txt" | grep -q '^APPLE_SKYLIGHT_RESULT ok ' || fail 'the report does not end with the result'
 expect_verdict 'a run that had failed keeps its status' "$images$us_layout"$'APPLE_SKYLIGHT_RESULT ok reasons=none\nrc=3' 3
 # Another SkyLight in one of the apps.
-for app in calculator Dock Finder textedit; do
+for app in calculator Dock Finder textedit ControlCenter SystemUIServer; do
     desktop_run
     sed -i.bak "s/$apple_skylight_uuid/$other/" "$session_logs/$app/app.log"
     [[ $(verdict) == *"app=${app,,} skylight=not-apple"*"$failed"'rc=1' ]] || fail "another SkyLight in $app passed: $(verdict)"
@@ -786,15 +966,18 @@ desktop_run
 window_list textedit-ready Dock Finder
 [[ $(verdict) == *$'RESULT degraded reasons=textedit:not-visible,textedit:not-drawn\nrc=0' ]] || fail "TextEdit without a window: $(verdict)"
 desktop_run
-window_list desktop Finder
+window_list desktop Finder ControlCenter
 [[ $(verdict) == *$'RESULT degraded reasons=dock:not-visible,dock:not-drawn\nrc=0' ]] || fail "Dock without a window: $(verdict)"
+desktop_run
+window_list desktop Dock Finder
+[[ $(verdict) == *$'RESULT degraded reasons=controlcenter:not-visible,controlcenter:not-drawn\nrc=0' ]] || fail "ControlCenter without an item: $(verdict)"
 desktop_run
 sed -i.bak 's/"FinderTest"/""/g' "$session_logs"/aw-*.json
 [[ $(verdict) == *$'RESULT degraded reasons=browser-not-visible,browser-not-drawn\nrc=0' ]] || fail "no Finder folder: $(verdict)"
 # A run that stopped early: only what was started is judged, and nothing says ok.
 desktop_run
 rm -r "$session_logs/textedit" "$session_logs/calculator" "$session_logs"/aw-{finder,calculator,textedit-ready}.json
-[[ $(verdict) == $'APPLE_SKYLIGHT_IMAGE app=finder skylight=apple \nAPPLE_SKYLIGHT_IMAGE app=dock skylight=apple \nAPPLE_SKYLIGHT_LAYOUT app=finder expected=none\nAPPLE_SKYLIGHT_RESULT degraded reasons=startup,'*$'\nrc=0' ]] || fail "a run that stopped before Calculator: $(verdict)"
+[[ $(verdict) == $'APPLE_SKYLIGHT_IMAGE app=finder skylight=apple \nAPPLE_SKYLIGHT_IMAGE app=dock skylight=apple \nAPPLE_SKYLIGHT_IMAGE app=controlcenter skylight=apple \nAPPLE_SKYLIGHT_IMAGE app=systemuiserver skylight=apple \nAPPLE_SKYLIGHT_LAYOUT app=finder expected=none\nAPPLE_SKYLIGHT_RESULT degraded reasons=startup,'*$'\nrc=0' ]] || fail "a run that stopped before Calculator: $(verdict)"
 session_of us
 expect_verdict 'a session with no app started' rc=0
 [[ -s $session_logs/apple-skylight-report.txt ]] || fail 'no report on a session with no app started'
@@ -819,10 +1002,10 @@ for app in SystemUIServer ControlCenter; do
     [[ $(verdict) == *"app=${app,,} skylight=not-apple"*"$failed"'rc=1' ]] || fail "another SkyLight in $app passed in $mode: $(verdict)"
 done
 mode=login
-session_of us Dock Finder calculator
-window_list desktop Dock Finder
-window_list calculator Dock Finder calculator
-expect_verdict login $'APPLE_SKYLIGHT_IMAGE app=calculator skylight=apple \nAPPLE_SKYLIGHT_IMAGE app=finder skylight=apple \nAPPLE_SKYLIGHT_IMAGE app=dock skylight=apple \n'"$us_layout"$'APPLE_SKYLIGHT_RESULT ok reasons=none\nrc=0'
+session_of us Dock Finder ControlCenter SystemUIServer calculator
+window_list desktop Dock Finder ControlCenter
+window_list calculator Dock Finder ControlCenter calculator
+expect_verdict login "${images/$'APPLE_SKYLIGHT_IMAGE app=textedit skylight=apple \n'}$us_layout"$'APPLE_SKYLIGHT_RESULT ok reasons=none\nrc=0'
 # A mistake in the verdict fails the run, and finish() goes on. Before it come the VT and state.conf.
 session_verdict() { set -u; echo "$no_such_variable"; }
 [[ $(verdict) == "$failed"rc=1 ]] || fail "a verdict that breaks: $(verdict)"
@@ -842,7 +1025,7 @@ sed -n '/^step_f() {/,/^}/p' "$runner" | grep -q '^    snapshot_processes "$logs
 # TextEdit gets Apple's SkyLight.
 grep -q '^menu_launch textedit .* "$selection:$apple_skylight" ' "$here/sugarplum-vm-desktop-test.sh" || fail "TextEdit does not get Apple's SkyLight"
 # A ControlCenter panel counts where it ended up, by its own lines, whether or not it was drawn again there.
-for function in window_frame panel_frame wait_for_event wait_shown opened_window menu_frame status_item check_status_row; do
+for function in window_frame panel_frame wait_for_event wait_shown opened_window menu_frame status_item check_status_row connected_pid wait_for_controlcenter wait_for_status_row never_restarted; do
     eval "$(sed -n "/^$function() {/,/^}/p" "$here/sugarplum-vm-desktop-test.sh")"
 done
 panel_of() { # LINE...: what panel_frame makes of window 126 in a log with these lines after those that make and draw it
@@ -948,6 +1131,31 @@ row=(185:Clock 185:BentoBox "${extras[@]}" 185:WiFi)
 [[ $(row_of "${extras[@]}") == 'Menu bar item EjectExtra is at '* ]] || fail 'extras that are not at the end of the bar passed'
 echo 'INFO x::menu_bar: status frame pid=185 wid=121 x=1050 width=36' >> "$log"
 [[ $(row_of "${row[@]}") == 'Menu bar item WiFi is at x=1050 width=36, but should end at 1090' ]] || fail "a gap in the row passed: $(row_of "${row[@]}")"
+# ControlCenter has its items once each has a place and was drawn with its width there. A new ControlCenter, with another pid, counts anew.
+drawn_of() { # PID: whether wait_for_controlcenter sees its items, and what it misses if not
+    (
+        sleep() { :; }
+        item_wid=''
+        if wait_for_controlcenter "$1" 2>&1; then echo drawn; fi
+    )
+}
+echo 'INFO x::menu_bar: status frame pid=185 wid=121 x=1054 width=36' >> "$log"
+[[ $(drawn_of 185) == 'Missing event window flushed pid=185 wid=117 pos='* ]] || fail "items that were not drawn passed: $(drawn_of 185)"
+for each in '117 82' '119 32' '121 36'; do
+    echo "INFO x::frames: window flushed pid=185 wid=${each% *} pos=(0,0) size=${each#* }x24 backing=1x1 stride=4 seq=1" >> "$log"
+done
+[[ $(drawn_of 185) == drawn ]] || fail "the items of ControlCenter: $(drawn_of 185)"
+[[ $(drawn_of 190) == 'Missing event window titled pid=190 '* ]] || fail "the items of the killed ControlCenter count for the next one: $(drawn_of 190)"
+[[ -z $(connected_pid controlcenter) ]] || fail 'the pid of an app that did not connect'
+printf 'INFO x: Mach connection pid=%s cid=1 bundle=com.apple.%s flags=0\n' 185 controlcenter 159 systemuiserver 190 controlcenter 191 controlcenterhelper >> "$log"
+[[ $(connected_pid controlcenter) == 190 && $(connected_pid systemuiserver) == 159 ]] || fail "the last ControlCenter: $(connected_pid controlcenter)"
+(
+    logs=$tmp/restarted
+    mkdir -p "$logs/ControlCenter"
+    never_restarted || fail 'an app that was not started again'
+    mkdir "$logs/ControlCenter-1"
+    if never_restarted 2> /dev/null; then fail 'an app that was started again passed'; fi
+)
 # No place in the menu bar is written down.
 ! grep -nE '\b(1204|1242|1260)\b' "$here/sugarplum-vm-desktop-test.sh" || fail 'a fixed place of a menu bar item'
 # The checks of Finder's window go by where it is, with a Dock or without.

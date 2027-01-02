@@ -12,6 +12,8 @@
 # $state/session/server-debug the compositor does. Both make every message slower.
 # The apps' keyboard layout is that of the file $state/session/keyboard-layout, which a test run writes and
 # removes at its end, else SUGARPLUM_RUNTIME_KEYBOARD_LAYOUT, else XKB_DEFAULT_LAYOUT with XKB_DEFAULT_VARIANT, else us.
+# SystemUIServer loads the menu extras that the file $state/session/menu-extras names, one on each line: Eject or TimeMachine. Without it
+# there are none, as on a new Big Sur. It is for test runs too.
 # The desktop clients install the Mach relay and the render server in the prefix. Both are removed again after Darling has shut down.
 # Layout: $state/logs/session-<stamp>.XXXXXX/{session.log,wayland.log,windowserver.log}, symlink $state/session/current
 # pointing at it, socket $state/session/windowserver.sock, pid $state/session/windowserver.pid, and $state/session/lock.
@@ -168,7 +170,7 @@ ws_pid=$!
 if [[ -n $stopped ]]; then kill -TERM "$ws_pid" 2>/dev/null || true; fi
 echo "$ws_pid" > "$pidfile"
 slog "windowserver pid=$ws_pid"
-# The compositor owns the session lifetime. Start both clients on its socket.
+# The compositor owns the session lifetime. Start the desktop clients on its socket.
 bash "$runtime/desktop.sh" "$logdir" "$sock" "$ws_pid" "$keyboard_layout" >> "$log" 2>&1 8<&- 9>&- &
 desktop=$!
 wait_for_child "$ws_pid"

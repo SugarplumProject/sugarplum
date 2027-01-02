@@ -118,7 +118,7 @@ The SDDM session and the `dock-launch` runner write `SUGARPLUM_RBS_CHILD_LOG` in
 | `SUGARPLUM_HARNESS_SESSION_USER` | The user of the VM who logs in in `just vm-test sddm-session`. Default: the VM's own user. The other session modes refuse it. Forwarded by `just vm-test`. |
 | `SUGARPLUM_HARNESS_SESSION_PASSWORD` | The password of that user, which the runner types. Default `123456`. Letters, digits, space and `/`, `.`, `-` and `_` only. Forwarded by `just vm-test`, so it is in the output of `ps` on the VM: use it only for test users. |
 | `SUGARPLUM_HARNESS_SESSION_BESIDE` | A second user of the VM, with the same password, for `just vm-test sddm-session`. They log in while the session of the first one is still up, and [`sugarplum-vm-two-sessions.sh`](../harness/tests/sugarplum-vm-two-sessions.sh) checks that neither sees anything of the other. In both, the render server draws Calculator's windows. Unset: one user only. Forwarded by `just vm-test`. |
-| `SUGARPLUM_HARNESS_SDDM_DEADLINE` | Seconds a run of [`sugarplum-vm-sddm-session.sh`](../harness/tests/sugarplum-vm-sddm-session.sh) may take before its steps time out. Default `300`, `480` for `controlcenter`, and `900` with `SUGARPLUM_HARNESS_SESSION_BESIDE`. The time in which the login makes the user's prefix, up to 300 s, does not count. The watchdog waits 330 s longer. |
+| `SUGARPLUM_HARNESS_SDDM_DEADLINE` | Seconds a run of [`sugarplum-vm-sddm-session.sh`](../harness/tests/sugarplum-vm-sddm-session.sh) may take before its steps time out. Default `300`, `360` for `desktop`, `480` for `controlcenter`, and `900` with `SUGARPLUM_HARNESS_SESSION_BESIDE`. The time in which the login makes the user's prefix, up to 300 s, does not count. The watchdog waits 330 s longer. |
 | `SUGARPLUM_HARNESS_MENU_PERF_APP` | The app whose menus `just vm-test menu-perf` opens: `finder` (default) or `calculator`, which tells a delay of our menu bar from one of Finder. Forwarded by `vm-test`. |
 | `SUGARPLUM_HARNESS_MENU_PERF_RAPID_REPEATS` | Times `just vm-test menu-perf` clicks through six menus (File, Edit, View, Go, Window and Help in Finder) with no wait between clicks (default 5). Forwarded by `vm-test`. |
 | `SUGARPLUM_HARNESS_MENU_PERF_RAPID_GAP` | Seconds between the rapid-fire clicks of `menu-perf` (default 0.1, about ten clicks a second). Forwarded by `vm-test`. |
@@ -194,7 +194,7 @@ Used by [`harness/macos-probe/`](../harness/macos-probe/README.md) inside the Bi
 
 | Variable | Use here |
 | --- | --- |
-| `TZ` | The ControlCenter test passes the VM’s zone name when `/etc/localtime` resolves under `/usr/share/zoneinfo/`. |
+| `TZ` | The session passes the zone name of the computer to ControlCenter when `/etc/localtime` resolves under `/usr/share/zoneinfo/`. |
 | `LIBSEAT_BACKEND` | Set to `seatd` by the DRM runners for the compositor's libseat session. The SDDM session launcher sets `logind` so the compositor uses the logind session SDDM created, because seatd would otherwise be picked first. |
 | `STUB_VERBOSE` | Any value makes Darling's stock stubs print their calls. |
 | `LS_DATABASE_DIR` | Big Sur LaunchServices user container override. The job of Big Sur's `lsd` sets it to `/var/db/aqua-lsd` for `lsd` to bypass a failed `_dirhelper` lookup. |

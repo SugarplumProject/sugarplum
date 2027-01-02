@@ -34,6 +34,8 @@ tree apple:ui /
 tree apple:opencl /
 # Finder.app and Dock.app.
 tree apple:core /System/Library/CoreServices
+# SystemUIServer.app and ControlCenter.app, and the menu extras Eject and TimeMachine, which only a test run loads.
+tree apple:menu-bar /System/Library/CoreServices
 # CoreTypes, IconServices, IconFoundation and CoreGlyphs.
 tree apple:finder-icons /
 # The default desktop picture, where Dock looks for it. A stopgap: this is a JPEG in spite of its name, because no app can decode HEIC
@@ -149,6 +151,8 @@ file payload:runtime/image/sugarplum-render-server.sh /usr/local/libexec/sugarpl
 require /System/Library/PrivateFrameworks/SkyLight.framework/Versions/A/SkyLight from=payload:darling/darling.tar.zst
 require /System/Library/CoreServices/Finder.app/Contents/MacOS/Finder sha256=5d7d0db44dbe733892220377c67e7417ba4b918abde4d347433a0f24badd1e82
 require /System/Library/CoreServices/Dock.app/Contents/MacOS/Dock sha256=daefa8a250c97dbf4e08e0d36a66b67a82669f811a639ad65608b3159f3cc3bd
+require /System/Library/CoreServices/ControlCenter.app/Contents/MacOS/ControlCenter sha256=b6dc0574fa4176b17f7d227f0d7306f01cdc2a0c13068f4ac6fc69599220aceb
+require /System/Library/CoreServices/SystemUIServer.app/Contents/MacOS/SystemUIServer sha256=a3fa036f2815ca6c46e7d93570d0f4daa5984710135015c1f86b4795ff13c1c4
 # Foundation crashes when an app saves over a file if this framework is missing.
 require /System/Library/PrivateFrameworks/GenerationalStorage.framework/Versions/A/Resources/Info.plist
 require /System/Library/PrivateFrameworks/IconFoundation.framework/Versions/A/Resources/Info.plist

@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
-# Drive a real SDDM login on the pinned 1280x800 DRM desktop, without rebooting Darling. Dock, Finder, Calculator, TextEdit,
-# SystemUIServer and ControlCenter are on Apple's own SkyLight. Saves the window lists aw-<label>.json by which
-# sugarplum-vm-sddm-session.sh judges the six: desktop, finder, calculator, textedit-ready, systemuiserver and controlcenter.
+# Drive a real SDDM login on the pinned 1280x800 DRM desktop, without rebooting Darling. The login has started Dock, Finder,
+# ControlCenter and SystemUIServer, and this starts Calculator and TextEdit. All are on Apple's own SkyLight. Saves the window lists
+# aw-<label>.json by which sugarplum-vm-sddm-session.sh judges the six: desktop, finder, calculator, textedit-ready, systemuiserver and
+# controlcenter.
 # shellcheck disable=SC2031,SC2034,SC2154 # shared runner variables
 set -Eeuo pipefail
 work=${SUGARPLUM_HARNESS_WORK:-$HOME/sugarplum-work}
@@ -157,6 +158,38 @@ check_status_row() { # PID:TITLE...
         right=$item_x
     done
 }
+# The last process of an app that connected to the server, if there is one.
+connected_pid() { # NAME
+    sed -nE "s/.* Mach connection pid=([0-9]+) .* bundle=com\\.apple\\.$1( .*)?$/\\1/p" "$log" | tail -1
+}
+# Waits until the clock, Control Center and Wi-Fi are in the menu bar and drawn.
+wait_for_controlcenter() { # PID [CHECKS]
+    local title
+    for title in Clock BentoBox WiFi; do
+        wait_for_event "window titled pid=$1 .*title=\"$title\"" 1 "${2:-50}" || return 1
+        status_item "$1" "$title" 2> /dev/null || true # only its window's number so far
+        wait_for_event "status frame pid=$1 wid=$item_wid x=-?[0-9]+ width=[0-9]+$" || return 1
+        status_item "$1" "$title" || return 1
+        # As for the menu extras below, its frames may all be from before it got its place.
+        wait_for_event "window flushed pid=$1 wid=$item_wid pos=\([-0-9]+,[-0-9]+\) size=${item_w}x24" || return 1
+    done
+}
+# check_status_row, for up to 10 s: the items move as long as new ones come.
+wait_for_status_row() { # PID:TITLE...
+    local n
+    for ((n=0; n<50; n++)); do
+        if check_status_row "$@" 2> /dev/null; then return; fi
+        sleep .2
+    done
+    check_status_row "$@"
+}
+# ControlCenter and SystemUIServer are the ones that the login started. desktop.sh would have started one that ended again.
+never_restarted() {
+    local name
+    for name in ControlCenter SystemUIServer; do
+        if [[ -e $logs/$name-1 ]]; then echo "$name ended and was started again, see $name-1/app.log" >&2; return 1; fi
+    done
+}
 sample_host
 wait_for_event 'window level set .*level=20' 1 350
 # How high up AppKit puts Finder's alert, and later its folder window, depends on whether Dock had said where it is by then.
@@ -166,25 +199,79 @@ app_pids=("$(cat "$logs/Dock/host.pid")")
 sleep 1
 alert_y=$(sed -nE 's/.*window flushed .*pos=\(510,([0-9]+)\) size=260x284 .*/\1/p' "$log" | tail -1)
 alert_ok=640,$((alert_y + 250))
+if [[ ${2:-} != controlcenter ]]; then
+    for ((i=0; i<225; i++)); do
+        cc_pid=$(connected_pid controlcenter)
+        if [[ -n $cc_pid && -n $(connected_pid systemuiserver) ]]; then break; fi
+        sleep .2
+    done
+    wait_for_controlcenter "$cc_pid" 225
+    wait_for_status_row "$cc_pid:Clock" "$cc_pid:BentoBox" "$cc_pid:WiFi"
+    [[ -n $(connected_pid systemuiserver) ]]
+    echo 'PASS the clock, Control Center and Wi-Fi are in the menu bar'
+fi
 snapshot desktop
 check_wallpaper wallpaper
 check_picture_database
 apple_skylight_window_list "$sock" desktop || true
 if [[ ${2:-} == controlcenter ]]; then
-    extras=(Eject TimeMachine)
+    extras=(Eject TimeMachine) # as the runner has written them into session/menu-extras
     declare -A extra_title=([Eject]=EjectExtra [TimeMachine]=AppleTimeMachineExtra)
-    paths=
-    for name in "${extras[@]}"; do
-        paths+="${paths:+,}\"/System/Library/CoreServices/Menu Extras/$name.menu\""
-    done
     mouse "$alert_ok"
     sleep 1
     front finder before-extra
-    dsmos_key=$(< "$SUGARPLUM_RUNTIME_KEY")
-    test "${#dsmos_key}" = 64
-    images="$selection:$(cat "$payload"/images/{finder,dock}-images.txt "$stage/systemuiserver-images.txt" | paste -sd: -)"
-    start_desktop_client SystemUIServer "$images:$apple_skylight" '' -menuExtras "($paths)"
-    ui=$!
+    ui=$(cat "$logs/SystemUIServer/host.pid")
+    cc=$(cat "$logs/ControlCenter/host.pid")
+    cc_pid=
+    cc_settle=0
+    poll=0
+    cc_start=$SECONDS
+    while (( SECONDS - cc_start < 90 )); do
+        kill -0 "$cc" 2>/dev/null || break
+        if (( poll++ % 2 == 0 )); then
+            timeout -k 2 10 darling shell "/Volumes/SystemRoot$stage/apple-lsd/apple-lsd-list" \
+                </dev/null > "$logs/controlcenter.list" 2>/dev/null || true
+            cc_pid=$(lsd_app_field com.apple.controlcenter 3 "$logs/controlcenter.list" || true)
+            [[ $cc_pid =~ ^[0-9]+$ ]] || cc_pid=
+        fi
+        if [[ -n $cc_pid && $cc_settle == 0 ]] \
+            && grep -E "window flushed pid=$cc_pid " "$log" >/dev/null; then
+            cc_settle=$((SECONDS + 20)) # 20 s for the menu bar items to settle
+        fi
+        if (( cc_settle > 0 && SECONDS >= cc_settle )); then break; fi
+        sleep .5
+    done
+    # What desktop.sh says if it ended, also if it has started it again.
+    cc_exit=$(sed -nE 's/^ControlCenter ended with status ([0-9]+).*/\1/p' "$logs/session.log" | head -1)
+    cc_app_log=$logs/ControlCenter/app.log
+    if [[ -e $logs/ControlCenter-1 ]]; then cc_app_log=$logs/ControlCenter-1/app.log; fi
+    cc_alive=no
+    if [[ -z $cc_exit ]] && kill -0 "$cc" 2>/dev/null; then cc_alive=yes; fi
+    snapshot controlcenter
+    apple_skylight_window_list "$sock" controlcenter || true
+    ops=$logs/controlcenter-ops.txt
+    : > "$ops"
+    if [[ -n $cc_pid ]]; then
+        { grep -E " pid=$cc_pid( |$)" "$log" || true; } > "$ops"
+    fi
+    cc_windows=$(grep -E ' window created ' "$ops" | sed -nE 's/.* wid=([0-9]+).*/\1/p' | sort -u | wc -l || true)
+    cc_titles=$(sed -nE 's/.*window titled .*title="(.*)"$/\1/p' "$ops" | paste -sd, - || true)
+    cc_flush=$(sed -nE 's/.*window flushed .* (pos=\([-0-9]+,[-0-9]+\) size=[0-9]+x[0-9]+).*/\1/p' "$ops" | sort -u | paste -sd' ' - || true)
+    cc_image=$(sed -nE 's/.*dyld: Library not loaded: (.*)$/\1/p' "$cc_app_log" 2>/dev/null | head -n 1 || true)
+    cc_symbol=$(grep -A3 -m1 'dyld: Symbol not found:' "$cc_app_log" 2>/dev/null | grep -E 'Symbol not found:|Expected in:' | tr '\n' ' ' || true)
+    cc_crash=$(grep -m1 -F '[crash_trace] signal=' "$cc_app_log" 2>/dev/null || true)
+    {
+        echo "CONTROLCENTER_ALIVE=$cc_alive"
+        echo "CONTROLCENTER_EXIT=$cc_exit"
+        echo "CONTROLCENTER_LSD_PID=$cc_pid"
+        echo "CONTROLCENTER_WINDOWS=$cc_windows"
+        echo "CONTROLCENTER_TITLES=$cc_titles"
+        echo "CONTROLCENTER_FLUSH_POSITIONS=$cc_flush"
+        echo "CONTROLCENTER_MISSING_IMAGE=$cc_image"
+        echo "CONTROLCENTER_MISSING_SYMBOL=$cc_symbol"
+        echo "CONTROLCENTER_CRASH=$cc_crash"
+    } | tee "$logs/controlcenter-summary.txt"
+    [[ $cc_alive == yes && -n $cc_pid ]]
     # Big Sur can defer loading extras for 20 seconds when CGSMenuBarExists is false.
     wait_for_event 'window titled .*title="(EjectExtra|AppleTimeMachineExtra)"' 1 225
     front finder systemuiserver
@@ -203,7 +290,8 @@ if [[ ${2:-} == controlcenter ]]; then
         wait_for_event "window flushed pid=$owner wid=$wid pos=\([-0-9]+,[-0-9]+\) size=38x24"
         wait_for_event "status frame pid=$owner wid=$wid x=-?[0-9]+ width=38$"
     done
-    check_status_row "${extra_items[@]}"
+    wait_for_controlcenter "$cc_pid"
+    wait_for_status_row "$cc_pid:Clock" "$cc_pid:BentoBox" "${extra_items[@]}" "$cc_pid:WiFi"
     sleep 1
     snapshot systemuiserver
     apple_skylight_window_list "$sock" systemuiserver || true
@@ -229,77 +317,6 @@ if [[ ${2:-} == controlcenter ]]; then
             1aa4eb4d0a108652bce3d35d1eaa05f708cede261ac13900448f5ab8c813c711
     }
     check_extras systemuiserver
-    mouse "$alert_ok"
-    sleep 1
-    front finder before-controlcenter
-    dsmos_key=$(< "$SUGARPLUM_RUNTIME_KEY")
-    test "${#dsmos_key}" = 64
-    images="$selection:$(cat "$payload"/images/{finder,dock}-images.txt "$stage"/{systemuiserver,controlcenter}-images.txt | paste -sd: -)"
-    mark=$(wc -l < "$log")
-    start_desktop_client ControlCenter "$images:$apple_skylight" ''
-    cc=$!
-    cc_pid=
-    cc_settle=0
-    poll=0
-    cc_start=$SECONDS
-    while (( SECONDS - cc_start < 90 )); do
-        kill -0 "$cc" 2>/dev/null || break
-        if (( poll++ % 2 == 0 )); then
-            timeout -k 2 10 darling shell "/Volumes/SystemRoot$stage/apple-lsd/apple-lsd-list" \
-                </dev/null > "$logs/controlcenter.list" 2>/dev/null || true
-            cc_pid=$(lsd_app_field com.apple.controlcenter 3 "$logs/controlcenter.list" || true)
-            [[ $cc_pid =~ ^[0-9]+$ ]] || cc_pid=
-        fi
-        if [[ -n $cc_pid && $cc_settle == 0 ]] \
-            && tail -n "+$((mark + 1))" "$log" | grep -E "window flushed pid=$cc_pid " >/dev/null; then
-            cc_settle=$((SECONDS + 20)) # 20 s for the menu bar items to settle
-        fi
-        if (( cc_settle > 0 && SECONDS >= cc_settle )); then break; fi
-        sleep .5
-    done
-    cc_exit=
-    if kill -0 "$cc" 2>/dev/null; then
-        cc_alive=yes
-    else
-        cc_alive=no
-        wait "$cc" || cc_exit=$?
-        cc_exit=${cc_exit:-0}
-    fi
-    snapshot controlcenter
-    apple_skylight_window_list "$sock" controlcenter || true
-    ops=$logs/controlcenter-ops.txt
-    : > "$ops"
-    if [[ -n $cc_pid ]]; then
-        { tail -n "+$((mark + 1))" "$log" | grep -E " pid=$cc_pid( |$)" || true; } > "$ops"
-    fi
-    cc_app_log=$logs/ControlCenter/app.log
-    cc_windows=$(grep -E ' window created ' "$ops" | sed -nE 's/.* wid=([0-9]+).*/\1/p' | sort -u | wc -l || true)
-    cc_titles=$(sed -nE 's/.*window titled .*title="(.*)"$/\1/p' "$ops" | paste -sd, - || true)
-    cc_flush=$(sed -nE 's/.*window flushed .* (pos=\([-0-9]+,[-0-9]+\) size=[0-9]+x[0-9]+).*/\1/p' "$ops" | sort -u | paste -sd' ' - || true)
-    cc_image=$(sed -nE 's/.*dyld: Library not loaded: (.*)$/\1/p' "$cc_app_log" 2>/dev/null | head -n 1 || true)
-    cc_symbol=$(grep -A3 -m1 'dyld: Symbol not found:' "$cc_app_log" 2>/dev/null | grep -E 'Symbol not found:|Expected in:' | tr '\n' ' ' || true)
-    cc_crash=$(grep -m1 -F '[crash_trace] signal=' "$cc_app_log" 2>/dev/null || true)
-    {
-        echo "CONTROLCENTER_ALIVE=$cc_alive"
-        echo "CONTROLCENTER_EXIT=$cc_exit"
-        echo "CONTROLCENTER_LSD_PID=$cc_pid"
-        echo "CONTROLCENTER_WINDOWS=$cc_windows"
-        echo "CONTROLCENTER_TITLES=$cc_titles"
-        echo "CONTROLCENTER_FLUSH_POSITIONS=$cc_flush"
-        echo "CONTROLCENTER_MISSING_IMAGE=$cc_image"
-        echo "CONTROLCENTER_MISSING_SYMBOL=$cc_symbol"
-        echo "CONTROLCENTER_CRASH=$cc_crash"
-    } | tee "$logs/controlcenter-summary.txt"
-    [[ $cc_alive == yes && -n $cc_pid ]]
-    for title in Clock BentoBox WiFi; do
-        wait_for_event "window titled pid=$cc_pid .*title=\"$title\""
-        wid=$(sed -nE "s/.*window titled pid=$cc_pid wid=([0-9]+) title=\"$title\".*/\1/p" "$log" | tail -1)
-        wait_for_event "status frame pid=$cc_pid wid=$wid x=-?[0-9]+ width=[0-9]+$"
-        status_item "$cc_pid" "$title"
-        # As for the extras above, its frames may all be from before it got its place.
-        wait_for_event "window flushed pid=$cc_pid wid=$item_wid pos=\([-0-9]+,[-0-9]+\) size=${item_w}x24"
-    done
-    check_status_row "$cc_pid:Clock" "$cc_pid:BentoBox" "${extra_items[@]}" "$cc_pid:WiFi"
     for name in "${extras[@]}"; do
         open_snap=${name,,}-menu
         status_item "$owner" "${extra_title[$name]}"
@@ -360,6 +377,29 @@ if [[ ${2:-} == controlcenter ]]; then
     done
     kill -0 "${app_pids[0]}"
     front finder after-controlcenter
+    never_restarted
+    # desktop.sh starts ControlCenter again when it is killed, and nobody else notices.
+    victim=$(processes_running '*/ControlCenter.app/Contents/MacOS/ControlCenter' "$(id -un)")
+    [[ $victim =~ ^[0-9]+$ ]]
+    echo "Killing ControlCenter pid=$cc_pid host_pid=$victim"
+    kill -KILL "$victim"
+    for ((i=0; i<300; i++)); do
+        new_pid=$(connected_pid controlcenter)
+        if [[ $new_pid != "$cc_pid" ]]; then break; fi
+        sleep .2
+    done
+    echo "CONTROLCENTER_RESTARTED_PID=$new_pid" | tee -a "$logs/controlcenter-summary.txt"
+    [[ $new_pid != "$cc_pid" ]]
+    wait_for_controlcenter "$new_pid" 225
+    wait_for_status_row "$new_pid:Clock" "$new_pid:BentoBox" "${extra_items[@]}" "$new_pid:WiFi"
+    sleep 1
+    snapshot controlcenter-restarted
+    front finder restarted
+    for name in finder systemuiserver; do
+        test "$(lsd_app_field "com.apple.$name" 3 "$logs/restarted.list")" = "$(lsd_app_field "com.apple.$name" 3 "$logs/after-controlcenter.list")"
+    done
+    kill -0 "$ui" "$(cat "$logs/ControlCenter/host.pid")" "${app_pids[0]}"
+    [[ ! -e $logs/ControlCenter-2 && ! -e $logs/SystemUIServer-1 ]]
     sample_host
     exit 0
 fi
@@ -457,6 +497,8 @@ quit_front TextEdit
 mouse 950,350
 sleep 1
 front finder final
+wait_for_status_row "$cc_pid:Clock" "$cc_pid:BentoBox" "$cc_pid:WiFi"
 quit_front finder
-kill -0 "${app_pids[0]}"
+kill -0 "${app_pids[0]}" "$(cat "$logs/ControlCenter/host.pid")" "$(cat "$logs/SystemUIServer/host.pid")"
+never_restarted
 sample_host

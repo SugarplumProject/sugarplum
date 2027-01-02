@@ -22,7 +22,7 @@ printf '%s\n' "$@" > "$CALLS"
 [[ -z ${FAILS:-} ]] || exit 1
 while [[ $1 != --out ]]; do shift; done
 mkdir "$2" # as `sugarplum extract`, which wants to make it
-mkdir "$2"/{dyld,daemons,ui,opencl,core,finder-icons,wallpaper,apps,extras}
+mkdir "$2"/{dyld,daemons,ui,opencl,core,finder-icons,wallpaper,menu-bar,apps,extras}
 SH
 chmod +x "$r/scripts/in-submodule.sh"
 run() { status=0; rm -f "$CALLS"; "$r/harness/tools/media.sh" "$@" > "$tmp/out" 2>&1 < /dev/null || status=$?; }

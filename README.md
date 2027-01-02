@@ -12,6 +12,8 @@ Sugarplum aims to run the macOS UI on Linux using [Darling](https://www.darlingh
 
 ## Screenshots
 
+*This is NOT macOS.*
+
 Captured on the development VM. Apple's apps and interface are shown as they currently run, rough edges included.
 
 ### Full desktop session
@@ -40,7 +42,7 @@ Captured on the development VM. Apple's apps and interface are shown as they cur
 
 ![Time Machine menu showing Time Machine Not Configured while Finder retains the menu bar](docs/screenshots/timemachine-menu.png)
 
-### ControlCenter in its test session
+### Control Center
 
 ![Control Center open below Finder’s menu bar alongside Wi-Fi, Clock, Time Machine and Eject](docs/screenshots/controlcenter-menubar.png)
 
