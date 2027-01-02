@@ -70,7 +70,7 @@ overlay_dir=dist/overlays; $clean" "$r/compat/build-overlays.sh"
 builder compat/shims/build-finder-compat.sh finder dist/overlays/finder/{libsystem_eligibility,libfinder-page-trace}.dylib
 builder compat/shims/build-apple-lsd.sh apple-lsd dist/apple-lsd/lsd/{RunningBoard,libapple-lsd-shim.dylib}
 # Apple's files, as `just extract-media` leaves them.
-mkdir -p "$r"/media/20G1443/{dyld,daemons,ui,opencl,core,finder-icons,wallpaper,apps,extras}
+mkdir -p "$r"/media/20G1443/{dyld,daemons,ui,opencl,core,finder-icons,wallpaper,menu-bar,apps,extras}
 for f in launchservicesd lsd filecoordinationd iconservicesd; do echo "$f" > "$r/media/20G1443/daemons/$f"; done
 builder compat/shims/build-apple-lsd-list.sh apple-lsd-list dist/apple-lsd/list/apple-lsd-list
 builder compat/shims/build-apple-db.sh apple-db dist/apple-lsd/db/libapple-db-shim.dylib
