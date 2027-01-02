@@ -5,6 +5,7 @@
 #                               FILE.thin beside it is the Intel part that it has
 #   make_payload DIR            our files, with the scripts of this tree, and a Darling
 #   make_apple DIR              Apple's files, but for the shared cache
+#   make_cache FILE SIZE UUID   the shared cache, with four pages to adjust and nothing else in it. UUID is as printf takes bytes
 #   sign_trees APPLE            writes the signatures of Apple's trees again
 #   pin PAYLOAD APPLE           puts the hashes of Apple's made-up programs into the payload's manifest, in the place of the real ones
 #   make_image PAYLOAD APPLE CURRENT   builds the image and has the link CURRENT lead to it, as install.sh does, with the payload's
@@ -96,6 +97,20 @@ make_payload() {
     put 'Not a library on purpose, for the test' "$payload/overlays/usr/lib/libgone.dylib"
     put 'for Finder' "$payload/finder-overlay/libsystem_eligibility.dylib"
     make_darling "$payload/darling/darling.tar.zst"
+}
+make_cache() {
+    python3 -I - "$image_inputs_here/../../runtime/cache.py" "$1" "$2" <<'PY'
+import importlib.util, sys
+program, path, size = sys.argv[1:]
+spec = importlib.util.spec_from_file_location("cache", program)
+cache = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(cache)
+with open(path, "wb") as f:
+    f.write(cache.made_up())
+    f.truncate(int(size))
+PY
+    # shellcheck disable=SC2059 # the bytes
+    printf "$3" | dd of="$1" bs=1 seek=88 conv=notrunc status=none
 }
 make_apple() {
     local apple=$1 private=System/Library/PrivateFrameworks core=System/Library/CoreServices f kind=fat32

@@ -273,6 +273,7 @@ echo 'sessions ok'
 # Without root nothing is read as somebody else, so this looks at the script as root would run it: setpriv only notes what it runs.
 if ((EUID != 0)); then
     sed '/^set_reader() {/,/^}/s/((EUID))/false/' "$payload/runtime/install.sh" > "$tmp/as-root.sh"
+    cp "$payload/runtime/cache.py" "$tmp/"
     cat > "$tmp/bin/setpriv" <<EOF
 #!$BASH
 [[ "\$1 \$2 \$3 \$5 \$6 \$7" == "--reuid $EUID --regid --clear-groups --no-new-privs --" ]] || { echo "setpriv: \$*" >&2; exit 2; }

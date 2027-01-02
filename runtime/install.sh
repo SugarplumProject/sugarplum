@@ -78,6 +78,7 @@
 # shellcheck disable=SC2329 # cleanup is run by the trap
 set -Eeuo pipefail
 umask 022
+here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 
 payload=/opt/sugarplum/payload
 versions=/opt/sugarplum/versions
@@ -178,7 +179,7 @@ size_of() { # PATH...: in KB, as far as its owner can read it
 # What a run that was killed left beside the places of its files.
 remove_leftovers() {
     local path
-    for path in "$payload" "$previous_payload" "$payload_before" "$chosen" "$mark" "$apple" "$key" "$launcher" "$desktop" "$sddm" "$current" "$previous"; do
+    for path in "$payload" "$previous_payload" "$payload_before" "$chosen" "$mark" "$apple" "$apple/$cache" "$key" "$launcher" "$desktop" "$sddm" "$current" "$previous"; do
         rm -rf -- "$root$path".new-??????
     done
     for path in "$root$versions"/*; do
@@ -978,6 +979,28 @@ id_of_cache() { # FILE
     [[ -f $1 ]] || return 1
     echo "$(stat -L -c %s "$1") $(od -An -tx1 -j88 -N16 "$1" | tr -d ' \n')"
 }
+# Adjusts the installed cache for all programs, once (cache.py). Every program would do it for itself, which takes 200 MB of memory each.
+# It works without that, so there is no need to remove versions if the disk has no space for a copy.
+# A program that runs keeps the file that it has. So this can be done at any time.
+adjust_cache() {
+    local new installed=$root$apple/$cache adjusted=0
+    python3 -I "$here/cache.py" is-adjusted "$installed" || adjusted=$?
+    if ((adjusted == 0)); then return 0; fi
+    ((adjusted != 1)) || die "$apple/$cache is damaged. \`sugarplum setup\` with the installer of Big Sur replaces it"
+    ((adjusted == 3)) || die "could not look at $apple/$cache"
+    if (($(free_space) < $(stat -c %s "$installed") >> 10)); then
+        echo "not adjusted $apple/$cache, as there is no space for a copy. Until the next version is installed with $(($(stat -c %s "$installed") >> 20)) MB free, each program needs 200 MB more"
+        return 0
+    fi
+    new=$(mktemp "$installed.new-XXXXXX")
+    scratch+=("$new")
+    cp --sparse=auto -- "$installed" "$new"
+    python3 -I "$here/cache.py" adjust "$new" || die "could not adjust $apple/$cache"
+    own_file 0644 "$new"
+    sync -- "$new"
+    mv -fT -- "$new" "$installed"
+    echo "adjusted $apple/$cache"
+}
 install_apple() { # SOURCE
     local new name want have installed=$root$apple have_cache=0 sources
     step apple
@@ -1017,6 +1040,8 @@ install_apple() { # SOURCE
         as_owner test -f "$1/$cache" || die "$1/$cache is missing"
         copy "$1" "$new" -h "$cache"
         [[ ! -L $new/$cache && $(id_of_cache "$new/$cache") == "$cache_id" ]] || die "$1/$cache is not the shared cache of Big Sur 20G1443"
+        # This copy is nobody else's yet, so it needs no other one.
+        python3 -I "$here/cache.py" adjust "$new/$cache" || die "could not adjust $1/$cache"
     fi
     tree check "$new" "${apple_trees[@]}"
     tree check --no-links "$new" "${apple_signatures[@]}" "${apple_daemons[@]}" "$cache"
@@ -1167,7 +1192,9 @@ main() {
             install_session
             step clean
             remove_versions
-            remove_images ;;
+            remove_images
+            # Last, so that it only takes space that nothing else needs.
+            adjust_cache ;;
         rollback)
             step check
             refuse_session 'Nothing was changed'

@@ -39,8 +39,7 @@ mv "$apple/apps/Calculator.app" "$stage/media/20G1443/root/System/Applications/"
 mv "$apple/apps/TextEdit.app" "$stage/textedit/"
 mv "$apple/daemons" "$work/media/"
 cache=$work/media/dyld/dyld_shared_cache_x86_64
-truncate -s 2449473536 "$cache"
-printf '\x18\x9a\x60\x52\xc4\x84\x3f\xd5\x80\xef\x60\xe6\x74\x77\x35\xc8' | dd of="$cache" bs=1 seek=88 conv=notrunc status=none
+make_cache "$cache" 2449473536 '\x18\x9a\x60\x52\xc4\x84\x3f\xd5\x80\xef\x60\xe6\x74\x77\x35\xc8'
 echo '#!/bin/sh' > "$stage/vm-askpass.sh"
 
 # --- the programs ---------------------------------------------------------------------------------------------------
