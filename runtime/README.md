@@ -135,7 +135,7 @@ Nothing in `runtime/` deletes old log folders.
 | Script | What it does |
 | --- | --- |
 | [`prefix.sh`](prefix.sh), [`prefix-files.py`](prefix-files.py) | Make a prefix, and move away what hides a file of the system image. |
-| [`daemons.sh`](daemons.sh) | Writes what Big Sur's daemons need in a prefix: the jobs that run as the user, the folders of their databases and their settings. The daemons are in the image. |
+| [`daemons.sh`](daemons.sh) | Writes what Big Sur's daemons need in a prefix: the jobs that run as the user, the folders that they write in and their settings. The daemons are in the image. |
 | [`relay.sh`](relay.sh) | Installs the job of the Mach relay in a prefix and removes it. |
 | [`render-server.sh`](render-server.sh) | Installs the job of the render server in a prefix and removes it, and says which program the compositor has to trust. |
 | [`apps.sh`](apps.sh), [`skylight.sh`](skylight.sh) | Start apps on Apple's SkyLight. |
