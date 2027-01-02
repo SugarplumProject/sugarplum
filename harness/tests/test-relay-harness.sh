@@ -122,11 +122,11 @@ relay_filter() { # DEBUG: the log filter of a job installed with that switch
 }
 [[ $(relay_filter '') == info && $(relay_filter 0) == info ]] || fail 'the relay logs each message without being asked to'
 [[ $(relay_filter 1) == info,sugarplum_mach_relay=debug ]] || fail 'the debug switch does not reach the relay'
-relay_program() { # PREFIX: the job's program and arguments
+job_program() { # PREFIX: the job's program and arguments
     python3 -I -c 'import plistlib, sys; print(*plistlib.load(open(sys.argv[1], "rb"))["ProgramArguments"])' "$1/$relay_plist"
 }
 # launchd drops an image list as long as the relay's, so the job runs the wrapper in the image, which has it (test-image-builder.sh).
-[[ $(relay_program "$tmp/prefix-keep") == '/bin/bash /usr/local/libexec/sugarplum-mach-relay.sh' ]] || fail 'the job does not run the wrapper'
+[[ $(job_program "$tmp/prefix-keep") == '/bin/bash /usr/local/libexec/sugarplum-mach-relay.sh' ]] || fail 'the job does not run the wrapper'
 relay_remove "$tmp/prefix-keep"
 [[ ! -e $tmp/prefix-keep/$relay_plist ]] || fail 'relay_remove left the plist'
 relay_remove "$tmp/never-installed" # nothing to remove is not an error
@@ -150,10 +150,13 @@ render_server_wait "$tmp/r.log" 1 || fail 'the render server is not ready'
 render_server_remove "$tmp/prefix-render"
 [[ ! -e $tmp/prefix-render/$render_server_plist ]] || fail 'render_server_remove left the plist'
 render_server_remove "$tmp/never-installed"
-# The program's name has no links in it, as the kernel's has none. The host does not have the file itself.
+# The programs' names have no links in them, as the kernel's have none. The host does not have the files themselves.
 ln -s prefix-render "$tmp/prefix-link"
-[[ $(render_server_program "$tmp/prefix-link") == "$(cd -P "$tmp" && pwd -P)/prefix-render/usr/local/libexec/sugarplum-render-server" ]] || fail "the program of the render server: $(render_server_program "$tmp/prefix-link")"
-if render_server_program "$tmp/no/such/prefix" 2> /dev/null; then fail 'a prefix that is not there has a render server'; fi
+for each in relay:sugarplum-mach-relay render_server:sugarplum-render-server; do
+    got=$("${each%:*}_program" "$tmp/prefix-link")
+    [[ $got == "$(cd -P "$tmp" && pwd -P)/prefix-render/usr/local/libexec/${each#*:}" ]] || fail "the program of ${each%:*}: $got"
+    if "${each%:*}_program" "$tmp/no/such/prefix" 2> /dev/null; then fail "a prefix that is not there has a program of ${each%:*}"; fi
+done
 # Every runner that installs the relay removes it in its cleanup function, which its EXIT trap runs. For the desktop session the
 # launcher does it (test-sddm-session.sh).
 for runner in $(grep -lE '^ *relay_install ' "$here"/sugarplum-vm-*.sh); do
@@ -165,11 +168,16 @@ done
 for runner in sugarplum-vm-native-events.sh sugarplum-vm-finder.sh sugarplum-vm-dock.sh; do
     [[ $(grep -c '^relay_install ' "$here/$runner") == 1 ]] || fail "$runner does not install the relay in exactly one place"
 done
+# A compositor that serves a relay is told which one is right, also where there is no render server.
+for runner in $(grep -lE '^ *relay_install ' "$here"/sugarplum-vm-*.sh); do
+    [[ $(grep -cE '^ *relay_program=\$\(relay_program "\$DPREFIX"\)$' "$runner") == 1 ]] || fail "${runner##*/} does not ask for the path of the relay"
+    [[ $(grep -cE '^ *([A-Z_]+=[^ ]* )*aqua_backend_exec .* --mach-relay "\$relay_program" ' "$runner") == 1 ]] || fail "${runner##*/} does not tell the compositor which relay is right"
+done
 # Those that start apps have the render server too, and tell the compositor which one is right. It is there before the first app, its
 # output is kept, and it is removed again. A compositor that ended during the run is noticed before the cleanup stops anything.
 for runner in sugarplum-vm-native-events.sh sugarplum-vm-finder.sh sugarplum-vm-dock.sh; do
-    order=$(grep -oE '^(relay_install|render_server_install|render_program=\$\(render_server_program "\$DPREFIX"\)|aqua_backend_enter|relay_wait|render_server_wait|aqua_check_binaries) ?' "$here/$runner" | sed -E 's/[= ].*//' | xargs)
-    [[ $order == 'relay_install render_server_install render_program aqua_backend_enter relay_wait render_server_wait aqua_check_binaries' ]] || fail "$runner: the order of the steps for the render server: $order"
+    order=$(grep -oE '^(relay_install|render_server_install|relay_program=\$\(relay_program "\$DPREFIX"\)|render_program=\$\(render_server_program "\$DPREFIX"\)|aqua_backend_enter|relay_wait|render_server_wait|aqua_check_binaries) ?' "$here/$runner" | sed -E 's/[= ].*//' | xargs)
+    [[ $order == 'relay_install render_server_install relay_program render_program aqua_backend_enter relay_wait render_server_wait aqua_check_binaries' ]] || fail "$runner: the order of the steps for the render server: $order"
     [[ $(grep -cE '^ *([A-Z_]+=[^ ]* )*aqua_backend_exec .* --render-server "\$render_program" ' "$here/$runner") == 1 ]] || fail "$runner does not tell the compositor which render server is right"
     order=$(sed -n '/^cleanup() {/,/^}/p' "$here/$runner" | grep -oE '^ +(aqua_compositor_ran|aqua_backend_restore|timeout -k 2 10 darling shutdown|kill |cp -f "\$DPREFIX\$render_server_errlog"|render_server_remove "\$DPREFIX")' | awk '{ print $1 }' | uniq | xargs)
     [[ $order == aqua_compositor_ran\ *' cp render_server_remove'* ]] || fail "$runner: the order of the cleanup: $order"
@@ -1102,7 +1110,7 @@ mkdir "$processes_proc/13" "$processes_proc/self"
 [[ -z $(processes_running "*/$libexec" root) ]] || fail "another user's processes count"
 [[ -z $(processes_running "/p/$libexec") ]] || fail 'a program that nobody runs'
 
-# The end of calculator. The impostor is the real one, which asks a made-up server.
+# The end of calculator. The impostors are the real ones, which ask a made-up server.
 # shellcheck source=harness/tests/sugarplum-vm-render-stop.sh
 source "$here/sugarplum-vm-render-stop.sh"
 # A server that gives a connection this answer, in hexadecimal. It prints what it is sent.
@@ -1123,38 +1131,44 @@ PY
 # A socket's path is limited to about 100 bytes, and TMPDIR can be long.
 short=$(mktemp -d /tmp/sugarplum-render-test.XXXXXX)
 trap 'rm -rf "$tmp" "$short"' EXIT
-ask_as() { # perl|python ANSWER: what the impostor prints
+ask_as() { # perl|python MESSAGE ANSWER: what the impostor prints
     local kind=$1 server i run
     rm -f "$short/s"
-    serve "$short/s" "$2" > "$short/sent" &
+    serve "$short/s" "$3" > "$short/sent" &
     server=$!
     for ((i = 0; i < 100; i++)); do [[ -S $short/s ]] && break; sleep .05; done
     case $kind in perl) run=(perl "$short/impostor.pl") ;; *) run=(python3 -I "$short/impostor.py") ;; esac
-    "${run[@]}" "$short/s" "$render_hello"
+    "${run[@]}" "$short/s" "$2"
     wait "$server"
-    [[ $(< "$short/sent") == "$render_hello" ]] || echo "sent $(< "$short/sent")"
+    [[ $(< "$short/sent") == "$2" ]] || echo "sent $(< "$short/sent")"
 }
 # The answer to the render server. What a window shows can follow in the same read.
 render_attached=0100000000
 render_impostor_write "$short"
 for kind in perl python; do
     for each in "$render_refused" "$render_attached" "${render_attached}0400000009"; do
-        [[ $(ask_as "$kind" "$each") == "$each" ]] || fail "the $kind impostor that gets $each: $(ask_as "$kind" "$each")"
+        for message in "$render_hello" "$relay_hello$relay_request"; do
+            [[ $(ask_as "$kind" "$message" "$each") == "$each" ]] || fail "the $kind impostor that sends $message and gets $each: $(ask_as "$kind" "$message" "$each")"
+        done
     done
     # A server that closes the connection without a word.
-    [[ $(ask_as "$kind" '') == none ]] || fail "the $kind impostor without an answer: $(ask_as "$kind" '')"
+    [[ $(ask_as "$kind" "$render_hello" '') == none ]] || fail "the $kind impostor without an answer: $(ask_as "$kind" "$render_hello" '')"
 done
-# Its bytes are those of our messages, which a test there encodes.
-for each in "hello, $render_hello" "attached, $render_attached" "refused, $render_refused"; do
-    grep -qF "assert_eq!(${each%, *}, $(python3 -I -c 'import sys; print(list(bytes.fromhex(sys.argv[1])))' "${each#*, }"));" "$here/../../rust/crates/ipc/tests/wire.rs" || fail "the test of the messages has other bytes than the impostor: $each"
+# Its bytes are those of our messages, which a test there encodes. rustfmt breaks the long ones over several lines.
+pinned=$(tr -d ' \n' < "$here/../../rust/crates/ipc/tests/wire.rs" | sed 's/,\([])]\)/\1/g')
+for each in render_hello render_attached render_refused relay_hello relay_request relay_refused; do
+    bytes=$(python3 -I -c 'import sys; print(*bytes.fromhex(sys.argv[1]), sep=",")' "${!each}")
+    [[ $pinned == *"assert_eq!($each,[$bytes]);"* ]] || fail "the test of the messages has other bytes than the impostor: $each"
 done
 # The verdict on it: the server has to have refused it for who it is, and not only because it has a render server.
-refusal="WARN x::presenter: render server refused cid=65550 peer=Some(40) reason=it is not this session's render server"
-verdict_on() { # ANSWERS LOG_LINE...
+refusal="WARN x::roles: render server refused cid=65550 peer=Some(40) reason=it is not this session's render server"
+relay_refusal="WARN x::roles: Mach relay refused cid=65551 peer=Some(41) reason=it is not this session's Mach relay"
+role=render
+verdict_on() { # ANSWERS LOG_LINE...: the verdict on an impostor of $role
     printf '%s\r\n' $1 > "$tmp/impostor.log"
     shift
     printf '%s\n' "$@" > "$tmp/since.log"
-    render_impostor_verdict "$tmp/impostor.log" "$tmp/since.log"
+    render_impostor_verdict "$role" "$tmp/impostor.log" "$tmp/since.log"
 }
 [[ $(verdict_on "$render_refused" "$refusal") == refused ]] || fail 'an impostor that was refused'
 [[ $(verdict_on "$render_refused" "${refusal/it is not*/a render server is attached already}") == unknown ]] || fail 'an impostor that was refused for another reason'
@@ -1163,10 +1177,18 @@ verdict_on() { # ANSWERS LOG_LINE...
 for each in "$render_attached" "${render_attached}0400000009"; do
     [[ $(verdict_on "$each" "$refusal") == accepted ]] || fail "an impostor that was taken: $each"
 done
+# The relay is never told that it was taken, so any other answer says that.
+role=relay
+[[ $(verdict_on "$relay_refused" "$relay_refusal") == refused ]] || fail 'a relay impostor that was refused'
+[[ $(verdict_on "$relay_refused" "$refusal") == unknown ]] || fail 'a relay impostor of which the log says nothing'
+[[ $(verdict_on none "$relay_refusal") == unknown ]] || fail 'a relay impostor without an answer'
+for each in 2500000001012400 0300000009 "1100000010$relay_refused"; do
+    [[ $(verdict_on "$each" "$relay_refusal") == accepted ]] || fail "a relay impostor that was taken: $each"
+done
 # All of it, with a render server that is a `sleep`, and a compositor that exits once that is killed.
 stop_run() { # NAME=VALUE...: what it prints, the status, and whether $ws_pid is empty then. The names say what goes wrong
     (
-        IMPOSTOR=refused EXIT=4 SERVERS=1 WHY=yes REASON=yes GONE=no
+        IMPOSTOR=refused RELAY_IMPOSTOR=refused EXIT=4 SERVERS=1 WHY=yes REASON=yes GONE=no
         for each; do declare "$each"; done
         # Only the compositor that never ends has to use the time up. The others may be slow on a busy machine.
         logs=$tmp/stop-run sock=/s render_program=/p/$libexec render_stop_limit=30
@@ -1194,10 +1216,15 @@ stop_run() { # NAME=VALUE...: what it prints, the status, and whether $ws_pid is
             # The real one is still there when it asks.
             [[ ! -e $logs/killed ]] || echo 'the impostor came too late'
             impostor_from='test'
-            case $IMPOSTOR in
+            case "$2 $3" in
+                "render-impostor $render_hello") set -- "$1/$2.log" "$IMPOSTOR" "$render_refused" "$render_attached" "$refusal" ;;
+                "relay-impostor $relay_hello$relay_request") set -- "$1/$2.log" "$RELAY_IMPOSTOR" "$relay_refused" 0300000009 "$relay_refusal" ;;
+                *) echo "an impostor that sends something else: $2 $3" ;;
+            esac
+            case $2 in
                 none) return 1 ;;
-                refused) echo "$render_refused" > "$1/impostor.log"; echo "$refusal" >> "$logs/windowserver.log" ;;
-                accepted) echo "$render_attached" > "$1/impostor.log" ;;
+                refused) echo "$3" > "$1"; echo "$5" >> "$logs/windowserver.log" ;;
+                accepted) echo "$4" > "$1" ;;
             esac
         }
         status=0
@@ -1207,22 +1234,24 @@ stop_run() { # NAME=VALUE...: what it prints, the status, and whether $ws_pid is
     ) 2>/dev/null
 }
 stopped_line() { stop_run "$@" | tail -n 2 | xargs; }
-[[ $(stopped_line) == 'RENDER_SERVER_STOP impostor=refused session=ended status=4 status=0 ws_pid=' ]] || fail "a session that ends: $(stop_run)"
+[[ $(stopped_line) == 'RENDER_SERVER_STOP impostor=refused relay_impostor=refused session=ended status=4 status=0 ws_pid=' ]] || fail "a session that ends: $(stop_run)"
 [[ $(stop_run) != *'came too late'* ]] || fail 'the render server is killed before the impostor asks'
-[[ $(stopped_line EXIT=never) == 'RENDER_SERVER_STOP impostor=refused session=alive status=none status=1 ws_pid=set' ]] || fail "a session that goes on: $(stop_run EXIT=never)"
+[[ $(stopped_line EXIT=never) == 'RENDER_SERVER_STOP impostor=refused relay_impostor=refused session=alive status=none status=1 ws_pid=set' ]] || fail "a session that goes on: $(stop_run EXIT=never)"
 for each in 0 1 137; do
-    [[ $(stopped_line EXIT=$each) == "RENDER_SERVER_STOP impostor=refused session=ended status=$each status=1 ws_pid=" ]] || fail "a compositor that ends with $each: $(stop_run EXIT=$each)"
+    [[ $(stopped_line EXIT=$each) == "RENDER_SERVER_STOP impostor=refused relay_impostor=refused session=ended status=$each status=1 ws_pid=" ]] || fail "a compositor that ends with $each: $(stop_run EXIT=$each)"
 done
-[[ $(stopped_line IMPOSTOR=accepted) == 'RENDER_SERVER_STOP impostor=accepted session=ended status=4 status=1 ws_pid=' ]] || fail "an impostor that is taken: $(stop_run IMPOSTOR=accepted)"
-[[ $(stopped_line IMPOSTOR=none) == 'RENDER_SERVER_STOP impostor=unknown session=ended status=4 status=1 ws_pid=' ]] || fail "no impostor: $(stop_run IMPOSTOR=none)"
+[[ $(stopped_line IMPOSTOR=accepted) == 'RENDER_SERVER_STOP impostor=accepted relay_impostor=refused session=ended status=4 status=1 ws_pid=' ]] || fail "an impostor that is taken: $(stop_run IMPOSTOR=accepted)"
+[[ $(stopped_line IMPOSTOR=none) == 'RENDER_SERVER_STOP impostor=unknown relay_impostor=refused session=ended status=4 status=1 ws_pid=' ]] || fail "no impostor: $(stop_run IMPOSTOR=none)"
+[[ $(stopped_line RELAY_IMPOSTOR=accepted) == 'RENDER_SERVER_STOP impostor=refused relay_impostor=accepted session=ended status=4 status=1 ws_pid=' ]] || fail "a relay impostor that is taken: $(stop_run RELAY_IMPOSTOR=accepted)"
+[[ $(stopped_line RELAY_IMPOSTOR=none) == 'RENDER_SERVER_STOP impostor=refused relay_impostor=unknown session=ended status=4 status=1 ws_pid=' ]] || fail "no relay impostor: $(stop_run RELAY_IMPOSTOR=none)"
 for each in WHY=no:'the render server stopped: ending the session' REASON=no:'exiting reason=render server gone'; do
     [[ $(stop_run "${each%%:*}") == *"log does not say: ${each#*:}"*$'\nstatus=1 '* ]] || fail "a log with ${each%%:*}: $(stop_run "${each%%:*}")"
 done
 for each in 0 2; do
-    [[ $(stopped_line SERVERS=$each) == 'RENDER_SERVER_STOP impostor=refused session=alive status=none status=1 ws_pid=set' ]] || fail "$each render servers: $(stop_run SERVERS=$each)"
+    [[ $(stopped_line SERVERS=$each) == 'RENDER_SERVER_STOP impostor=refused relay_impostor=refused session=alive status=none status=1 ws_pid=set' ]] || fail "$each render servers: $(stop_run SERVERS=$each)"
 done
 # One that was gone before is left for the cleanup, which says why.
-[[ $(stopped_line GONE=yes) == 'RENDER_SERVER_STOP impostor=refused session=ended status=none status=1 ws_pid=set' ]] || fail "a compositor that was gone before: $(stop_run GONE=yes)"
+[[ $(stopped_line GONE=yes) == 'RENDER_SERVER_STOP impostor=refused relay_impostor=refused session=ended status=none status=1 ws_pid=set' ]] || fail "a compositor that was gone before: $(stop_run GONE=yes)"
 grep -A 1 'source "$stage/sugarplum-vm-render-stop.sh"' "$native" | grep -qx '    render_server_stop_check' || fail 'calculator does not end with the check of the render server'
 
 # Two sessions at once: whose render server is whose, and what a killed Calculator leaves.

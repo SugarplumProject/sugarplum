@@ -151,15 +151,23 @@ if [[ -n $stopped || $rc != 0 ]]; then
 fi
 slog 'the prefix is ready'
 
-# The compositor takes this program for the render server and no other. Its path is only known now that there is a prefix.
+# The compositor takes these programs for the Mach relay and the render server, and no others. Their paths are only known now that there
+# is a prefix.
+missing=
 # shellcheck source=/dev/null
-if ! render_server=$(source "$runtime/render-server.sh" && render_server_program "$DPREFIX" 2>> "$log"); then
-    slog 'refusing to start: no path of the render server'
-    echo "sugarplum-session: could not find the render server, see $log" >&2
+if ! mach_relay=$(source "$runtime/relay.sh" && relay_program "$DPREFIX" 2>> "$log"); then
+    missing='Mach relay'
+elif ! render_server=$(source "$runtime/render-server.sh" && render_server_program "$DPREFIX" 2>> "$log"); then
+    missing='render server'
+fi
+if [[ -n $missing ]]; then
+    slog "refusing to start: no path of the $missing"
+    echo "sugarplum-session: could not find the $missing, see $log" >&2
     slog 'session end status=1'
     exit 1
 fi
-cmd=("$bin" --backend drm --socket "$sock" --width 1280 --height 800 --screenshot-dir "$logdir" --render-server "$render_server")
+cmd=("$bin" --backend drm --socket "$sock" --width 1280 --height 800 --screenshot-dir "$logdir"
+    --mach-relay "$mach_relay" --render-server "$render_server")
 slog "command: env -u DISPLAY -u WAYLAND_DISPLAY LIBSEAT_BACKEND=logind SUGARPLUM_WINDOWSERVER_LOG_FILE=$logdir/windowserver.log SUGARPLUM_LOG=$server_log ${cmd[*]}"
 env -u DISPLAY -u WAYLAND_DISPLAY LIBSEAT_BACKEND=logind \
     SUGARPLUM_WINDOWSERVER_LOG_FILE="$logdir/windowserver.log" SUGARPLUM_LOG=$server_log \
