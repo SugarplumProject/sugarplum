@@ -69,6 +69,11 @@ printf '%s\n' SUGARPLUM_HARNESS_DEBIAN_VM_USER=tester SUGARPLUM_HARNESS_DEBIAN_V
     "SUGARPLUM_HARNESS_DEBIAN_VM_DIR=$T/qemu" "DARLING_DSMOS_KEY=$(printf 'k%.0s' {1..64})" > "$a/.env"
 # There are no builds, so no Mac toolchain either.
 sed -i.bak 's/^build_mac_toolchain=.*/build_mac_toolchain=none/' "$a/scripts/lib/builds.sh"
+# The VM does not have the package, so deploy makes this one, and it can not be installed.
+echo 'package_version() { echo 1; }' >> "$a/scripts/lib/package.sh"
+printf '#!/bin/sh\nmkdir -p dist/packages\necho deb > dist/packages/sugarplum-desktop_1_amd64.deb\n' > "$a/scripts/build-package.sh"
+: > "$a/harness/tests/sugarplum-vm-install.sh"
+chmod 755 "$a/scripts/build-package.sh"
 # Instead of the lists of builds and files: one log line, and the scripts that the VM runs. None of them is Apple's.
 cat >> "$a/harness/vm/vm-current.sh" <<'SH'
 media_state() { :; }
@@ -481,8 +486,9 @@ hand_and_down() {
     touch "$T/finish"
     run "$b/harness/vm/vm-deploy.sh"
     ! said out 'Log out first' || fail 'deploy takes another program for a session'
-    # It goes on to the package, which this VM does not have.
-    ((status == 1)) && said out 'Run just deploy --package' && [[ $(tree) == "$before" ]] || fail "deploy without the package: status $status"
+    # It goes on to the package, which this VM does not have, and not without it.
+    ((status == 1)) && said out 'copying sugarplum-desktop_1_amd64.deb' && said out 'could not install the package' && ! said out 'staging ' ||
+        fail "deploy without the package: status $status"
     rm "$T/desktop-session"
     # The garbage collector and the desktop session are not runners.
     mkdir -p "$vm/runtime" "$vm/sugarplum-work/stage/payload/runtime"

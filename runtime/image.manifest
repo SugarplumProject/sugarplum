@@ -28,8 +28,8 @@ mode 4755 bin/darling
 capability cap_sys_admin+ep /usr/sbin/fseventsd
 
 # --- Big Sur's resources --------------------------------------------------------------------------------------------
-# Fonts, ColorSync, keyboard layouts, SystemAppearance, ICU 66 and the frameworks' resources, and what OpenCL needs beside the cache to
-# compile for the CPU in the app.
+# Fonts, ColorSync, keyboard layouts, SystemAppearance, ICU 66 and the frameworks' resources, and what OpenCL and its compiler need
+# beside the cache for the CPU.
 tree apple:ui /
 tree apple:opencl /
 # Finder.app and Dock.app.
@@ -116,6 +116,14 @@ file payload:runtime/image/iconservicesd.sh /usr/local/libexec/iconservicesd.sh 
 file payload:runtime/image/iconservicesagent.sh /usr/local/libexec/iconservicesagent.sh 0644
 job apple:daemons/com.apple.iconservices.iconservicesd.plist /System/Library/LaunchDaemons/com.apple.iconservices.iconservicesd.plist label=com.apple.iconservices.iconservicesd was=/System/Library/CoreServices/iconservicesd run=/bin/bash,/usr/local/libexec/iconservicesd.sh,/System/Library/CoreServices/iconservicesd log=/var/log/iconservicesd.stderr remove=UserName=_iconservices
 
+# CVMServer has the programs of OpenCL compiled, with which CoreImage draws. An app asks it, and it asks CVMCompiler, which runs as the
+# user (below). It puts the result in /private/var/db/CVMS, where the app loads it from.
+file apple:daemons/CVMServer /System/Library/Frameworks/OpenGL.framework/Versions/A/Libraries/CVMServer 0755 thin sha256=31251a768a772eaad785b9866fe47e6145c2195361a90af2bde67835b80cf5b4
+file apple:daemons/CVMCompiler /System/Library/Frameworks/OpenGL.framework/Versions/A/Libraries/CVMCompiler 0755 sha256=73f7e721990266b0591e7eba37c8da95a6f31f502b451a641cfd38b0c994dd71
+file payload:shims/libapple-cvms-shim.dylib /usr/local/libexec/libapple-cvms-shim.dylib 0755
+file payload:runtime/image/apple-cvms.sh /usr/local/libexec/apple-cvms.sh 0644
+job apple:daemons/com.apple.cvmsServ.plist /System/Library/LaunchDaemons/com.apple.cvmsServ.plist label=com.apple.cvmsServ was=/System/Library/Frameworks/OpenGL.framework/Versions/A/Libraries/CVMServer run=/bin/bash,/usr/local/libexec/apple-cvms.sh,/System/Library/Frameworks/OpenGL.framework/Versions/A/Libraries/CVMServer log=/var/log/apple-cvmserver.stderr
+
 # --- the user's own jobs -------------------------------------------------------------------------------------------
 # These run as the user, whom a job has to name, and launchd starts none of a user that the prefix does not know. So daemons.sh puts
 # them into each prefix, with the user's name.
@@ -126,6 +134,9 @@ file payload:shims/libapple-fonts-shim.dylib /usr/local/libexec/libapple-fonts-s
 file payload:runtime/image/apple-fonts.sh /usr/local/libexec/apple-fonts.sh 0644
 job apple:daemons/com.apple.fontd.useragent.plist /usr/share/sugarplum/user-jobs/com.apple.fontd.useragent.plist label=com.apple.xtyped was=/System/Library/Frameworks/ApplicationServices.framework/Frameworks/ATS.framework/Support/fontd run=/bin/bash,/usr/local/libexec/apple-fonts.sh,/System/Library/Frameworks/ApplicationServices.framework/Versions/A/Frameworks/ATS.framework/Versions/A/Support/fontd log=/var/log/apple-fontd.stderr
 job apple:daemons/com.apple.FontWorker.plist /usr/share/sugarplum/user-jobs/com.apple.FontWorker.plist label=com.apple.FontWorker was=/System/Library/Frameworks/ApplicationServices.framework/Versions/A/Frameworks/ATS.framework/Versions/A/Support/fontworker run=/bin/bash,/usr/local/libexec/apple-fonts.sh,/System/Library/Frameworks/ApplicationServices.framework/Versions/A/Frameworks/ATS.framework/Versions/A/Support/fontworker log=/var/log/apple-fontworker.stderr
+# The two compilers of CVMServer. They are for sessions of the kind Background. Here every job is one of the system, so that key has to go.
+job apple:daemons/com.apple.cvmsCompAgent_x86_64.plist /usr/share/sugarplum/user-jobs/com.apple.cvmsCompAgent_x86_64.plist label=com.apple.cvmsCompAgent_x86_64 was=/System/Library/Frameworks/OpenGL.framework/Versions/A/Libraries/CVMCompiler,2 run=/bin/bash,/usr/local/libexec/apple-cvms.sh,/System/Library/Frameworks/OpenGL.framework/Versions/A/Libraries/CVMCompiler,2 log=/var/log/apple-cvmcompiler.stderr remove=LimitLoadToSessionType=Background
+job apple:daemons/com.apple.cvmsCompAgent_x86_64_1.plist /usr/share/sugarplum/user-jobs/com.apple.cvmsCompAgent_x86_64_1.plist label=com.apple.cvmsCompAgent_x86_64_1 was=/System/Library/Frameworks/OpenGL.framework/Versions/A/Libraries/CVMCompiler,3 run=/bin/bash,/usr/local/libexec/apple-cvms.sh,/System/Library/Frameworks/OpenGL.framework/Versions/A/Libraries/CVMCompiler,3 log=/var/log/apple-cvmcompiler-1.stderr remove=LimitLoadToSessionType=Background
 # Our runningboardd, which starts what is clicked in the Dock.
 file payload:shims/sugarplum-runningboardd /usr/local/libexec/sugarplum-runningboardd 0755
 job darling:/System/Library/LaunchDaemons/com.apple.runningboard.plist /usr/share/sugarplum/user-jobs/com.apple.runningboard.plist label=com.apple.runningboard run=/usr/local/libexec/sugarplum-runningboardd log=/var/log/apple-runningboardd.stderr

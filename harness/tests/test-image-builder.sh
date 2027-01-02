@@ -59,6 +59,8 @@ is usr/local/libexec/sugarplum-mach-relay 'our sugarplum-mach-relay' 755
 is usr/local/libexec/sugarplum-render-server 'our sugarplum-render-server' 755
 for f in CoreServices/{launchservicesd,iconservicesd,iconservicesagent}; do cmp "$a/System/Library/$f" "$tmp/thin/${f##*/}.thin" || fail "$f is not the Intel part"; done
 cmp "$a/usr/libexec/lsd" "$tmp/thin/lsd.thin" && cmp "$a/usr/sbin/filecoordinationd" "$tmp/thin/filecoordinationd.thin" || fail 'lsd or filecoordinationd'
+opengl=/System/Library/Frameworks/OpenGL.framework/Versions/A/Libraries
+for f in CVMServer CVMCompiler; do cmp "$a$opengl/$f" "$tmp/thin/$f.thin" && [[ $(stat -c %a "$a$opengl/$f") == 755 ]] || fail "$f"; done
 for each in a/lib/libdarling.so a/image.json; do [[ $(stat -c %a "$tmp/$each") == 644 ]] || fail "the mode of $each"; done
 [[ $(stat -c %a "$tmp/a/bin/darling" "$a/usr/bin/write" "$a/private/tmp" "$a/private/var/tmp" | xargs) == "$( ((EUID)) && echo 755 || echo 4755) 755 755 755" ]] ||
     fail "the special modes: $(stat -c '%a %n' "$tmp/a/bin/darling" "$a/usr/bin/write" "$a/private/tmp" "$a/private/var/tmp")"
@@ -94,7 +96,14 @@ expect_job "$user_jobs/com.apple.runningboard.plist" "['/usr/local/libexec/sugar
 ats=/System/Library/Frameworks/ApplicationServices.framework/Versions/A/Frameworks/ATS.framework/Versions/A/Support
 expect_job "$user_jobs/com.apple.fontd.useragent.plist" "$(wrapper apple-fonts "$ats/fontd")" /var/log/apple-fontd.stderr
 expect_job "$user_jobs/com.apple.FontWorker.plist" "$(wrapper apple-fonts "$ats/fontworker")" /var/log/apple-fontworker.stderr
-[[ $(ls "$user_jobs" | wc -l) -eq 4 && ! -e $jobs/com.apple.iconservices.iconservicesagent.plist ]] || fail "the user's jobs"
+expect_job "$jobs/com.apple.cvmsServ.plist" "$(wrapper apple-cvms "$opengl/CVMServer")" /var/log/apple-cvmserver.stderr
+compiler() { # LABEL ARGUMENT LOG: a job without the key that has launchd wait for a session
+    expect_job "$user_jobs/$1.plist" "$(wrapper apple-cvms "$opengl/CVMCompiler', '$2")" "/var/log/$3.stderr"
+    [[ $(job "$user_jobs/$1.plist" LimitLoadToSessionType) == none ]] || fail "the session of $1"
+}
+compiler com.apple.cvmsCompAgent_x86_64 2 apple-cvmcompiler
+compiler com.apple.cvmsCompAgent_x86_64_1 3 apple-cvmcompiler-1
+[[ $(ls "$user_jobs" | wc -l) -eq 6 && ! -e $jobs/com.apple.iconservices.iconservicesagent.plist ]] || fail "the user's jobs"
 # What it says about itself.
 [[ $(head -c 40 "$tmp/a/image.json") == "{\"format\": 1, \"id\": \"$(id)\""* ]] || fail 'the start of image.json, which other scripts read'
 [[ $(record "$tmp/a" 'image["paths"]["libexec/darling/usr/lib/dyld"]["from"], image["paths"]["libexec/darling/usr/sbin/iokitd"]["from"]') == "('payload:darling/dyld-cache-probe', 'payload:darling/darling.tar.zst')" ]] ||
@@ -388,10 +397,11 @@ wrappers() { # MORE-IMAGES OS-LOG [OS-LOG-OF-THE-ICON-SERVICES]
     expect apple-appleeventsd '' "$services/appleeventsd --server --nosandbox" "$trace:$in/libapple-appleevents-shim.dylib" "$all" "$2 "
     expect apple-db '' '/usr/libexec/lsd runAsRoot' "$trace:$in/libapple-lsd-shim.dylib:$in/libapple-db-shim.dylib" "$all" "$2 /var/db/aqua-lsd"
     expect apple-fonts "$ats/fontd" "$ats/fontd" "$trace:$in/libapple-fonts-shim.dylib" "$all" "$2 "
+    expect apple-cvms "$opengl/CVMCompiler 2" "$opengl/CVMCompiler 2" "$trace:$in/libapple-cvms-shim.dylib" "$all" "$2 "
     expect iconservicesd "$services/iconservicesd" "$services/iconservicesd" "$trace:$in/libapple-icons-shim.dylib" "$all" "${3:-$2} "
     # The agent draws, and must not have libquarantine.
     expect iconservicesagent "$services/iconservicesagent" "$services/iconservicesagent" \
-        "$trace:$in/libapple-icons-shim.dylib:$in/libapple-icons-cache.dylib:/usr/lib/libsugarplum-software-opencl.dylib" "$base:/A/One:/B/Two$1:/usr/lib/libFosl_dynamic.dylib" "${3:-$2} "
+        "$trace:$in/libapple-icons-shim.dylib:$in/libapple-icons-cache.dylib" "$base:/A/One:/B/Two$1:/usr/lib/libFosl_dynamic.dylib" "${3:-$2} "
     # It has Apple's SkyLight as an app has it.
     expect sugarplum-render-server '' "$in/sugarplum-render-server" "$trace" "$all:/usr/lib/libFosl_dynamic.dylib:$(source "$here/../../runtime/skylight.sh"; echo "$apple_skylight")" "$2 "
     expect sugarplum-mach-relay '' "$in/sugarplum-mach-relay" '' "/A/One:$quarantine:/B/Two" ' '

@@ -207,7 +207,7 @@ launched() { # the command line it starts
     )
 }
 inserts=/usr/lib/libdarling_crash_trace.dylib:/usr/lib/libaqua-app-metadata-test.dylib:/usr/local/libexec/libapple-db-shim.dylib
-inserts+=:/usr/lib/libsugarplum-preference-access.dylib:/usr/lib/libsugarplum-mounted-volumes.dylib:/usr/lib/libsugarplum-software-opencl.dylib:/usr/lib/libsugarplum-system-gaps.dylib
+inserts+=:/usr/lib/libsugarplum-preference-access.dylib:/usr/lib/libsugarplum-mounted-volumes.dylib:/usr/lib/libsugarplum-system-gaps.dylib
 grep -qxF "DYLD_INSERT_LIBRARIES=$inserts" <<< "$(launched)" || fail "the libraries that launch() gives an app: $(launched | grep ^DYLD_INSERT)"
 # Every app shows its save and open panels itself.
 for each in "$runtime/apps:2" "$here"/sugarplum-vm-{dock,dock-launch,finder}:1; do

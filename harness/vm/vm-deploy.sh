@@ -3,11 +3,10 @@
 # VM's lock (vm-lock.sh), and refuses while anybody has a session. Does not rebuild Darling.
 #   just deploy             makes the VM's files current (vm-current.sh: builds, then copies what differs to ~/sugarplum-work), and has
 #                           `sugarplum update --from ~/sugarplum-work/stage/payload --name BRANCH` install them. That is the command of the
-#                           package, so this stops if the package on the VM has another one than this tree. The versions of other branches
-#                           stay, and `sugarplum switch NAME` on the VM goes to one of them (`sugarplum versions` lists them)
+#                           package, so if the VM has another one than this tree, or none, this does what --package does first. The
+#                           versions of other branches stay, and `sugarplum switch NAME` on the VM goes to one of them (`sugarplum versions` lists them)
 #   just deploy --package   builds the Debian package (scripts/build-package.sh), installs it with apt, and runs `sugarplum update`, so
-#                           the version has no name. A new VM needs this once, and any VM after a change to what is in the package
-#                           besides the payload
+#                           the version has no name. It is only needed to try the package itself
 # At the end it prints the hashes of the installed programs and runs `sugarplum doctor`, which has to find no problem.
 # shellcheck disable=SC2034,SC2154 # build_unneeded is for vm-current.sh, which sets root
 set -euo pipefail
@@ -37,7 +36,7 @@ idle='if p=$(pgrep -f "bash /usr/local/bin/sugarplum-session$"); then
     exit 1
 fi'
 no_session() { "$here/vm-ssh.sh" "$idle" || exit 1; }
-# Fails unless the VM has the files of the package that `sugarplum update` itself consists of, as they are in this tree.
+# Fails unless the VM has the files of the package that `sugarplum update` itself consists of, as they are in this tree. Says which differ.
 same_command() {
     local file place hash wanted='' out line differ=''
     while IFS='|' read -r file place _; do
@@ -53,16 +52,24 @@ same_command() {
             *': FAILED') differ+="  ${line%%: FAILED*} is another one"$'\n' ;;
         esac
     done <<< "$out"
-    [[ -z $differ ]] || die "the VM does not have the Sugarplum package of this tree, whose command installs updates:
-${differ}Run just deploy --package, which installs it. Nothing was copied."
+    [[ -z $differ ]] || { log "the VM does not have the Sugarplum package of this tree, whose command installs updates:
+${differ%$'\n'}"; return 1; }
 }
-ready() { no_session; same_command; }
+# Somebody else can have installed another package before this had the lock.
+ready() { no_session; same_command || die 'the package on the VM changed meanwhile. Nothing was copied. Run this again'; }
 prove='cd /opt/sugarplum/payload
 sha256sum bin/*
 sugarplum doctor'
 
 if [[ -z $with_package ]]; then
     version_name=$(vm_version_name) || exit 1
+    vm_load
+    build_all
+    no_session
+    if ! same_command; then
+        log 'installing the package first'
+        "$here/vm-deploy.sh" --package || die 'could not install the package'
+    fi
     vm_make_current 'just deploy' ready
     vm_run_locked "set -e
 bash ~/sugarplum-work/stage/sugarplum-vm-install.sh --name $version_name update ~/sugarplum-work/stage/payload

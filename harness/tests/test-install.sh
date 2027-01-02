@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Offline tests (no VM, no root) of runtime/install.sh with --root, made-up files of ours and of Apple's (image-inputs.sh), and an
-# empty file that has the size and the UUID of the shared cache:
+# Offline tests (no VM, no root) of runtime/install.sh with --root, made-up files of ours and of Apple's (image-inputs.sh), and a
+# nearly empty file that has the size and the UUID of the shared cache:
 #  1. a first install: every file is in its place, for anybody to read and only its owner to write;
 #  2. the same again changes nothing, and a changed file replaces only its own tree, without copying the cache again;
 #  3. what it must not install is refused, and the installed files stay as they were;
@@ -23,7 +23,9 @@
 #     versions is one file, but a damaged one never gets into another. A temporary version is never the one before, and every command but
 #     another temporary install ends its use. A run that is killed at any step leaves all that to the next one;
 # 13. an installation from before there were versions becomes one with them without a copy, also one that was cut short, and after an
-#     install.sh of an older working tree.
+#     install.sh of an older working tree;
+# 14. the installed shared cache is adjusted once, also one from before that was done, and the given one stays as it is. Without space for a
+#     copy the old one stays. A run that is killed leaves the old one or the new one.
 # The tests are in install/, in parts that are independent, each with an installation of its own. Without an argument this runs all of
 # them, some at the same time. `test-install.sh PART` runs only that one.
 # Needs Bash 5. If it is run as root, on Linux, 5 is done with a real other user too. After a change to how install.sh reads files,
@@ -32,7 +34,7 @@
 set -Eeuo pipefail
 ((BASH_VERSINFO[0] >= 5)) || { echo "FAIL: needs Bash 5 (this is $BASH_VERSION); run it from the dev shell" >&2; exit 1; }
 here=$(cd "$(dirname "$0")" && pwd)
-parts=(kills-chosen kills-uninstall kills-before kills-old old kills-named kills kills-back files named repair kills-same-image images versions development uninstall)
+parts=(cache kills-chosen kills-uninstall kills-before kills-old old kills-named kills kills-back files named repair kills-same-image images versions development uninstall)
 if (($# == 0)); then
     exec "$here/../../scripts/run-parallel.sh" "${parts[@]/#/$(printf '%q' "$BASH") $(printf '%q' "$here")/test-install.sh }"
 fi

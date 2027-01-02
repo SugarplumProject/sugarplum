@@ -75,6 +75,16 @@ All versions use the same prefix of a user:
 - What an app wrote with one version is there in another one, also if the older one does not know it.
 - A prefix that another version has made with another layout (`layout` in `.sugarplum-image-prefix`) is refused. `session.log` says so.
 
+## The shared cache
+
+All of Apple's libraries are in one file, the shared cache. dyld unpacks the pointers in it when a program starts, in memory of the program's own: about 200 MB each. We map the cache at the address that it was made for, so the result is the same every time. So the installer does that once, with [`cache.py`](cache.py), and then all programs share the file's pages.
+
+- It works on a copy, which takes the place of the installed file in one step. For that it needs 2.4 GB of free space for a moment. Without them it says so and leaves the file as it is: all works as before, only with more memory, until the next version is installed.
+- An installation from before this gets it with the next version, without the Big Sur installer.
+- At another address all pointers in the adjusted file would be wrong. So its header says that it cannot be moved.
+- All versions share the file, and it stays adjusted after a `rollback` or `back`. Our programs of any version run with it. But a `sugarplum` command from before this says that it is not as Apple made it, and then refuses to update. A newer package helps.
+- It no longer is the file that Apple made. `sugarplum doctor` knows the hash of both. Tools that look into the cache should read the one in `media/`.
+
 ## The system image
 
 An image has everything that is the same for all users: Darling, Big Sur's files, our libraries and daemons. Darling shows it to the apps with the user's prefix on top, so the prefix has only what the user and the running system write.
@@ -135,10 +145,11 @@ Nothing in `runtime/` deletes old log folders.
 | Script | What it does |
 | --- | --- |
 | [`prefix.sh`](prefix.sh), [`prefix-files.py`](prefix-files.py) | Make a prefix, and move away what hides a file of the system image. |
-| [`daemons.sh`](daemons.sh) | Writes what Big Sur's daemons need in a prefix: the jobs that run as the user, the folders of their databases and their settings. The daemons are in the image. |
+| [`daemons.sh`](daemons.sh) | Writes what Big Sur's daemons need in a prefix: the jobs that run as the user, the folders that they write in and their settings. The daemons are in the image. |
 | [`relay.sh`](relay.sh) | Installs the job of the Mach relay in a prefix and removes it. |
 | [`render-server.sh`](render-server.sh) | Installs the job of the render server in a prefix and removes it, and says which program the compositor has to trust. |
 | [`apps.sh`](apps.sh), [`skylight.sh`](skylight.sh) | Start apps on Apple's SkyLight. |
 | [`dock-setup.sh`](dock-setup.sh) | Writes the Dock's tile, and the environment of the apps that the Dock starts. |
 | [`keyboard-layout.py`](keyboard-layout.py) | Writes the keyboard layout of the apps. |
+| [`cache.py`](cache.py) | Adjusts the installed [shared cache](#the-shared-cache) for all programs. The installer runs it. |
 | [`os-log.sh`](os-log.sh) | Turns on debug-level os_log. |

@@ -30,11 +30,6 @@ for t in ui opencl core finder-icons apps/Calculator.app apps/TextEdit.app; do p
 ln -s ../Versions/nowhere "$apple/ui/Versions/dangling"
 sign_trees "$apple"
 put 'not in the list' "$apple/daemons/other"
-make_cache() { # FILE SIZE UUID-BYTES
-    truncate -s "$2" "$1"
-    # shellcheck disable=SC2059 # the bytes
-    printf "$3" | dd of="$1" bs=1 seek=88 conv=notrunc status=none
-}
 uuid='\x18\x9a\x60\x52\xc4\x84\x3f\xd5\x80\xef\x60\xe6\x74\x77\x35\xc8'
 make_cache "$apple/$cache" 2449473536 "$uuid"
 secret=$(printf 'Kq7%.0s' {1..21})Z

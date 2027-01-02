@@ -528,7 +528,7 @@ grep -q '^KEYBOARD_LAYOUT layout=de source=com.apple.keylayout.German$' "$desk/o
 # RunningBoard starts, has its output in its own directory.
 apple_images=/System/Library/PrivateFrameworks/SkyLight.framework/Versions/A/SkyLight:/System/Library/PrivateFrameworks/WatchdogClient.framework/Versions/A/WatchdogClient:/System/Library/PrivateFrameworks/login.framework/login
 inserts=/usr/lib/libdarling_crash_trace.dylib:/usr/lib/libaqua-app-metadata-test.dylib
-app_inserts=/usr/lib/libsugarplum-preference-access.dylib:/usr/lib/libsugarplum-mounted-volumes.dylib:/usr/lib/libsugarplum-software-opencl.dylib:/usr/lib/libsugarplum-system-gaps.dylib
+app_inserts=/usr/lib/libsugarplum-preference-access.dylib:/usr/lib/libsugarplum-mounted-volumes.dylib:/usr/lib/libsugarplum-system-gaps.dylib
 # A client's whole command line, but for the start of its image list.
 expect_client() { # NAME IMAGES INSERTS [ARGUMENT...]
     local name=$1 images=$2 more=$3

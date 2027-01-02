@@ -60,7 +60,7 @@ sed -i.bak "1a\\
 if [[ \$1 == --command ]]; then exec bash $T/build-command.sh; fi" "$r/rust/scripts/build-windowserver.sh"
 rm "$r/rust/scripts/build-windowserver.sh.bak"
 builder compat/build-overlays.sh overlays dist/overlays/System/Library/CoreServices/SystemVersion.plist \
-    dist/overlays/usr/lib/lib{sugarplum-preference-access,sugarplum-mounted-volumes,sugarplum-software-opencl,sugarplum-system-gaps}.dylib
+    dist/overlays/usr/lib/lib{sugarplum-preference-access,sugarplum-mounted-volumes,sugarplum-system-gaps}.dylib
 builder rust/scripts/build-mach-o.sh mach-o dist/mach-o/{sugarplum-mach-relay,sugarplum-render-server}
 builder harness/probes/build.sh probes dist/probes/{memory-entry-probe,xpc-shmem-probe,mach-latency-probe,freadlink-probe,finder-services-probe}
 # The overlay build first removes what an earlier one left, by the real script's own line.
@@ -78,6 +78,7 @@ builder compat/shims/build-apple-filecoordination.sh apple-filecoordination dist
 builder compat/shims/build-apple-icons.sh apple-icons dist/apple-lsd/icons/libapple-icons-shim.dylib
 builder compat/shims/build-apple-fonts.sh apple-fonts dist/apple-lsd/fonts/libapple-fonts-shim.dylib
 builder compat/shims/build-apple-appleevents.sh apple-appleevents dist/apple-lsd/appleevents/libapple-appleevents-shim.dylib
+builder compat/shims/build-apple-cvms.sh apple-cvms dist/apple-lsd/cvms/libapple-cvms-shim.dylib
 builder scripts/build-dyld-probe.sh dyld-cache-probe dist/dyld-cache-probe dist/libdyld-cache-probe.dylib
 builder harness/macos-probe/build.sh trace dist/macos-probe/libsugarplum-trace.dylib
 mkdir -p "$r/scripts/container"
@@ -132,6 +133,7 @@ cat > "$r/harness/tests/sugarplum-vm-install.sh" <<'SH'
 #!/usr/bin/env bash
 set -Eeuo pipefail
 if [[ -e $T/install-fails ]]; then echo 'install: somebody has a session'; exit 1; fi
+if [[ $1 == package && -e $T/hook-apt ]]; then r=$T/repo; . "$T/hook-apt"; fi
 echo "with: $*"
 # The script that vm-deploy.sh has to copy with this one.
 [[ -s ${0%/*}/sugarplum-vm-back.sh ]]
@@ -197,7 +199,7 @@ ran() { ((status == 0)) && said installed && said RAN; }
 # The run stopped before the test: the runner's command never reached the VM.
 stopped() { ((status != 0)) && ! grep -q '^export SUGARPLUM_HARNESS_VM_LOCK_TOKEN=' "$T/ssh"; }
 ws=$vm/sugarplum-work/stage/payload/bin/sugarplum-windowserver
-all='apple-appleevents apple-db apple-filecoordination apple-fonts apple-icons apple-lsd apple-lsd-list dyld-cache-probe finder mach-o overlays probes windowserver'
+all='apple-appleevents apple-cvms apple-db apple-filecoordination apple-fonts apple-icons apple-lsd apple-lsd-list dyld-cache-probe finder mach-o overlays probes windowserver'
 
 # --- current --------------------------------------------------------------------------------------------------------
 vm_test
@@ -336,7 +338,7 @@ vm_test
 ran && [[ $(builds) == 'finder overlays' ]] || fail "a changed overlay source: built '$(builds)'"
 echo changed >> "$r/compat/shims/a.c"
 vm_test
-ran && [[ $(builds) == 'apple-appleevents apple-db apple-filecoordination apple-fonts apple-icons apple-lsd apple-lsd-list' ]] || fail "a changed shim source: built '$(builds)'"
+ran && [[ $(builds) == 'apple-appleevents apple-cvms apple-db apple-filecoordination apple-fonts apple-icons apple-lsd apple-lsd-list' ]] || fail "a changed shim source: built '$(builds)'"
 echo changed >> "$r/harness/probes/a.c"
 vm_test
 ran && [[ $(builds) == probes ]] || fail "a changed test program: built '$(builds)'"
@@ -398,7 +400,7 @@ for f in image.manifest image/a.sh prefix-files.py; do [[ -s $vm/sugarplum-work/
 for f in stage/payload/shims/RunningBoard media/daemons/{launchservicesd,lsd,filecoordinationd,iconservicesd} stage/apple-lsd/apple-lsd-list; do
     [[ -s $vm/sugarplum-work/$f ]] || fail "$f is not on the VM"
 done
-[[ $(cd "$vm/sugarplum-work/stage/payload/shims" && LC_ALL=C && echo *) == 'RunningBoard libapple-appleevents-shim.dylib libapple-db-shim.dylib libapple-filecoordination-shim.dylib libapple-fonts-shim.dylib libapple-icons-shim.dylib libapple-lsd-shim.dylib' ]] || fail "among our libraries: $(ls "$vm/sugarplum-work/stage/payload/shims")"
+[[ $(cd "$vm/sugarplum-work/stage/payload/shims" && LC_ALL=C && echo *) == 'RunningBoard libapple-appleevents-shim.dylib libapple-cvms-shim.dylib libapple-db-shim.dylib libapple-filecoordination-shim.dylib libapple-fonts-shim.dylib libapple-icons-shim.dylib libapple-lsd-shim.dylib' ]] || fail "among our libraries: $(ls "$vm/sugarplum-work/stage/payload/shims")"
 grep -q "  $darling.tar.zst\$" "$vm/sugarplum-work/stage/darling-archive.sha256" && [[ ! -e $vm/sugarplum-work/stage/payload/darling-archive.sha256 ]] || fail 'nothing beside the payload names the Darling archive'
 echo new > "$r/dist/apple-lsd/icons/com.apple.new.plist"
 vm_test
@@ -487,23 +489,55 @@ deploy() { run "$r/harness/vm/vm-deploy.sh" "$@"; }
 payload_on_vm=$vm/sugarplum-work/stage/payload
 in_package=("$T"/package/usr/{bin/sugarplum,lib/systemd/system/sugarplum-setup.service,lib/sysusers.d/sugarplum-setup.conf})
 echo '# deployed' >> "$r/runtime/a.sh"
+# The package. The real script is tested with test-package.sh.
+cat > "$r/scripts/build-package.sh" <<'SH'
+#!/usr/bin/env bash
+set -Eeuo pipefail
+cd "$T/repo"
+echo package >> "$T/builds"
+die() { echo "$*" >&2; exit 1; }
+. scripts/lib/package.sh
+if [[ -e $T/hook-package ]]; then . "$T/hook-package"; fi
+mkdir -p dist/packages
+echo "a package of $(package_version)" > "$(package_file "$(package_version)")"
+SH
+chmod 755 "$r/scripts/build-package.sh"
+commit() { git -C "$r" -c user.name=t -c user.email=t@example.invalid -c commit.gpgsign=false -c core.hooksPath=/dev/null commit -q --allow-empty -m "$1"; }
+commit one
 # Nothing is copied before it is clear that this can go on.
 refuses() { # WHAT WORDS...
     local words
     ((status != 0)) && [[ -z $(staged) && -z $(installs) ]] || fail "$1: status $status, staged '$(staged)'"
     for words in "${@:2}"; do said "$words" || fail "$1: it does not say '$words'"; done
 }
+# The VM has no package, or another one: it is installed first.
+with_package() { # WHAT WORDS...
+    local words
+    [[ $status == 0 && $(installs) == "package $vm/sugarplum-work/package/sugarplum-desktop_"*_amd64.deb$'\n'"--name feature/a-b update $payload_on_vm" ]] ||
+        fail "$1: status $status, installed with '$(installs)'"
+    for words in "${@:2}"; do said "$words" || fail "$1: it does not say '$words'"; done
+}
+touch "$T/session"
 deploy
-refuses 'a deploy to a VM without the package' "  /usr/bin/sugarplum is missing" "  /usr/lib/systemd/system/sugarplum-setup.service is missing" 'Run just deploy --package'
-[[ $(builds) == sugarplum ]] || fail "a deploy built '$(builds)'"
-mkdir -p "$T"/package/usr/{bin,lib/{systemd/system,sysusers.d}}
-cp "$r/dist/sugarplum/sugarplum" "${in_package[0]}"
-cp "$r/$units.service" "${in_package[1]}"
+refuses 'a deploy without the package during a session' 'Log out first'
+rm "$T/session"
+touch "$T/install-fails"
+deploy
+((status != 0)) && said 'could not install the package' && [[ -z $(staged) ]] || fail "a deploy whose package can not be installed: status $status"
+rm "$T/install-fails"
+# What apt does with the package.
+echo 'mkdir -p "$T"/package/usr/{bin,lib/{systemd/system,sysusers.d}}
+cp "$r/dist/sugarplum/sugarplum" "$T/package/usr/bin/sugarplum"
+cp "$r/rust/crates/installer/setup/systemd/sugarplum-setup.service" "$T/package/usr/lib/systemd/system/sugarplum-setup.service"
+cp "$r/rust/crates/installer/setup/systemd/sugarplum-setup.sysusers.conf" "$T/package/usr/lib/sysusers.d/sugarplum-setup.conf"' > "$T/hook-apt"
+deploy
+with_package 'a deploy to a VM without the package' "  /usr/bin/sugarplum is missing" "  /usr/lib/systemd/system/sugarplum-setup.service is missing"
+echo '# deployed again' >> "$r/runtime/a.sh"
 echo old > "${in_package[2]}"
 deploy
-refuses 'a deploy to a VM with another package' "  /usr/lib/sysusers.d/sugarplum-setup.conf is another one" 'Run just deploy --package'
+with_package 'a deploy to a VM with another package' "  /usr/lib/sysusers.d/sugarplum-setup.conf is another one"
 ! said '/usr/bin/sugarplum is' || fail 'it names a file that is the same'
-cp "$r/$units.sysusers.conf" "${in_package[2]}"
+echo '# and again' >> "$r/runtime/a.sh"
 touch "$T/session"
 deploy
 refuses 'a deploy during a session' 'Log out first'
@@ -521,25 +555,9 @@ rm "$T/doctor-fails"
 # Another command is built, and is not on the VM.
 echo six > "$r/rust/crates/ws/src/main.rs"
 deploy
-refuses 'a deploy with another command' "  /usr/bin/sugarplum is another one"
-[[ $(builds) == 'mach-o sugarplum windowserver' ]] || fail "a deploy with another command built '$(builds)'"
-
-# The package. The real script is tested with test-package.sh.
-cat > "$r/scripts/build-package.sh" <<'SH'
-#!/usr/bin/env bash
-set -Eeuo pipefail
-cd "$T/repo"
-echo package >> "$T/builds"
-die() { echo "$*" >&2; exit 1; }
-. scripts/lib/package.sh
-if [[ -e $T/hook-package ]]; then . "$T/hook-package"; fi
-mkdir -p dist/packages
-echo "a package of $(package_version)" > "$(package_file "$(package_version)")"
-SH
-chmod 755 "$r/scripts/build-package.sh"
-commit() { git -C "$r" -c user.name=t -c user.email=t@example.invalid -c commit.gpgsign=false -c core.hooksPath=/dev/null commit -q --allow-empty -m "$1"; }
-commit one
-cp "$r/dist/sugarplum/sugarplum" "${in_package[0]}"
+with_package 'a deploy with another command' "  /usr/bin/sugarplum is another one"
+[[ $(builds) == 'mach-o package sugarplum windowserver' ]] || fail "a deploy with another command built '$(builds)'"
+rm "$T/hook-apt"
 git -C "$r" checkout -q --detach
 deploy
 [[ $(installs) == "--name commit-$(git -C "$r" rev-parse --short HEAD) update $payload_on_vm" ]] || fail "the name of a commit: $(installs)"
