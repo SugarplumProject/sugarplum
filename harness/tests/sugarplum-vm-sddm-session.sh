@@ -1,13 +1,14 @@
 #!/usr/bin/env bash
 # VM side: check the sugarplum SDDM session that is installed (sugarplum-vm-install.sh, which `just vm-test` runs before this). The
 # first install needs a one-time SDDM restart. Run from ~/sugarplum-work/stage.
-#   sugarplum-vm-sddm-session.sh desktop        one login with Finder and Dock, which uses Finder, Calculator and TextEdit
-#   sugarplum-vm-sddm-session.sh controlcenter  one login that adds Apple's SystemUIServer with two menu extras, and ControlCenter.
-#                                      Defaults to a 480 s deadline.
+#   sugarplum-vm-sddm-session.sh desktop        one login, which uses Finder, Calculator and TextEdit. Defaults to a 360 s deadline
+#   sugarplum-vm-sddm-session.sh controlcenter  one login with two menu extras, which uses the right side of the menu bar: those
+#                                      extras in SystemUIServer, and ControlCenter, which it also kills. Defaults to a 480 s deadline
 #   sugarplum-vm-sddm-session.sh login  greeter round trip: SwitchToGreeter, log in through uinput, Ctrl+Alt+Backspace logout, back
 #                                      to KDE's VT (tty1, or tty2 with autologin). For any user, and with nothing of the harness in
-#                                      the session: the desktop comes up, Calculator is started with a click in the Dock and
-#                                      computes 2+3
+#                                      the session: the desktop comes up with the clock, Control Center and Wi-Fi, Calculator is
+#                                      started with a click in the Dock and computes 2+3
+# No Mac program or Darling of that user may be left after a logout, and none of the apps may have been started again during it.
 # SUGARPLUM_HARNESS_SESSION_USER is who logs in, by default the user who runs this. Only login is for somebody else: it reads and
 # stops that session through sudo. SUGARPLUM_HARNESS_SESSION_PASSWORD is their password, by default 123456, that of our VMs. It is
 # typed on a US keyboard, so it can have letters, digits and `/.-_ `.
@@ -19,14 +20,14 @@
 #   mv ~/sugarplum-work.away ~/sugarplum-work
 # The logs go to ~/login-proof/logs. The run fails if there is a ~/sugarplum-work of the runner's or of the session's user when it
 # starts or when it ends, and else says HARNESS_FILES none.
-# In every mode Dock, Finder, Calculator, TextEdit, SystemUIServer and ControlCenter are on Apple's own SkyLight. Once there was
-# a session, the run ends with session/apple-skylight-report.txt and the APPLE_SKYLIGHT_* lines (sugarplum-vm-apple-skylight.sh)
-# on those of the six it started. It fails if one loaded another SkyLight, or if Calculator does not have the keyboard layout of
-# the session. A degraded result alone does not change the exit status.
+# In every mode the login starts Dock, Finder, ControlCenter and SystemUIServer. They are on Apple's own SkyLight, and so are
+# Calculator and TextEdit. Once there was a session, the run ends with session/apple-skylight-report.txt and the APPLE_SKYLIGHT_*
+# lines (sugarplum-vm-apple-skylight.sh) on those of the six that it used. It fails if one loaded another SkyLight, or if Calculator
+# does not have the keyboard layout of the session. A degraded result alone does not change the exit status.
 # The evidence goes to ~/sugarplum-work/logs/sddm-session-<stamp>.XXXXXX/ (harness.log, PNGs, loginctl dumps,
 # a copy of the session logs). Steps a..h print PASS/FAIL/SKIP at the end; exit status is non-zero on any FAIL.
 # The EXIT trap (and a detached watchdog that survives SSH loss) stops the session windowserver, restores
-# /var/lib/sddm/state.conf, removes session/keyboard-layout and returns to KDE's VT. Bounded by SUGARPLUM_HARNESS_SDDM_DEADLINE seconds (default 300).
+# /var/lib/sddm/state.conf, removes session/keyboard-layout and session/menu-extras, and returns to KDE's VT. Bounded by SUGARPLUM_HARNESS_SDDM_DEADLINE seconds (the defaults are above, and 300 for login).
 # shellcheck disable=SC2034  # aqua_input_dir is read by aqua_input
 set -Eeuo pipefail
 umask 077
@@ -67,13 +68,14 @@ if [[ $session_user != "$(id -un)" ]]; then as_user=(sudo -A -u "$session_user" 
 [[ $work == /* ]] || { echo "SUGARPLUM_HARNESS_WORK has to be an absolute path: $work" >&2; exit 2; }
 cd /
 
-menu_bundles=() # what controlcenter adds to the prefix, under System/Library/CoreServices
+menu_extras= # the ones that SystemUIServer loads, one on each line
 mode=${1:-}
 case $mode in
     desktop|controlcenter)
         if ((${#as_user[@]})); then echo "$mode runs only for the user who runs it" >&2; exit 2; fi
+        deadline=${SUGARPLUM_HARNESS_SDDM_DEADLINE:-360}
         if [[ $mode == controlcenter ]]; then
-            menu_bundles=("Menu Extras/Eject.menu" "Menu Extras/TimeMachine.menu" SystemUIServer.app ControlCenter.app)
+            menu_extras=$'Eject\nTimeMachine'
             deadline=${SUGARPLUM_HARNESS_SDDM_DEADLINE:-480}
         fi ;;
     login) [[ $beside != "$session_user" ]] || { echo 'SUGARPLUM_HARNESS_SESSION_BESIDE has to be another user' >&2; exit 2; } ;;
@@ -103,21 +105,6 @@ if [[ $mode != login ]]; then
     [[ ! -e $session/windowserver.pid ]] || { echo 'a session is running' >&2; exit 1; }
     bash "$payload/runtime/prepare.sh"
     harness_finder_test "$prefix"
-fi
-if ((${#menu_bundles[@]})); then
-    core=$prefix/System/Library/CoreServices
-    mkdir -p "$core"
-    [[ $(realpath "$core") == "$(realpath "$prefix")/System/Library/CoreServices" && ! -L "$core/Menu Extras" ]]
-    mkdir -p "$core/Menu Extras"
-    for bundle in "${menu_bundles[@]}"; do
-        src=$stage/${bundle##*/}
-        dest=$core/$bundle
-        [[ ! -L $dest ]]
-        if [[ ! -e $dest ]]; then cp -a "$src" "$dest"; fi
-        diff -qr --no-dereference "$src" "$dest"
-        binary=$dest/Contents/MacOS/${src##*/}
-        chmod 755 "${binary%.*}"
-    done
 fi
 # shellcheck source=harness/sugarplum-vm-vt.sh
 source "$stage/sugarplum-vm-vt.sh"
@@ -279,11 +266,12 @@ finish_wallet_helper() {
 # judged by the window list of when it was ready, since a run closes some of the windows, and Calculator by its first start.
 session_verdict() {
     local logs=$logs/session DPREFIX=$prefix
-    local app dir layout due i status=0 windows_up=1 browser_due=0 apps=() app_logs=()
+    local app dir layout due i status=0 windows_up=1 browser_due=0 apps=() started=() app_logs=()
     local apple_skylight_expected_letters='' apple_skylight_expected_unhandled=(HWCaptureWindowListToIOSurface)
+    # Without menu extras SystemUIServer has no window, so only its SkyLight is looked at.
     case $mode in
-        desktop) due=(calculator@calculator finder@finder textedit@textedit-ready dock@desktop) browser_due=1 ;;
-        login) due=(calculator@calculator finder@desktop dock@desktop) ;;
+        desktop) due=(calculator@calculator finder@finder textedit@textedit-ready dock@desktop controlcenter@desktop systemuiserver) browser_due=1 ;;
+        login) due=(calculator@calculator finder@desktop dock@desktop controlcenter@desktop systemuiserver) ;;
         controlcenter) due=(finder@desktop dock@desktop systemuiserver@systemuiserver controlcenter@controlcenter) ;;
     esac
     for app in "${due[@]}"; do
@@ -295,15 +283,17 @@ session_verdict() {
             controlcenter) dir=ControlCenter ;;
         esac
         [[ -f $logs/$dir/app.log ]] || continue
-        apps+=("$app")
+        started+=("${app%@*}")
         app_logs+=("$logs/$dir/app.log")
+        [[ $app == *@* ]] || continue
+        apps+=("$app")
         # Saved once the window that the run waits for was up.
         [[ -f $logs/aw-${app#*@}.json ]] || windows_up=0
     done
     apple_skylight_report
     ((${#apps[@]})) || return 0
-    for i in "${!apps[@]}"; do
-        apple_skylight_image_line "${apps[i]%@*}" "${app_logs[i]}" || status=1
+    for i in "${!started[@]}"; do
+        apple_skylight_image_line "${started[i]}" "${app_logs[i]}" || status=1
     done
     # The layout lines are about the first app, and only Calculator's layout is checked.
     if [[ ${apps[0]} == calculator@* ]]; then
@@ -341,8 +331,8 @@ finish() {
     fi
     restore_state_conf || rc=1
     ensure_kde || { echo "VT_RESTORE_FAILED active=$(active_tty)"; rc=1; }
-    # An ordinary login must not get the layout or the debug switches of this run.
-    for file in keyboard-layout os-log-debug relay-debug server-debug; do
+    # An ordinary login must not get the layout, the menu extras or the debug switches of this run.
+    for file in keyboard-layout menu-extras os-log-debug relay-debug server-debug; do
         session_file "$file" '' || log "could not remove $session/$file"
     done
     log "greeter pids now: $(greeter_pids | tr '\n' ' ')"
@@ -427,15 +417,16 @@ setsid bash -c '
     if [[ -f $saved ]]; then
         sudo -A install -o "$(cut -d: -f1 "$saved.owner")" -g "$(cut -d: -f2 "$saved.owner")" -m "$(cat "$saved.mode")" "$saved" "$conf"
     fi
-    "${as_user[@]}" rm -f "$session/keyboard-layout"
+    "${as_user[@]}" rm -f "$session/keyboard-layout" "$session/menu-extras"
     [[ -z $home || $(cat /sys/class/tty/tty0/active) == "tty$home" ]] || timeout 5 sudo -A chvt "$home"
 ' watchdog "$watchdog_file" "$$" "$((deadline + prepare_limit))" "$logs/state.conf.saved" "$state_conf" "$session" "$SUDO_ASKPASS" "$kde_vt" "${as_user[@]}" \
     </dev/null >/dev/null 2>&1 &
 log "watchdog started deadline=$((deadline + prepare_limit))s+30"
 
-# The launcher gets the keyboard layout as a file too. finish() and the watchdog remove it, so it is only written now that both are
-# there.
+# The launcher gets the keyboard layout and the menu extras as files too. finish() and the watchdog remove them, so they are only written
+# now that both are there.
 session_file keyboard-layout "${SUGARPLUM_HARNESS_KEYBOARD_LAYOUT:-}"
+session_file menu-extras "$menu_extras"
 
 # True if neither the runner's user nor the session's has a ~/sugarplum-work.
 no_harness_files() { [[ ! -e $HOME/sugarplum-work ]] && "${as_user[@]}" test ! -e "$session_home/sugarplum-work"; }
@@ -625,7 +616,7 @@ use_apps() {
         [[ -z $beside ]] || log_in_beside
         return
     fi
-    local step_timeout=190
+    local step_timeout=250
     if [[ $mode == controlcenter ]]; then step_timeout=380; fi
     timeout -k 3 "$step_timeout" bash "$stage/sugarplum-vm-desktop-test.sh" "$ws_logdir" "$mode"
 }
@@ -647,8 +638,24 @@ session_closed() {
     [[ $(loginctl show-session "$new_id" -p State --value 2>/dev/null) == closing ]]
 }
 logout_done() { ! ws_alive && ! launcher_alive && session_closed; }
+# The processes of ControlCenter or SystemUIServer in the session.
+menu_bar_app() { # NAME
+    local processes_as=("${as_user[@]}")
+    processes_running "*/System/Library/CoreServices/$1.app/Contents/MacOS/$1" "$session_user"
+}
+# The logs of the earlier starts of these two, if desktop.sh has started one again.
+earlier_starts() { "${as_user[@]}" find "$ws_logdir" -maxdepth 1 '(' -name 'ControlCenter-*' -o -name 'SystemUIServer-*' ')' -printf '%f\n' | sort; }
+# What is left of the user's Darling: every Mac program, which is an mldr, and the server, which another start of an app would boot again
+# after the logout.
+left_after_logout() {
+    { ps -u "$session_user" -o pid=,comm= || true; } | awk '$2 == "mldr" { print "mldr " $1 }'
+    # darlingserver PREFIX UID GID ...
+    { ps -C darlingserver -o pid=,args= || true; } | awk -v prefix="$prefix" '$3 == prefix { print "darlingserver " $1 }'
+}
 
 step_g() {
+    local left earlier
+    earlier=$(earlier_starts) || return 1
     ctrl_alt_backspace || return 1
     wait_for 'windowserver and launcher exit' 30 logout_done || return 1
     if session_exists "$new_id"; then
@@ -660,7 +667,10 @@ step_g() {
     "${as_user[@]}" test ! -e "$sock" -a ! -e "$session/windowserver.pid" || return 1
     session_has session.log 'cleanup: darling shutdown status=0' || return 1
     wait_for 'greeter or KDE after logout' 30 greeter_after_logout || return 1
-    sleep 3
+    sleep 3 # longer than the pause before desktop.sh starts an app again
+    left=$(left_after_logout) || return 1
+    if [[ -n $left ]]; then log "left after the logout: $(xargs <<< "$left")"; return 1; fi
+    [[ $(earlier_starts) == "$earlier" ]] || { log 'ControlCenter or SystemUIServer was started again during the logout'; return 1; }
     log "after logout: active VT=$(active_tty) greeter pids: $(greeter_pids | tr '\n' ' ')"
     dump_sessions | tee "$logs/sessions-after-logout.txt"
     xorg_list | tee "$logs/xorg-after-logout.txt"

@@ -52,7 +52,7 @@ start_desktop_client() {
             diagnostics+=("TZ=${zone#/usr/share/zoneinfo/}")
         fi
     fi
-    mkdir "$logs/$name"
+    mkdir "$logs/$name" || return 1
     trace_setup "$logs/$name/trace" || return 1
     darling shell /usr/bin/env "${diagnostics[@]}" "${os_log_env[@]}" \
         DYLD_SHARED_REGION=private "DYLD_SHARED_CACHE_DIR=/Volumes/SystemRoot$SUGARPLUM_RUNTIME_APPLE/dyld" \

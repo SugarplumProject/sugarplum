@@ -19,7 +19,6 @@ vm_require debian
 # shellcheck source=vm-current.sh
 . "$here/vm-current.sh"
 trap vm_unlock EXIT
-menu_files=()
 session_user=${SUGARPLUM_HARNESS_SESSION_USER:-}
 case ${1:-paired} in
     desktop-session|controlcenter)
@@ -46,10 +45,7 @@ case ${1:-paired} in
             browse+="SUGARPLUM_HARNESS_FINDER_BROWSE_ARROW=$(printf %q "$SUGARPLUM_HARNESS_FINDER_BROWSE_ARROW") "
         fi
         command="${browse}SUGARPLUM_HARNESS_FINDER_INPUT=1 SUGARPLUM_HARNESS_CHECK_FREADLINK=1 $finder" ;;
-    controlcenter)
-        core=$root/media/20G1443/extras/System/Library/CoreServices
-        menu_files=("$core/SystemUIServer.app" "$core/ControlCenter.app" "$core/Menu Extras/Eject.menu" "$core/Menu Extras/TimeMachine.menu")
-        command="$session controlcenter" ;;
+    controlcenter) command="$session controlcenter" ;;
     desktop-session) command="$session desktop && $session desktop" ;;
     sddm-session) command="$session login" ;;
     memory-entry) command="bash $stage/sugarplum-vm-memory-entry.sh" ;;
@@ -66,7 +62,6 @@ esac
 # It has no character that a shell acts on.
 version_name=$(vm_version_name) || exit 1
 vm_make_current "just vm-test ${1:-paired}"
-if ((${#menu_files[@]})); then "$here/vm-scp.sh" -r "${menu_files[@]}" vm:sugarplum-work/stage/ || exit 1; fi
 command="export SUGARPLUM_HARNESS_MANIFEST=$VM_MANIFEST; bash $stage/sugarplum-vm-install.sh --name $version_name --temporary || exit 1; $command"
 # Forward the harness variables (SUGARPLUM_HARNESS_BACKEND=drm just vm-test calculator) to the whole remote command line.
 # shellcheck source=vm-forward.sh

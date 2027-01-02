@@ -90,7 +90,7 @@ An image has everything that is the same for all users: Darling, Big Sur's files
 
 1. The launcher makes a log folder and takes two locks: the one of `install.sh`, which all sessions share, and `session/lock` in the user's state folder. A user can have one session at a time.
 2. [`prepare.sh`](prepare.sh) gets the prefix ready. At the first login it makes the prefix, and the session draws nothing until that is done. At later logins it only moves away what hides a file of the image, and writes some small files for the daemons.
-3. The compositor starts, then the Mach relay, the render server, Finder and Dock ([`desktop.sh`](desktop.sh)). The compositor takes only the render server of this prefix. If the relay or the render server does not start, the session ends.
+3. The compositor starts, then the Mach relay, the render server, Dock, Finder, ControlCenter and SystemUIServer ([`desktop.sh`](desktop.sh)). The compositor takes only the render server of this prefix. If the relay or the render server does not start, the session ends. ControlCenter and SystemUIServer are started again when they end, and given up after three restarts in a row; the session goes on without them. SystemUIServer loads the menu extras that the file `session/menu-extras` in the state folder names, one on each line, such as `Eject`. Only test runs write that file.
 4. The render server draws the windows of all apps. If it stops, the compositor ends the session with the status 4, because the apps cannot connect to another one.
 5. When the compositor exits, the launcher shuts Darling down and removes the relay and the render server from the prefix.
 
@@ -126,7 +126,7 @@ Each login has a folder of its own, `~/.local/state/sugarplum/logs/session-<stam
 | `wayland.log`, `windowserver.log` | The compositor. To have it log each message and event, create `~/.local/state/sugarplum/session/server-debug` before you log in. This makes the apps slower. |
 | `mach-relay.log`, `relay-launchd.log` | The Mach relay. To have it log each message, create `~/.local/state/sugarplum/session/relay-debug` before you log in. This makes the apps slower. |
 | `render-server.log`, `render-server-launchd.log` | The render server. The second has QuartzCore's own messages. |
-| `Finder/`, `Dock/`, `calculator/` | One folder for each app. |
+| `Finder/`, `Dock/`, `ControlCenter/`, `SystemUIServer/`, `calculator/` | One folder for each app. If ControlCenter or SystemUIServer was started again, `ControlCenter-1/` has the logs of its first start, `ControlCenter-2/` those of the second, and the folder without a number those of the last. |
 
 Nothing in `runtime/` deletes old log folders.
 
