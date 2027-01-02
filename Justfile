@@ -21,8 +21,15 @@ check-quick: check-here
     scripts/in-submodule.sh skylight-protocol just check
     scripts/in-submodule.sh macos-internals just check
 
-# This repository's own checks: `check-commit` and the harness tools' offline tests, the slow ones first
-check-here: check-commit (_checked-out "rust" "skylight-protocol")
+# This repository's own checks: `check-commit`, and the offline tests of the harness, the scripts and install.sh
+check-here: check-harness check-install
+
+# The offline tests of install.sh. CI runs them on Linux, where they take a third of the time
+check-install:
+    bash harness/tests/test-install.sh
+
+# `check-here` without the tests of install.sh, the slow ones first
+check-harness: check-commit (_checked-out "rust" "skylight-protocol")
     scripts/run-parallel.sh \
         'bash harness/tests/test-vm-current.sh' \
         'bash harness/tests/test-sddm-session.sh' \
@@ -30,7 +37,6 @@ check-here: check-commit (_checked-out "rust" "skylight-protocol")
         'bash harness/tests/test-vm-lock.sh' \
         'bash harness/tests/test-prefix.sh' \
         'bash harness/tests/test-prepare.sh' \
-        'bash harness/tests/test-install.sh' \
         'bash harness/tests/test-vm-install.sh' \
         'bash harness/tests/test-image-builder.sh' \
         'bash harness/tests/test-relay-harness.sh' \

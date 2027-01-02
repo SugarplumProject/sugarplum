@@ -3,7 +3,7 @@
 # made-up files (image-inputs.sh) and a fake darling:
 #  1. sugarplum-vm-install.sh installs what is staged, and shuts down only the Darlings that runners left in the harness's prefixes. Its
 #     `update` and `package` have `sugarplum update` do it, and install.sh first where Apple's files or the key are missing or
-#     not the staged ones;
+#     not the staged ones. A temporary version is in use until sugarplum-vm-back.sh;
 #  2. sugarplum-vm-runtime.sh gives a runner what is installed, and a prefix that is ready;
 #  3. sugarplum-vm-image-update.sh passes, notices a change in the image that was in use, and always leaves the first image in use.
 # Needs Bash 5, zstd and GNU tar.
@@ -72,12 +72,12 @@ cat > "$tmp/bin/sugarplum" <<SH
 #!$BASH
 echo "\$*" >> "\$FAKE/sugarplum"
 case "\$1 \${2:-}" in
-    'update --from') source=\$3 how=--development ;;
-    'update ') source=$root/usr/lib/sugarplum/payload how= ;;
+    'update --from') source=\$3; shift 3; set -- --development "\$@" ;;
+    'update ') source=$root/usr/lib/sugarplum/payload; shift ;;
     *) exit 2 ;;
 esac
 if [[ ! -s \$source/runtime/install.sh || ! -s $root/etc/sugarplum/dsmos-key ]]; then echo 'Run sugarplum setup' >&2; exit 1; fi
-exec bash "\$source/runtime/install.sh" install --payload "\$source" \$how --root "$root"
+exec bash "\$source/runtime/install.sh" install --payload "\$source" "\$@" --root "$root"
 SH
 # The Darlings that run are the folders of numbers in $FAKE/running.
 printf '#!/bin/sh\n[ "$1" = -x ] && [ "$2" = darlingserver ] && ls "$FAKE/running" 2>/dev/null\n' > "$tmp/bin/pgrep"
@@ -218,13 +218,54 @@ as_user update "$stage/payload"
 mv "$root/etc/sugarplum/dsmos-key" "$tmp/installed-key"
 as_user package "$deb"
 ((status == 0)) && said "install.sh installs everything first" && [[ $ran == update && $(origin) == package && -s $root/etc/sugarplum/dsmos-key ]] || fail "a package without an installed key: status $status, $ran"
-for arguments in update 'update payload' package "package $deb more" 'one two'; do
+for arguments in update 'update payload' package "package $deb more" 'one two' --name '--name a b c' "--temporary update $stage/payload" \
+    "--name a package $deb" '--temporary uninstall' '--other'; do
     # shellcheck disable=SC2086 # several
     as_user $arguments
     ((status == 2)) && said Usage && [[ ! -s $FAKE/sudo ]] || fail "the arguments '$arguments': status $status"
 done
 run bash "$stage/sugarplum-vm-install.sh"
 ((status == 0)) || fail "the installation after a package: status $status"
+
+# A temporary version, with a name, and back from it.
+in_use() { basename "$(readlink -f "$opt/payload")"; }
+go_back() { : > "$FAKE/sudo"; : > "$FAKE/calls"; run bash "$stage/sugarplum-vm-back.sh"; }
+as_user --name main update "$stage/payload"
+main=$(in_use)
+((status == 0)) && [[ $(< "$opt/payload/name") == main && $ran == "update --from $stage/payload --name main" && ! -e $opt/chosen ]] || fail "an update with a name: status $status, $ran"
+go_back
+((status == 0)) && [[ ! -s $FAKE/sudo && $(in_use) == "$main" ]] || fail "back without a temporary version: status $status, $(< "$FAKE/sudo")"
+echo 'another build' >> "$library"
+run bash "$stage/sugarplum-vm-install.sh" --name feature/x --temporary
+other=$(in_use) image=$(readlink -f "$opt/current")
+((status == 0)) && [[ $other != "$main" && $image != "$first" && $(< "$opt/payload/name") == feature/x && $(< "$opt/payload/development") == "$stage/payload" && $(readlink "$opt/chosen") == "versions/$main" ]] ||
+    fail "a temporary version: status $status"
+runs 14 "/opt/sugarplum/images/${image##*/}/bin/darlingserver" "$work/prefix-finder"
+go_back
+((status == 0)) && said "a run left the Darling of $work/prefix-finder (pid 14)" && [[ $(< "$FAKE/calls") == "shutdown $work/prefix-finder" ]] &&
+    [[ $(in_use) == "$main" && $(readlink -f "$opt/current") == "$first" && ! -L $opt/chosen && -d $opt/versions/$other ]] || fail "back: status $status"
+# Another's Darling stays, and so does the version.
+run bash "$stage/sugarplum-vm-install.sh" --name feature/x --temporary
+((status == 0)) && [[ $(in_use) == "$other" ]] || fail "the temporary version again: status $status"
+runs 15 "/opt/sugarplum/images/${image##*/}/bin/darlingserver" "$HOME/.local/share/sugarplum/prefix"
+go_back
+((status != 0)) && said 'Darling is running (pid 15)' && [[ ! -s $FAKE/calls && -e $FAKE/running/15 && $(in_use) == "$other" && -L $opt/chosen ]] || fail "back during a session: status $status"
+ends 15
+go_back
+((status == 0)) && [[ $(in_use) == "$main" && ! -L $opt/chosen ]] || fail "back after a session: status $status"
+# An older tree has installed since: its script made a folder of the link, and does not know `back`.
+mkdir "$tmp/versions-link"
+mv "$opt/payload" "$tmp/versions-link/"
+cp -R "$stage/payload" "$opt/payload"
+ln -s "versions/$main" "$opt/chosen"
+go_back
+((status == 0)) && [[ ! -s $FAKE/sudo && -L $opt/chosen ]] || fail "back after an older install.sh: status $status"
+mv "$opt/payload" "$tmp/versions-link/folder"
+mv "$tmp/versions-link/payload" "$opt/payload"
+mv "$opt/chosen" "$tmp/versions-link/"
+cp "$tmp/library" "$library"
+run bash "$stage/sugarplum-vm-install.sh" --name main
+((status == 0)) && [[ $(in_use) == "$main" ]] || fail "the installation after the temporary ones: status $status"
 
 # --- 2. what a runner gets ------------------------------------------------------------------------------------------
 runner() { # COMMANDS
@@ -247,6 +288,8 @@ update() {
     run bash "$stage/sugarplum-vm-image-update.sh"
     [[ $(readlink -f "$opt/current") == "$first" && $(< "$opt/payload/image-id") == "${first##*/}" ]] || fail "another image than the first is in use: status $status"
     [[ ! -e $work/prefix-image-update && ! -e $work/prefix-image-update.set-aside && -z $(find "$work/logs" -name payload) ]] || fail 'the scratch prefix or payload is left'
+    [[ $(in_use) == "$main" && $(< "$opt/payload/name") == main && ! -L $opt/chosen ]] || fail "another version than the first is in use: $(in_use)"
+    if grep -lqx image-update "$opt"/versions/*/name; then fail 'the version image-update is left'; fi
 }
 update
 ((status == 0)) && said 'IMAGE_UPDATE PASS' && ! said 'FAIL ' && [[ $(grep -c '^PASS ' "$tmp/out") == 11 ]] || fail "an update: status $status"

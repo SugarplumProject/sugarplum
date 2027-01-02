@@ -157,8 +157,9 @@ echo inactive > /tmp/service
 
 step 'upgrade'
 # As after a setup. The parts that a removal looks at are the real ones.
-mkdir -p /opt/sugarplum/apple/20G1443 /opt/sugarplum/images /etc/sugarplum /etc/sddm.conf.d /usr/local/share/wayland-sessions
-cp -a /usr/lib/sugarplum/payload /opt/sugarplum/payload
+mkdir -p /opt/sugarplum/apple/20G1443 /opt/sugarplum/images /opt/sugarplum/versions /etc/sugarplum /etc/sddm.conf.d /usr/local/share/wayland-sessions
+cp -a /usr/lib/sugarplum/payload /opt/sugarplum/versions/0123456789ab
+ln -s versions/0123456789ab /opt/sugarplum/payload
 touch /opt/sugarplum/lock /etc/sugarplum/dsmos-key /etc/sddm.conf.d/sugarplum.conf /usr/local/share/wayland-sessions/sugarplum.desktop
 cp /usr/lib/sugarplum/payload/runtime/session/sugarplum-session.sh /usr/local/bin/sugarplum-session
 useradd -m carol

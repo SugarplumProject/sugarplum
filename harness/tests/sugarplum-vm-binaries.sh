@@ -33,7 +33,9 @@ aqua_check_binaries() {
 
 aqua_binaries_report() {
     local pid=$1 prefix=$2 listed exe hash manifest=$stage/manifest.sha256 want=${SUGARPLUM_HARNESS_MANIFEST:-} stale=0
-    local compositor=$aqua_binaries_root/payload/bin/sugarplum-windowserver
+    local compositor
+    # `payload` is a link, and a process has the real path.
+    compositor=$(readlink -f "$aqua_binaries_root/payload")/bin/sugarplum-windowserver
     if [[ -s $manifest ]]; then
         cp "$manifest" "$logs/manifest.sha256"
     elif [[ -n $want ]]; then
@@ -64,7 +66,7 @@ aqua_binaries_report() {
     fi
 
     aqua_binaries_installed "$manifest" sugarplum-work/stage/payload "$aqua_binaries_root/payload" || stale=1
-    aqua_binaries_installed "$manifest" sugarplum-work/media/daemons "$aqua_binaries_root/apple/20G1443/daemons" || stale=1
+    aqua_binaries_installed "$manifest" sugarplum-work/media/daemons "$aqua_binaries_root/apple/20G1443/daemons" shared || stale=1
     aqua_binaries_image "$manifest" || stale=1
     if [[ -n $prefix ]]; then aqua_binaries_prefix "$prefix" || stale=1; fi
 
@@ -82,13 +84,25 @@ aqua_binaries_report() {
 }
 
 # Fails unless FOLDER has exactly the files that the manifest lists in LISTED, with the same content. Prints one line, and one
-# more for each file that is different, missing (`<`) or not listed (`>`). image-id and development are install.sh's own.
-aqua_binaries_installed() { # MANIFEST LISTED FOLDER
-    local want have
+# more for each file that is different, missing (`<`) or not listed (`>`). image-id, development and name are
+# install.sh's own. With `shared`, files that are not listed are only named: Apple's folder is the same for all installed versions, and the
+# tree of another one can need more of Apple's files. A run uses none of them, as the image was made from the listed ones
+# (aqua_binaries_image).
+aqua_binaries_installed() { # MANIFEST LISTED FOLDER [shared]
+    local want have others=''
     want=$(sed -nE "s#^([0-9a-f]{64}  )$2/#\\1./#p" "$1" | LC_ALL=C sort -k 2)
-    have=$(cd "$3" 2>/dev/null && find . ! -type d ! -path ./image-id ! -path ./development -exec sha256sum {} + | LC_ALL=C sort -k 2)
+    have=$(cd "$3" 2>/dev/null && find . ! -type d ! -path ./image-id ! -path ./development ! -path ./name -exec sha256sum {} + | LC_ALL=C sort -k 2)
+    if [[ ${4:-} == shared ]]; then
+        others=$(awk 'NR == FNR { listed[substr($0, 67)]; next } !(substr($0, 67) in listed)' <(cat <<< "$want") <(cat <<< "$have"))
+        if [[ -n $others ]]; then have=$(grep -vxF -- "$others" <<< "$have"); fi
+    fi
     if [[ -n $want && $want == "$have" ]]; then
-        echo "BINARY OK $3 has the $(wc -l <<< "$want" | tr -d ' ') staged files and no other"
+        if [[ -n $others ]]; then
+            echo "BINARY OK $3 has the $(wc -l <<< "$want" | tr -d ' ') staged files. Of another tree are:"
+            sed -E 's/^[0-9a-f]{64} +/  /' <<< "$others"
+        else
+            echo "BINARY OK $3 has the $(wc -l <<< "$want" | tr -d ' ') staged files and no other"
+        fi
         return 0
     fi
     echo "BINARY STALE $3 is not what is staged (sugarplum-vm-install.sh):"

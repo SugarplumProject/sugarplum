@@ -3,42 +3,23 @@
 # /opt/sugarplum/current belong together. `just vm-test` runs it before each mode, and `just deploy` and `just vm-bootstrap --prefixes`
 # too, always with the VM's lock. If everything is installed already, that takes some seconds. It does not restart SDDM, and changes no
 # prefix.
-#   sugarplum-vm-install.sh [PAYLOAD]       with runtime/install.sh and Apple's staged files. PAYLOAD is another one than stage/payload
-#                                           (sugarplum-vm-image-update.sh)
-#   sugarplum-vm-install.sh update FOLDER   with `sugarplum update --from FOLDER`, as a user does it. It needs our Debian package
+#   sugarplum-vm-install.sh [--name NAME] [--temporary] [PAYLOAD]
+#                                           with runtime/install.sh and Apple's staged files. PAYLOAD is another one than stage/payload
+#                                           (sugarplum-vm-image-update.sh). NAME is what the version is called, and with --temporary the
+#                                           VM goes back to the version of now when it is free again (sugarplum-vm-back.sh)
+#   sugarplum-vm-install.sh [--name NAME] update FOLDER
+#                                           with `sugarplum update --from FOLDER`, as a user does it. It needs our Debian package
 #   sugarplum-vm-install.sh package DEB     installs that package, and then its files with `sugarplum update`
-#   sugarplum-vm-install.sh uninstall       removes it again. The users' prefixes and the package stay
+#   sugarplum-vm-install.sh uninstall       removes all versions. The users' prefixes and the package stay
 # `sugarplum update` leaves Apple's files and the key as they are. Where there are none yet, or others than the staged ones, these two run
 # install.sh for them first.
-# install.sh refuses while somebody has a session, and to switch to another image while a Darling of one runs. A runner that was killed can leave its Darling, so
-# those of the harness's own prefixes are shut down first. No other is touched: neither that of a session, nor one of /usr/local,
-# which runners of older working trees use.
+# install.sh refuses while somebody has a session, and to switch to another image while a Darling of one runs. A runner that was killed can
+# leave its Darling, so those of the harness's own prefixes are shut down first (sugarplum-vm-back.sh).
 set -Eeuo pipefail
 umask 022
-work=${SUGARPLUM_HARNESS_WORK:-$HOME/sugarplum-work}
-stage=$work/stage
-export SUDO_ASKPASS=$stage/vm-askpass.sh
-proc=${proc:-/proc} # tests override it
+# shellcheck source=harness/tests/sugarplum-vm-back.sh
+source "$(dirname "$0")/sugarplum-vm-back.sh"
 
-# Sets darling_exe and darling_prefix if PID is the server of a Darling of an image that has a prefix of the harness.
-own_darling() { # PID
-    local words
-    darling_exe=$(sudo -A readlink "$proc/$1/exe") || return 1
-    mapfile -d '' -t words 2>/dev/null < "$proc/$1/cmdline" || return 1
-    darling_prefix=${words[1]:-}
-    [[ $darling_exe == /opt/sugarplum/images/*/bin/darlingserver* && $darling_prefix == "$work"/prefix-* &&
-        ${darling_prefix#"$work"/} =~ ^prefix-[A-Za-z0-9.-]+$ ]]
-}
-stop_own_darlings() {
-    local pid i
-    for pid in $(pgrep -x darlingserver || true); do
-        own_darling "$pid" || continue
-        echo "install: a run left the Darling of $darling_prefix (pid $pid): shutting it down"
-        # That of the same image.
-        DPREFIX=$darling_prefix timeout -k 2 10 "${darling_exe%/*}/darling" shutdown < /dev/null || true
-        for ((i = 0; i < 50; i++)); do [[ -e $proc/$pid ]] || break; sleep .2; done
-    done
-}
 # Where install.sh looks for Apple's files. The trees are where harness/vm/vm-bootstrap.sh staged them.
 link_apple_files() {
     local tree
@@ -90,10 +71,20 @@ install_first() { # PAYLOAD [OPTION...]
     fi
     install_all "$@"
 }
-usage() { echo "Usage: ${0##*/} [PAYLOAD | update FOLDER | package DEB | uninstall]" >&2; exit 2; }
+usage() { echo "Usage: ${0##*/} [--name NAME] [--temporary] [PAYLOAD] | [--name NAME] update FOLDER | package DEB | uninstall" >&2; exit 2; }
 
+named=() temporary=()
+while [[ ${1:-} == --* ]]; do
+    case $1 in
+        --name) [[ $# -ge 2 && -n $2 ]] || usage; named=(--name "$2"); shift 2 ;;
+        --temporary) temporary=(--temporary); shift ;;
+        *) usage ;;
+    esac
+done
 case ${1:-} in
-    update | package) [[ $# == 2 && $2 == /* ]] || usage ;;
+    update) [[ $# == 2 && $2 == /* && -z ${temporary[*]} ]] || usage ;;
+    package) [[ $# == 2 && $2 == /* && -z ${named[*]}${temporary[*]} ]] || usage ;;
+    uninstall) [[ $# == 1 && -z ${named[*]}${temporary[*]} ]] || usage ;;
     *) (($# < 2)) || usage ;;
 esac
 stop_own_darlings
@@ -101,12 +92,12 @@ stop_own_darlings
 case ${1:-} in
     uninstall) sudo -A bash "$stage/payload/runtime/install.sh" uninstall ;;
     update)
-        install_first "$2" --development
-        sudo -A sugarplum update --from "$2" ;;
+        install_first "$2" --development "${named[@]}"
+        sudo -A sugarplum update --from "$2" "${named[@]}" ;;
     package)
         # Of the same commit there can be several packages with the same version, and one of an older tree is wanted too.
         sudo -A env DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends --reinstall --allow-downgrades "$2"
         install_first /usr/lib/sugarplum/payload
         sudo -A sugarplum update ;;
-    *) install_all "${1:-$stage/payload}" --development ;;
+    *) install_all "${1:-$stage/payload}" --development "${named[@]}" "${temporary[@]}" ;;
 esac

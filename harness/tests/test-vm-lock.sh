@@ -18,7 +18,7 @@ if (($# == 0)); then
     trap 'kill $(jobs -p) 2>/dev/null || true' EXIT
     trap 'exit 1' HUP INT TERM
     pids=()
-    for scenario in second_run killed connection_cut hand_and_down names_and_restart; do
+    for scenario in second_run killed connection_cut goes_back hand_and_down names_and_restart; do
         while (($(jobs -rp | wc -l) >= 4)); do sleep .1; done
         "$BASH" "$here/${0##*/}" "$scenario" &
         pids+=($!)
@@ -81,6 +81,8 @@ vm_file_table() {
     echo "version|sugarplum-work/stage/version|644"
 }
 SH
+# The link to the chosen version, and a shorter time limit for going back to it.
+sed -i.bak "s|/opt/sugarplum/chosen |$T/opt/chosen |; s/timeout -k 5 75 /timeout -k 1 3 /" "$a/harness/vm/vm-lock-holder.sh"
 printf '#!/bin/sh\necho 0\n' > "$a/harness/vm/host-thermal.sh"
 printf '#!/bin/sh\necho Darwin\n' > "$T/bin/uname" # the branch of vm-test.sh with the thermal sampler
 # Shorter pauses of the sampler.
@@ -128,6 +130,20 @@ cat > "$a/harness/tests/sugarplum-vm-install.sh" <<'SH'
 #!/usr/bin/env bash
 if [[ -z ${SUGARPLUM_HARNESS_MANIFEST:-} ]]; then exec bash "${0%/*}/sugarplum-vm-native-events.sh"; fi
 if flock -n 7 7>>"$HOME/.sugarplum-vm.lock"; then echo 'installed without the lock' >> "$T/events"; exit 1; fi
+if [[ -e $T/temporary && " $* " == *' --temporary '* ]]; then ln -sfn versions/before "$T/opt/chosen"; echo "installed $*" >> "$T/events"; fi
+SH
+mkdir "$T/opt"
+# $T/back: `fails` and `hangs`.
+cat > "$a/harness/tests/sugarplum-vm-back.sh" <<'SH'
+#!/usr/bin/env bash
+if flock -n 7 7>>"$HOME/.sugarplum-vm.lock"; then state='after the lock was free'; else state='under the lock'; fi
+if [[ -e /dev/fd/8 ]]; then state='with a lock of its own'; fi
+echo "back $state" >> "$T/events"
+case $(cat "$T/back" 2>/dev/null) in
+    fails) echo 'install.sh: Darling is running'; exit 1 ;;
+    hangs) echo "app $$" >> "$T/events"; sleep 100 ;;
+esac
+rm "$T/opt/chosen"
 SH
 cat > "$a/harness/vm/vm-ssh.sh" <<'SH'
 #!/usr/bin/env python3
@@ -371,6 +387,69 @@ connection_cut() {
     reset silent
     run "$b/harness/vm/vm-run.sh" 'bash -c "echo app \$\$ >> \"\$T/events\"; while :; do sleep .1; done" < /dev/null > /dev/null 2>&1 & sleep .5'
     ((status == 0)) && happened '^app' && app_gone || fail 'what a command left behind still runs'
+}
+
+# A test has installed a temporary version: the VM goes back to the one before, whatever the end of the run.
+goes_back() {
+    chosen=$T/opt/chosen
+    last_events() { tail -n "$1" "$T/events" | sed -E 's/^cleaned [0-9]+/cleaned/'; }
+    touch "$T/temporary"
+    begin talking
+    happened '^installed --name first --temporary$' && [[ -L $chosen ]] && ! happened '^back' || fail "the installation before a test: $(cat "$T/events")"
+    touch "$T/finish"
+    finished first
+    ((status == 0)) && said first RAN && said first 'Going back to the version' && ! said first ERROR && [[ ! -L $chosen && $(last_events 2) == $'cleaned under the lock\nback under the lock' ]] && free ||
+        fail "after a run: status $status"
+    # Nothing to do after a command that installs nothing.
+    : > "$T/events"
+    run "$b/harness/vm/vm-run.sh" true
+    ((status == 0)) && ! happened '^back' && ! said out 'Going back' || fail 'after a run without a temporary version'
+
+    begin talking
+    kill -TERM "$first"
+    finished first
+    ((status != 0)) && [[ ! -L $chosen && $(last_events 2) == $'cleaned under the lock\nback under the lock' ]] && free || fail "after a run that is stopped: status $status"
+    for how in killed cut; do
+        begin silent
+        if [[ $how == killed ]]; then
+            kill -KILL "$first"
+        else
+            # shellcheck disable=SC2046 # a list of pids
+            kill -KILL $(connections)
+        fi
+        wait "$first" 2>/dev/null || true
+        run env SUGARPLUM_HARNESS_VM_LOCK_WAIT=60 "$b/harness/vm/vm-run.sh" 'echo next >> "$T/events"'
+        ((status == 0)) && [[ ! -L $chosen && $(last_events 3) == $'cleaned under the lock\nback under the lock\nnext' ]] || fail "after a run that is $how: status $status"
+    done
+    # The VM crashes. The next one that has the lock does it, before anything else.
+    begin silent
+    vm_dies
+    finished first
+    [[ -L $chosen ]] && ! happened '^back' || fail 'a crash left nothing to test with'
+    run "$b/harness/vm/vm-run.sh" 'echo next >> "$T/events"'
+    ((status == 0)) && said out 'Going back to the version' && [[ ! -L $chosen && $(last_events 2) == $'back under the lock\nnext' ]] || fail "after a crash of the VM: status $status"
+
+    # It does not work, or never ends. That is said, and keeps neither the result nor the lock.
+    for how in fails hangs; do
+        begin talking
+        echo "$how" > "$T/back"
+        touch "$T/finish"
+        finished first
+        ((status == 0)) && said first 'ERROR: the way back from the temporary version' && [[ -L $chosen ]] && app_gone || fail "going back $how: status $status"
+        until_true 5 'the lock is free' free
+        [[ $how == hangs ]] || said first 'install.sh: Darling is running' || fail 'it does not say why'
+        # The next run tries it, and goes on.
+        run "$b/harness/vm/vm-run.sh" 'echo next >> "$T/events"'
+        ((status == 0)) && said out 'ERROR: the way back from the temporary version' && happened '^next' || fail "a run while going back $how: status $status"
+        rm "$T/back"
+        run "$b/harness/vm/vm-run.sh" true
+        ((status == 0)) && ! said out ERROR && [[ ! -L $chosen ]] || fail "going back after it $how: status $status"
+    done
+    # What is staged is of an older tree.
+    rm "$vm/sugarplum-work/stage/sugarplum-vm-back.sh"
+    ln -s versions/before "$chosen"
+    run "$b/harness/vm/vm-run.sh" true
+    ((status == 0)) && ! said out 'Going back' && [[ -L $chosen ]] || fail "a stage without the script: status $status"
 }
 
 # A runner started by hand, and vm-down.

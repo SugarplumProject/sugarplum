@@ -2,15 +2,16 @@
 # `just vm-test image-update`: that an update changes no file of the system image that was in use, and none of a user's (#216). It
 #   1. writes down hash, mode, time and inode of every file of the active image;
 #   2. makes the prefix prefix-image-update, with files as a user has them, and an old copy of one of our libraries that hides the image's;
-#   3. installs a payload in which one library is different, which makes another image and switches to it;
+#   3. installs a payload in which one library is different, as the temporary version `image-update`. That makes another image and
+#      switches to it;
 #   4. compares the first image with what was written down, and has image.py look at it too;
 #   5. gets the prefix ready for the new image, which has to move the old library out of the way, and compares the user's files, also as
 #      a program in Darling sees them;
-#   6. installs what was there before.
+#   6. installs what was there before, and removes the version `image-update` with its image.
 # It works on the real /opt/sugarplum, since Darling finds its files only through /opt/sugarplum/current, and another root would need
 # its own copies of the cache and of the image. So also a run that fails or is stopped does step 6 (a run that is killed cannot, but the
-# next `just vm-test` does), and nobody can log in meanwhile. The other image stays as /opt/sugarplum/previous, which takes little, until
-# the next update. No app is started. Prints a PASS or FAIL line for each check and `IMAGE_UPDATE PASS|FAIL`.
+# VM goes back when it is free again, and the other version stays until the next of these runs), and nobody can log in meanwhile.
+# No app is started. Prints a PASS or FAIL line for each check and `IMAGE_UPDATE PASS|FAIL`.
 # The lists are in ~/sugarplum-work/logs/image-update-<stamp>.XXXXXX/.
 set -Eeuo pipefail
 umask 022
@@ -67,6 +68,9 @@ same() { # LIST LIST
 }
 
 first=$(active)
+# The name that `just vm-test` has installed it with.
+named=()
+if [[ -s $payload/name ]]; then named=(--name "$(< "$payload/name")"); fi
 second=
 scratch=$logs/payload
 remove_prefix() {
@@ -76,7 +80,7 @@ remove_prefix() {
     rm -rf -- "${prefix:?}.set-aside"
 }
 restore() {
-    bash "$stage/sugarplum-vm-install.sh" && [[ $(active) == "$first" ]]
+    bash "$stage/sugarplum-vm-install.sh" "${named[@]}" --temporary && [[ $(active) == "$first" ]]
 }
 cleanup() {
     local rc=$?
@@ -87,6 +91,8 @@ cleanup() {
         restore || { echo "FAIL the VM is left with $(active), and not with $first. Run just deploy"; rc=1; }
     fi
     remove_prefix || true
+    # 10: there is none, as when its installation failed.
+    sudo -A bash "$payload/runtime/install.sh" remove image-update || (($? == 10)) || { echo 'FAIL the version image-update is still installed'; rc=1; }
     rm -rf -- "$scratch"
     ((!failed)) || rc=1
     harness_image
@@ -123,11 +129,11 @@ echo '== 3. an update in which one library is different'
 cp -a "$stage/payload" "$scratch"
 printf 'another build' >> "$scratch/overlays/$library"
 began=$SECONDS
-bash "$stage/sugarplum-vm-install.sh" "$scratch"
+bash "$stage/sugarplum-vm-install.sh" --name image-update --temporary "$scratch"
 second=$(active)
 echo "installed $second after $((SECONDS - began)) s"
 check 'the update makes another image and switches to it' test "$second" != "$first"
-check "the image before is still there, as /opt/sugarplum/previous" test "$(readlink -f /opt/sugarplum/previous)" = "$first"
+check 'the image before is still there' test -d "$first"
 
 echo '== 4. the image that was in use'
 image_listing "$first" > "$logs/image-after.txt"

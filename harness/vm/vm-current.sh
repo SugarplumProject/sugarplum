@@ -9,7 +9,8 @@
 #    and those of the harness. Their sha256 hashes form the manifest (stage/manifest.sha256 on the VM). The VM checks its own files
 #    against it, and only those that differ are copied, under a temporary name and then renamed.
 # 3. Install. Before the runner, sugarplum-vm-install.sh installs what is staged in /opt/sugarplum on the VM, with the system image
-#    that it makes from it. The runner uses only that. `just deploy` has `sugarplum update` install it.
+#    that it makes from it, as a temporary version with the name of the branch (vm_version_name). The runner uses only that. When the run
+#    is over, the VM goes back to the version that it had (vm-lock-holder.sh). `just deploy` has `sugarplum update` install it to stay.
 # 4. Proof. vm-test.sh passes the manifest's hash to the runner, and aqua_check_binaries
 #    (harness/tests/sugarplum-vm-binaries.sh) fails the run unless the staged and the installed files, the image and the running
 #    compositor match it.
@@ -68,6 +69,18 @@ vm_file_table() {
 # trees still stage and read files of their own.
 vm_superseded_files=(sugarplum-session.sh sddm/sugarplum.desktop sddm/sugarplum-sddm.conf
     sugarplum-vm-{apps,desktop,dock-setup,icons,os-log,prefix}.sh sugarplum-vm-keyboard-layout.py)
+
+# What the installed version of this working tree is called on the VM: its branch, or its commit if no branch is checked out. install.sh says
+# which names there can be.
+vm_version_name() {
+    local name
+    name=$(git branch --show-current)
+    if [[ -z $name ]]; then name=commit-$(git rev-parse --short HEAD) || die 'could not say which commit this is'; fi
+    name=$(printf %s "$name" | LC_ALL=C tr -c 'A-Za-z0-9._/+-' -)
+    # 12 such digits would be an ID.
+    if [[ ! $name =~ ^[A-Za-z0-9] || $name =~ ^[0-9a-f]{12}$ ]]; then name=branch-$name; fi
+    printf %.100s "$name"
+}
 
 # The same on stderr, where it stands out.
 vm_say_not_current() {

@@ -2,10 +2,12 @@
 # Deploys the current working tree to the VM's sugarplum SDDM session, for every user of the VM, the way a user gets an update. Takes the
 # VM's lock (vm-lock.sh), and refuses while anybody has a session. Does not rebuild Darling.
 #   just deploy             makes the VM's files current (vm-current.sh: builds, then copies what differs to ~/sugarplum-work), and has
-#                           `sugarplum update --from ~/sugarplum-work/stage/payload` install them. That is the command of the package,
-#                           so this stops if the package on the VM has another one than this tree
-#   just deploy --package   builds the Debian package (scripts/build-package.sh), installs it with apt, and runs `sugarplum update`. A new
-#                           VM needs this once, and any VM after a change to what is in the package besides the payload
+#                           `sugarplum update --from ~/sugarplum-work/stage/payload --name BRANCH` install them. That is the command of the
+#                           package, so this stops if the package on the VM has another one than this tree. The versions of other branches
+#                           stay, and `sugarplum switch NAME` on the VM goes to one of them (`sugarplum versions` lists them)
+#   just deploy --package   builds the Debian package (scripts/build-package.sh), installs it with apt, and runs `sugarplum update`, so
+#                           the version has no name. A new VM needs this once, and any VM after a change to what is in the package
+#                           besides the payload
 # At the end it prints the hashes of the installed programs and runs `sugarplum doctor`, which has to find no problem.
 # shellcheck disable=SC2034,SC2154 # build_unneeded is for vm-current.sh, which sets root
 set -euo pipefail
@@ -60,9 +62,10 @@ sha256sum bin/*
 sugarplum doctor'
 
 if [[ -z $with_package ]]; then
+    version_name=$(vm_version_name) || exit 1
     vm_make_current 'just deploy' ready
     vm_run_locked "set -e
-bash ~/sugarplum-work/stage/sugarplum-vm-install.sh update ~/sugarplum-work/stage/payload
+bash ~/sugarplum-work/stage/sugarplum-vm-install.sh --name $version_name update ~/sugarplum-work/stage/payload
 $prove"
     exit
 fi
@@ -76,8 +79,8 @@ vm_lock 'just deploy --package' || exit 1
 no_session
 log "copying ${deb##*/}"
 vm_write_guest_askpass sugarplum-work/stage/vm-askpass.sh || die 'could not write the askpass script on the VM'
-# With the script of this tree, as nothing is staged here. The folder can be there from a run that was cut short.
-COPYFILE_DISABLE=1 tar --no-xattrs -cf - -C "$root/${deb%/*}" "${deb##*/}" -C "$root/harness/tests" sugarplum-vm-install.sh |
+# With the scripts of this tree, as nothing is staged here. The folder can be there from a run that was cut short.
+COPYFILE_DISABLE=1 tar --no-xattrs -cf - -C "$root/${deb%/*}" "${deb##*/}" -C "$root/harness/tests" sugarplum-vm-install.sh sugarplum-vm-back.sh |
     "$here/vm-ssh.sh" 'rm -rf ~/sugarplum-work/package && mkdir -p ~/sugarplum-work/package && tar -xf - -C ~/sugarplum-work/package' ||
     die 'could not copy the package to the VM'
 vm_run_locked "set -e
