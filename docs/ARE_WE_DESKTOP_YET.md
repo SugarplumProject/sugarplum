@@ -37,7 +37,7 @@ All of this has been checked on virtual machines running Debian 13.
 - **Scrolling** works with a mouse wheel and with two fingers on a touchpad. It scrolls what is under the pointer, even in a window behind the one you're using. Turning the wheel faster scrolls further, as on a Mac. We checked it in TextEdit.
 - **High-resolution screens** can show the desktop at 2×. Windows and the menu bar keep their size while text looks sharper. In a window on a Linux desktop set to 1.5×, it also has the right size and sharp text.
 - **Eject and Time Machine** appear together in a test session. You can open and close either menu while Finder stays active. The VM shows “No Drives” and “Time Machine Not Configured”. Ejecting a disk and using Time Machine are untested.
-- **Control Center** and **Wi-Fi** open below their icons alongside the clock, Eject and Time Machine in the test session. Click the same icon again to close the panel. Finder keeps its menus and the clock shows the VM’s local time. Changing Linux settings from these panels is untested.
+- **Control Center**, **Wi-Fi** and the **clock** are in the menu bar after you log in. Click the icon of Control Center or Wi-Fi to open its panel, and again to close it. Finder keeps its menus and the clock shows the VM’s local time. If Control Center crashes, all three come back by themselves. Changing Linux settings from these panels is untested.
 
 ## What doesn't work yet
 
