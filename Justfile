@@ -21,25 +21,16 @@ check-quick: check-here
     scripts/in-submodule.sh skylight-protocol just check
     scripts/in-submodule.sh macos-internals just check
 
-# This repository's own checks: `check-commit` and the harness tools' offline tests, the slow ones first
-check-here: check-commit (_checked-out "rust" "skylight-protocol")
+# This repository's own checks: `check-commit`, and the offline tests of the harness, the scripts and install.sh
+check-here: check-harness check-install
+
+# The offline tests of install.sh. CI runs them on Linux, where they take a third of the time
+check-install:
+    bash harness/tests/test-install.sh
+
+# `check-here` without the tests of install.sh, the slow ones first
+check-harness: check-commit (_checked-out "rust" "skylight-protocol")
     scripts/run-parallel.sh \
-        'bash harness/tests/test-install.sh kills-named' \
-        'bash harness/tests/test-install.sh kills-chosen' \
-        'bash harness/tests/test-install.sh kills-uninstall' \
-        'bash harness/tests/test-install.sh kills-before' \
-        'bash harness/tests/test-install.sh kills-old' \
-        'bash harness/tests/test-install.sh old' \
-        'bash harness/tests/test-install.sh kills' \
-        'bash harness/tests/test-install.sh kills-back' \
-        'bash harness/tests/test-install.sh files' \
-        'bash harness/tests/test-install.sh repair' \
-        'bash harness/tests/test-install.sh kills-same-image' \
-        'bash harness/tests/test-install.sh versions' \
-        'bash harness/tests/test-install.sh named' \
-        'bash harness/tests/test-install.sh images' \
-        'bash harness/tests/test-install.sh development' \
-        'bash harness/tests/test-install.sh uninstall' \
         'bash harness/tests/test-vm-current.sh' \
         'bash harness/tests/test-sddm-session.sh' \
         'bash scripts/test-agent-lock.sh' \
