@@ -83,7 +83,7 @@ job_value() { # LABEL KEY: a value of an installed job, or none
     python3 -I -c 'import plistlib, sys; print(plistlib.load(open(sys.argv[1], "rb")).get(sys.argv[2], "none"))' "$prefix/$jobs/$1.plist" "$2"
 }
 new_prefix desktop
-touch "$prefix/var/log"/{apple-{launchservicesd,filecoordination,db,fontd,fontworker,runningboardd},iconservices{d,agent},other}.stderr
+touch "$prefix/var/log"/{apple-{launchservicesd,filecoordination,appleeventsd,db,fontd,fontworker,runningboardd},iconservices{d,agent},other}.stderr
 prepared > "$tmp/out" 2>&1 || fail "the prefix is not prepared: $(cat "$tmp/out")"
 # Whose the jobs are: the user's who made the prefix, which has no other.
 for label in com.apple.runningboard com.apple.iconservices.iconservicesagent; do

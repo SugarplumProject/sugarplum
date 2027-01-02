@@ -84,7 +84,7 @@ make_payload() {
     printf "%s\n" /usr/lib/system/libquarantine.dylib /B/Two >> "$payload/images/calculator-boundary-selection.txt"
     put /F/Finder "$payload/images/finder-images.txt"
     put /D/Dock "$payload/images/dock-images.txt"
-    for f in RunningBoard sugarplum-runningboardd libapple-{lsd,db,dock-prefs,filecoordination,icons,fonts}-shim.dylib libapple-icons-cache.dylib; do put "our $f" "$payload/shims/$f"; done
+    for f in RunningBoard sugarplum-runningboardd libapple-{lsd,db,dock-prefs,filecoordination,icons,fonts,appleevents}-shim.dylib libapple-icons-cache.dylib; do put "our $f" "$payload/shims/$f"; done
     for f in dyld-cache-probe libdyld-cache-probe.dylib; do put "our $f" "$payload/darling/$f"; done
     for f in sugarplum-windowserver sugarplum-mach-relay sugarplum-render-server; do put "our $f" "$payload/bin/$f"; done
     chmod 755 "$payload/bin/"*
@@ -109,7 +109,7 @@ make_apple() {
     put types "$apple/finder-icons/$core/CoreTypes.bundle/Contents/Info.plist"
     for f in CoreGlyphs CoreGlyphsPrivate; do put glyphs "$apple/finder-icons/$core/$f.bundle/Contents/Resources/Assets.car"; done
     for f in Calculator TextEdit; do put "$f" "$apple/apps/$f.app/Contents/MacOS/$f"; done
-    for f in launchservicesd lsd filecoordinationd iconservicesagent iconservicesd; do
+    for f in launchservicesd lsd filecoordinationd appleeventsd iconservicesagent iconservicesd; do
         macho "$apple/daemons/$f" "$f" "$kind"
         if [[ $kind == fat32 ]]; then kind=fat64; else kind=fat32; fi
     done
@@ -120,6 +120,7 @@ core = "/System/Library/CoreServices/"
 for label, more in {
     "com.apple.FileCoordination": {"Program": "/usr/sbin/filecoordinationd", "EnablePressuredExit": True,
         "MachServices": {"com.apple.FileCoordination": True, "com.apple.ProgressReporting": True}},
+    "com.apple.coreservices.appleevents": {"ProgramArguments": [core + "appleeventsd", "--server"], "UserName": "_appleevents"},
     "com.apple.lsd": {"ProgramArguments": ["/usr/libexec/lsd", "runAsRoot"]},
     "com.apple.iconservices.iconservicesd": {"ProgramArguments": [core + "iconservicesd"], "UserName": "_iconservices"},
     "com.apple.iconservices.iconservicesagent": {"ProgramArguments": [core + "iconservicesagent"]},
@@ -159,7 +160,7 @@ for number, line in enumerate(lines):
         content = open(f"{apple}/core/{name}.app/Contents/MacOS/{name}", "rb").read()
     lines[number] = re.sub("sha256=[0-9a-f]{64}", "sha256=" + hashlib.sha256(content).hexdigest(), line)
     pinned += 1
-assert pinned == 7, pinned
+assert pinned == 8, pinned
 open(path, "w").write("\n".join(lines) + "\n")
 PY
 }

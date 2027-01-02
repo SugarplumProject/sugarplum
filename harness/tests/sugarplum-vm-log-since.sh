@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Sourced: reads what Darling has written to one of its own logs, var/log/libtrace_messages.log or var/log/system.log in a prefix, since
 # a moment. Darling gives a log that has grown too large, or at midnight, another name in the middle of a run: LOG becomes LOG.0, a little
-# later LOG.0.gz, and those that were there become LOG.1.gz and so on. So neither a size nor an inode says where a run started.
+# later LOG.0.gz, and those that were there become LOG.1.gz and so on. Before it is LOG.0 it can be LOG.T and the time for some minutes. So neither a size nor an inode says where a run started.
 #   log_mark LOG          prints a mark for the end of LOG as it is now. Darling should be down
 #   log_since LOG MARK    prints all that was written after that, the oldest first
 # The mark is the size and the hash of the newest file that has something in it. That file is found again under any name.
@@ -10,7 +10,8 @@
 # LOG and the files it was before, the newest first.
 log_files() { # LOG
     local file
-    for file in "$1" $(printf '%s\n' "$1".* | sed -nE 's/.*\.([0-9]+)(\.gz)?$/\1/p' | sort -nu); do
+    for file in "$1" $(printf '%s\n' "$1".* | sed -nE 's/.*\.(T[0-9]+)$/\1/p' | sort -r) \
+        $(printf '%s\n' "$1".* | sed -nE 's/.*\.([0-9]+)(\.gz)?$/\1/p' | sort -nu); do
         if [[ $file != "$1" ]]; then file=$1.$file; fi
         # While it is compressed there are both, and the second one is not complete.
         if [[ -f $file ]]; then echo "$file"; elif [[ -f $file.gz ]]; then echo "$file.gz"; fi
