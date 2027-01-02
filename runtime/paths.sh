@@ -19,7 +19,7 @@
 #       dyld/            the shared cache
 #       daemons/         launchservicesd, lsd, filecoordinationd, appleeventsd and the icon services as Apple ships them, with their jobs and
 #                        profiles, and the jobs of the font daemons
-#       ui/, opencl/, core/, finder-icons/   what an image gets, each with its signature in a .sig file next to it
+#       ui/, opencl/, core/, finder-icons/, wallpaper/   what an image gets, each with its signature in a .sig file next to it
 #       apps/            Calculator.app, TextEdit.app
 #   SUGARPLUM_RUNTIME_KEY      the DSMOS key
 #   SUGARPLUM_RUNTIME_PREFIX   the Darling prefix of the user's session

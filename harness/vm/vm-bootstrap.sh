@@ -171,6 +171,7 @@ ui|$media/ui|$w/stage/bootstrap/ui
 opencl|$media/opencl|$w/stage/bootstrap/opencl
 core|$media/core|$w/stage/bootstrap/core
 finder-icons|$media/finder-icons|$w/stage/bootstrap/finder-icons
+wallpaper|$media/wallpaper|$w/stage/bootstrap/wallpaper
 calculator|$media/apps/Calculator.app|$w/stage/media/$build/root/System/Applications/Calculator.app
 textedit|$media/apps/TextEdit.app|$w/stage/textedit/TextEdit.app
 EOF

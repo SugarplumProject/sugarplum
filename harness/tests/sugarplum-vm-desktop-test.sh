@@ -167,6 +167,8 @@ sleep 1
 alert_y=$(sed -nE 's/.*window flushed .*pos=\(510,([0-9]+)\) size=260x284 .*/\1/p' "$log" | tail -1)
 alert_ok=640,$((alert_y + 250))
 snapshot desktop
+check_wallpaper wallpaper
+check_picture_database
 apple_skylight_window_list "$sock" desktop || true
 if [[ ${2:-} == controlcenter ]]; then
     extras=(Eject TimeMachine)
@@ -219,11 +221,12 @@ if [[ ${2:-} == controlcenter ]]; then
                     a9b4c1efc343e2be6e38d5a202a6439837cb48728dafa01925b5f08e7a68e5de ;;
             esac
         done
+        # The wallpaper around the icon of the disk, so this changes with the picture (SugarplumProject/sugarplum#305).
         # The 1x reference of this region is from before Finder moved to Apple's SkyLight. It has not been recorded again, because
         # the session runs at 2x on our VM.
         check_region "$image" 260x106+1020+24 \
             no-reference-at-1x \
-            1614c4bc2016d8a106d2656982a9e6437c02cc090570196b742805761b48c5e1
+            1aa4eb4d0a108652bce3d35d1eaa05f708cede261ac13900448f5ab8c813c711
     }
     check_extras systemuiserver
     mouse "$alert_ok"

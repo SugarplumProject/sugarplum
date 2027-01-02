@@ -10,7 +10,7 @@ set -euo pipefail
 root=$(cd "$(dirname "$0")/../.." && pwd)
 build=20G1443
 media=$root/media/$build
-trees=(dyld daemons ui opencl core finder-icons apps extras)
+trees=(dyld daemons ui opencl core finder-icons wallpaper apps extras)
 
 # Whether media/ is what the scripts before `sugarplum extract` wrote, which nothing reads any more.
 old_layout() { [[ -e $media/root || -e $media/ui-resources || -e $media/manifest.txt ]]; }

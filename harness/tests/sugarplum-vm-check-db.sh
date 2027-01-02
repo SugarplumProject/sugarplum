@@ -11,6 +11,7 @@ starts=$(grep -acE '\[lsd \([0-9]+\)\].*lsd starting with schema' "$trace" || tr
 loads=$(grep -acE '\[Dock \([0-9]+\)\].*Loaded LS database with sequence number' "$trace" || true)
 failures=$(grep -acE '\[lsd \([0-9]+\)\].*(_LSSessionSave: error|Failed atomic move)' "$trace" || true)
 registrations=$(grep -acE '\[lsd \([0-9]+\)\].*Error (-?[0-9]+ )?registering path /System/Applications/(Calculator|TextEdit)\.app:' "$trace" || true)
+picture_errors=$(grep -acE '\[Dock \([0-9]+\)\].*Unable to initialize new desktop picture database' "$trace" || true)
 aborts=$(grep -acF '[crash_trace] signal=6 ' "$stderr" || true)
-echo "DATABASE starts=$starts dock_loads=$loads save_errors=$failures aborts=$aborts registration_errors=$registrations"
-[[ $starts == 1 && $loads -gt 0 && $failures == 0 && $aborts == 0 && $registrations == 0 ]]
+echo "DATABASE starts=$starts dock_loads=$loads save_errors=$failures aborts=$aborts registration_errors=$registrations picture_errors=$picture_errors"
+[[ $starts == 1 && $loads -gt 0 && $failures == 0 && $aborts == 0 && $registrations == 0 && $picture_errors == 0 ]]

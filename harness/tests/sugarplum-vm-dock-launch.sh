@@ -15,6 +15,8 @@ source "$payload/runtime/apps.sh"
 source "$stage/sugarplum-vm-readiness.sh"
 # shellcheck source=harness/sugarplum-vm-input.sh
 source "$stage/sugarplum-vm-input.sh"
+# shellcheck source=harness/tests/sugarplum-vm-wallpaper.sh
+source "$stage/sugarplum-vm-wallpaper.sh"
 
 list_front() {
     local out=$1
@@ -387,6 +389,8 @@ run_dock_launch() {
     fi
     read -r tile_count tile_x tile_y <<< "$tile"
     echo "DOCK_CALC_TILE phase=persistent count=$tile_count x=$tile_x y=$tile_y"
+    check_wallpaper wallpaper || return 1
+    check_picture_database || return 1
     list_front "$logs/baseline.list" || true
     test -s "$logs/baseline.list"
 

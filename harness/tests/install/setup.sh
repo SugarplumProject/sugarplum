@@ -26,7 +26,7 @@ put compositor "$payload/bin/sugarplum-windowserver"
 put library "$payload/overlays/usr/lib/liba.dylib"
 chmod 775 "$payload/bin/"* "$payload/overlays"
 chmod 660 "$payload/overlays/usr/lib/liba.dylib"
-for t in ui opencl core finder-icons apps/Calculator.app apps/TextEdit.app; do put "file of $t" "$apple/$t/Versions/A/file"; ln -s A "$apple/$t/Versions/Current"; done
+for t in ui opencl core finder-icons wallpaper apps/Calculator.app apps/TextEdit.app; do put "file of $t" "$apple/$t/Versions/A/file"; ln -s A "$apple/$t/Versions/Current"; done
 ln -s ../Versions/nowhere "$apple/ui/Versions/dangling"
 sign_trees "$apple"
 put 'not in the list' "$apple/daemons/other"
