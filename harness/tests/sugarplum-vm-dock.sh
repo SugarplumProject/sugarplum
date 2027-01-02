@@ -196,11 +196,12 @@ apple_skylight_forget_windows com.apple.calculator com.apple.finder com.apple.Te
 apple_skylight_keyboard_layout "$keyboard_layout"
 relay_install "$DPREFIX" "$sock" "$logs/mach-relay.log"
 render_server_install "$DPREFIX" "$sock" "$logs/render-server.log"
+relay_program=$(relay_program "$DPREFIX")
 render_program=$(render_server_program "$DPREFIX")
 aqua_backend_enter "$logs/compositor.pid"
 SUGARPLUM_WINDOWSERVER_LOG_FILE="$logs/windowserver.log" \
     SUGARPLUM_LOG=info,sugarplum_windowserver=debug,sugarplum_windowserver_base=debug \
-    aqua_backend_exec "$SUGARPLUM_HARNESS_WINDOWSERVER_BIN" --socket "$sock" --width 1280 --height 800 --render-server "$render_program" > "$logs/wayland.log" 2>&1 &
+    aqua_backend_exec "$SUGARPLUM_HARNESS_WINDOWSERVER_BIN" --socket "$sock" --width 1280 --height 800 --mach-relay "$relay_program" --render-server "$render_program" > "$logs/wayland.log" 2>&1 &
 ws=$!
 echo "$ws" > "$logs/compositor.pid"
 for ((i=0; i<75; i++)); do

@@ -20,9 +20,9 @@
 #     101, a menu, is on screen, which must be yes, no, yes, no. A click, key or menu that fails shows in the result line and
 #     the screenshots but does not change the exit status; a Calculator that does not start or is gone at the end does.
 #     SUGARPLUM_HARNESS_CALCULATOR_CLICKS=0 skips all of it, and the menus are then not required.
-#     Last it has another program ask to be the render server, and then kills the render server, which has to end the session
-#     (sugarplum-vm-render-stop.sh). It prints `RENDER_SERVER_STOP impostor=refused|accepted|unknown session=ended|alive status=N`
-#     and fails unless that is refused, ended and 4.
+#     Last it has another program ask to be the render server and the Mach relay, and then kills the render server, which has to end
+#     the session (sugarplum-vm-render-stop.sh). It prints `RENDER_SERVER_STOP impostor=refused|accepted|unknown
+#     relay_impostor=refused|accepted|unknown session=ended|alive status=N` and fails unless that is refused, refused, ended and 4.
 #   layout-de  TextEdit alone with the de layout: types the keys q w e r t y space z shift+2 space. It fails unless TextEdit has
 #     the German layout (the APPLE_SKYLIGHT_LAYOUT line) and shows the text qwertz y" (`PASS|FAIL text layout-de`), by the
 #     pixels of layout-de-typed.png, which is the compositor's own screenshot on either backend. A wrong text does not stop the
@@ -226,9 +226,10 @@ apple_skylight_forget_windows com.apple.calculator com.apple.TextEdit
 apple_skylight_keyboard_layout "$keyboard_layout"
 relay_install "$DPREFIX" "$sock" "$logs/mach-relay.log"
 render_server_install "$DPREFIX" "$sock" "$logs/render-server.log"
+relay_program=$(relay_program "$DPREFIX")
 render_program=$(render_server_program "$DPREFIX")
 aqua_backend_enter "$logs/compositor.pid"
-SUGARPLUM_WINDOWSERVER_LOG_FILE="$logs/windowserver.log" SUGARPLUM_LOG=info,sugarplum_windowserver=debug,sugarplum_windowserver_base=debug aqua_backend_exec "$windowserver" --socket "$sock" --width 1280 --height 800 --render-server "$render_program" > "$ws" 2>&1 &
+SUGARPLUM_WINDOWSERVER_LOG_FILE="$logs/windowserver.log" SUGARPLUM_LOG=info,sugarplum_windowserver=debug,sugarplum_windowserver_base=debug aqua_backend_exec "$windowserver" --socket "$sock" --width 1280 --height 800 --mach-relay "$relay_program" --render-server "$render_program" > "$ws" 2>&1 &
 ws_pid=$!
 echo "$ws_pid" > "$logs/compositor.pid"
 start_checks=50

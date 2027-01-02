@@ -49,10 +49,11 @@ stop_session
 
 start() { # LEVEL: the server with this log level, then Darling with the relay
   relay_install "$DPREFIX" "$sock" "$logs/mach-relay-$1.log"
+  relay_program=$(relay_program "$DPREFIX")
   aqua_backend_enter "$logs/compositor.pid"
   SUGARPLUM_WINDOWSERVER_LOG_FILE="$logs/windowserver-$1.log" \
     SUGARPLUM_LOG="info,sugarplum_windowserver=$1,sugarplum_windowserver_base=$1" \
-    aqua_backend_exec "$SUGARPLUM_HARNESS_WINDOWSERVER_BIN" --socket "$sock" --width 1280 --height 800 > "$logs/wayland-$1.log" 2>&1 &
+    aqua_backend_exec "$SUGARPLUM_HARNESS_WINDOWSERVER_BIN" --socket "$sock" --width 1280 --height 800 --mach-relay "$relay_program" > "$logs/wayland-$1.log" 2>&1 &
   ws_pid=$!
   echo "$ws_pid" > "$logs/compositor.pid"
   for ((i = 0; i < 75; i++)); do

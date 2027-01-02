@@ -5,6 +5,8 @@
 #                                       /Volumes/SystemRoot). SUGARPLUM_RUNTIME_RELAY_DEBUG=1 has the relay log each message,
 #                                       which makes every message slower
 # relay_wait LOGFILE [TRIES]            waits for the relay's `serving a service port` line (0.3 s per try)
+# relay_program PREFIX                  the program as the host's kernel names it, for --mach-relay: WindowServer takes the messages of
+#                                       the relay from no other. As render_server_program (render-server.sh), it needs the prefix
 # relay_remove PREFIX                   removes the job again. Whoever installed it calls it on every exit path, so that no
 #                                       later boot of the prefix loads a job that points at a dead socket
 # relay_errlog                          the job's stderr path inside the prefix
@@ -39,6 +41,13 @@ with open(target, "wb") as f:
     plistlib.dump(job, f)
 PY
     chmod 644 "$prefix/$relay_plist"
+}
+
+relay_program() {
+    local prefix
+    # The kernel's name has no links in it. The path in the prefix has none.
+    prefix=$(realpath "$1") || return 1
+    printf '%s/usr/local/libexec/sugarplum-mach-relay\n' "$prefix"
 }
 
 relay_wait() {

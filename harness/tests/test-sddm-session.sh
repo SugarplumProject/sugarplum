@@ -88,6 +88,7 @@ source "$SUGARPLUM_RUNTIME_PAYLOAD/runtime/render-server.sh"
 render_server_install "$DPREFIX" "$2" "$1/render-server.log"
 echo 'QuartzCore says hello' > "$DPREFIX$render_server_errlog"
 echo "${SUGARPLUM_RUNTIME_OS_LOG_DEBUG-unset} ${SUGARPLUM_RUNTIME_RELAY_DEBUG-unset}" > "$FAKE_OUT/oslog"
+if [[ -n ${FAKE_LOSES_RELAY_SCRIPT:-} ]]; then mv "$SUGARPLUM_RUNTIME_PAYLOAD/runtime/relay.sh" "$FAKE_OUT/relay.sh"; fi
 trap 'echo stopped > "$FAKE_OUT/stopped"; exit 0' TERM
 echo "$3" > "$FAKE_OUT/desktop"
 while :; do sleep .1; done
@@ -171,7 +172,7 @@ grep -qx 'DISPLAY=unset' "$env_file" || fail 'DISPLAY not unset'
 grep -qx 'WAYLAND_DISPLAY=unset' "$env_file" || fail 'WAYLAND_DISPLAY not unset'
 grep -qx "LOG_FILE=$logdir/windowserver.log" "$env_file" || fail 'SUGARPLUM_WINDOWSERVER_LOG_FILE wrong'
 grep -qx 'SUGARPLUM_LOG=info' "$env_file" || fail 'SUGARPLUM_LOG wrong'
-grep -qx "ARGS=--backend drm --socket $state/session/windowserver.sock --width 1280 --height 800 --screenshot-dir $logdir --render-server $(realpath "$prefix")/usr/local/libexec/sugarplum-render-server" "$env_file" \
+grep -qx "ARGS=--backend drm --socket $state/session/windowserver.sock --width 1280 --height 800 --screenshot-dir $logdir --mach-relay $(realpath "$prefix")/usr/local/libexec/sugarplum-mach-relay --render-server $(realpath "$prefix")/usr/local/libexec/sugarplum-render-server" "$env_file" \
     || fail "arguments wrong: $(grep ^ARGS "$env_file")"
 for want in 'session start' 'XDG_SESSION_ID=42 XDG_VTNR=3 XDG_SESSION_TYPE=wayland XDG_SEAT=seat0' 'command: ' \
     'windowserver pid=' 'windowserver exited status=3' 'cleanup: darling shutdown' 'cleanup: removed' 'session end status=3'; do
@@ -411,17 +412,18 @@ for want in 'windowserver exited status=4' 'session end status=0'; do
 done
 jobs_gone 'stopped at once'
 # A cleanup that cannot run does not change the status.
-mv "$payload/runtime/relay.sh" "$tmp/relay.sh"
-[[ $(session_status FAKE_STATUS=6) == 6 ]] || fail 'a failed relay cleanup changed the status'
+[[ $(session_status FAKE_MODE=ready FAKE_STATUS=6 FAKE_LOSES_RELAY_SCRIPT=yes) == 6 ]] || fail 'a failed relay cleanup changed the status'
 grep -q 'cleanup: Mach relay removal status=1' "$cur/session.log" || fail 'a failed relay cleanup is not logged'
 [[ ! -e $prefix/System/Library/LaunchDaemons/org.sugarplum.render-server.plist ]] || fail 'the render server stays with a relay that could not be removed'
-mv "$tmp/relay.sh" "$payload/runtime/relay.sh"
-# Without the script that knows the render server, nothing starts.
-mv "$payload/runtime/render-server.sh" "$tmp/render-server.sh"
-rm -f "$tmp/out/ws.env"
-[[ $(session_status FAKE_STATUS=6 2> "$tmp/refuse.err") == 1 && ! -e $tmp/out/ws.env ]] || fail 'a session without its render server'
-grep -q 'could not find the render server' "$tmp/refuse.err" || fail "what the user is told: $(cat "$tmp/refuse.err")"
-mv "$tmp/render-server.sh" "$payload/runtime/render-server.sh"
+mv "$tmp/out/relay.sh" "$payload/runtime/relay.sh"
+# Without the script that knows the relay or the render server, nothing starts.
+for each in relay:'Mach relay' render-server:'render server'; do
+    mv "$payload/runtime/${each%:*}.sh" "$tmp/away.sh"
+    rm -f "$tmp/out/ws.env"
+    [[ $(session_status FAKE_STATUS=6 2> "$tmp/refuse.err") == 1 && ! -e $tmp/out/ws.env ]] || fail "a session without its ${each#*:}"
+    grep -q "could not find the ${each#*:}" "$tmp/refuse.err" || fail "what the user is told: $(cat "$tmp/refuse.err")"
+    mv "$tmp/away.sh" "$payload/runtime/${each%:*}.sh"
+done
 echo 'relay and render server cleanup ok'
 
 # 3. The launcher is killed. As long as its compositor runs, there is no other session. A pid file alone, whose pid another
