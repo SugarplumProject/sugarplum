@@ -4,7 +4,7 @@
 
 **But** on our Linux development VM, you can log in to Finder and the Dock, launch Calculator and switch between apps.
 
-_Last updated: January 1, 2027._
+_Last updated: January 2, 2027._
 
 ## What is this?
 
@@ -30,6 +30,7 @@ All of this has been checked on virtual machines running Debian 13.
 - **TextEdit** opens, accepts typing, resizes and closes. Closing an edited document asks whether to keep it, and “Delete” discards it. You can save a file, open it again from the open panel, and save your changes.
 - **Finder** opens a folder, shows what's in it, and lets you select and move around.
 - **Dock** shows up, launches Calculator, and brings it back after you switch to Finder.
+- **Wallpaper**: the desktop shows Big Sur's default picture, behind the Dock and the icons.
 - **Hiding an app** with Command-H works: the next app comes forward, and a click on the hidden one in the Dock brings it back. We checked it with Calculator. “Hide Others” and “Show All” do nothing yet.
 - **Minimizing a window** works with Command-M and the yellow button. A click on the app in the Dock, or on the window's own place there, brings it back. We checked it with Calculator. There is no animation, and the window's place in the Dock has no picture yet.
 - **Menu bar** follows the app you're using, and menu commands work in Finder, TextEdit and Calculator. With a menu open, moving along the bar opens the others. Clicking through menus quickly in Finder still falls more than a second behind.
@@ -48,6 +49,7 @@ All of this has been checked on virtual machines running Debian 13.
 - **Real computers.** The desktop hasn't been tested outside the virtual machine.
 - **Display settings.** You can't yet choose a scale in the Displays pane, and the full-screen session only uses whole-number scales, not 1.5×.
 - **Scrolling settings.** The direction is always the Mac's “natural” one, and you can't change it yet. After a flick on a touchpad, the page doesn't keep gliding as it does on a Mac.
+- **Other wallpapers.** You can't choose one yet, and there is no dark version of the default one. Most of Apple's pictures are in a format, HEIC, that apps here show as black ([#305](https://github.com/SugarplumProject/sugarplum/issues/305)).
 - **Finder icons.** Text files have no visible icon in Finder, and it lists iCloud Drive twice.
 - **Most other apps and system features.** If it isn't listed under "What works today", assume it doesn't.
 
