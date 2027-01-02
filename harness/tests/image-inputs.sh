@@ -108,6 +108,7 @@ make_apple() {
     put 'an icon' "$apple/finder-icons/$core/CoreTypes.bundle/Contents/Resources/GenericFolderIcon.icns"
     put types "$apple/finder-icons/$core/CoreTypes.bundle/Contents/Info.plist"
     for f in CoreGlyphs CoreGlyphsPrivate; do put glyphs "$apple/finder-icons/$core/$f.bundle/Contents/Resources/Assets.car"; done
+    put 'a picture' "$apple/wallpaper/DefaultBackground.jpg"
     for f in Calculator TextEdit; do put "$f" "$apple/apps/$f.app/Contents/MacOS/$f"; done
     for f in launchservicesd lsd filecoordinationd appleeventsd iconservicesagent iconservicesd; do
         macho "$apple/daemons/$f" "$f" "$kind"
@@ -136,7 +137,7 @@ PY
 }
 sign_trees() {
     local tree
-    for tree in ui opencl core finder-icons; do python3 -I "$image_inputs_here/../tools/tree-sig.py" "$1/$tree" > "$1/$tree.sig"; done
+    for tree in ui opencl core finder-icons wallpaper; do python3 -I "$image_inputs_here/../tools/tree-sig.py" "$1/$tree" > "$1/$tree.sig"; done
 }
 pin() {
     python3 -I - "$1" "$2" <<'PY'

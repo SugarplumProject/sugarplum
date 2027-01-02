@@ -36,7 +36,7 @@ sudo and a login screen are only recommended. Any login screen that is there alr
 
 [The scripts of the package](../packaging/debian) do little, and all of them can run again:
 
-- **After an installation** the user `sugarplum-setup` is made, and apt says to run `sugarplum setup`. After an upgrade it says `sugarplum update`: until then the installed version stays in use.
+- **After an installation** the user `sugarplum-setup` is made, and apt says to run `sugarplum setup`. After an upgrade it says `sugarplum update`: until then the installed version stays in use. A version that needs more of macOS's files than the one before makes `sugarplum update` say that some are missing, and name them. `sugarplum setup` then asks for the installer once more.
 - **While a setup runs**, apt refuses to upgrade, reinstall or remove the package, because the setup reads its files.
 - **Removing the package** first removes Sugarplum with `sugarplum uninstall --yes`: `/opt/sugarplum` with Apple's files and with what a setup that was cut short left there, the key and the entry on the login screen. If somebody has a session, that refuses, and apt leaves the package installed. The files that people made in Sugarplum stay in their homes, and so does the user `sugarplum-setup`.
 

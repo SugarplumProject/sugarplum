@@ -97,8 +97,8 @@ current=/opt/sugarplum/current
 previous=/opt/sugarplum/previous
 # Where a setup unpacks Apple's files (sugarplum-paths). It is only there while that runs.
 staging=/opt/sugarplum/setup
-apple_trees=(ui opencl core finder-icons apps/Calculator.app apps/TextEdit.app)
-apple_signatures=(ui.sig opencl.sig core.sig finder-icons.sig)
+apple_trees=(ui opencl core finder-icons wallpaper apps/Calculator.app apps/TextEdit.app)
+apple_signatures=(ui.sig opencl.sig core.sig finder-icons.sig wallpaper.sig)
 apple_daemons=(daemons/{launchservicesd,lsd,com.apple.lsd.plist,filecoordinationd,com.apple.FileCoordination.plist}
     daemons/{appleeventsd,com.apple.coreservices.appleevents.plist}
     daemons/{iconservicesagent,iconservicesd,com.apple.iconservices.iconservices{agent,d}.plist}
@@ -675,7 +675,7 @@ make_image() { # PAYLOAD ID
     # The first one has everything anew, and a repair may have to unpack everything too. Darling's archive has a fifth of its files' size.
     if [[ -n $in_place ]] || ((!${#base[@]})); then
         reader=()
-        need_space "$(($(size_of "$1/darling/darling.tar.zst") * 6 + $(size_of "$root$apple"/{ui,opencl,core,finder-icons})))" 'The system image'
+        need_space "$(($(size_of "$1/darling/darling.tar.zst") * 6 + $(size_of "$root$apple"/{ui,opencl,core,finder-icons,wallpaper})))" 'The system image'
     fi
     python3 -I "$1/runtime/image.py" build --payload "$1" --apple "$root$apple" --out "$new" "${base[@]}" || die 'could not make the image'
     # Darling sets the prefixes up again on it, as after a switch (look_newer).

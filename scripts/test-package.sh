@@ -195,7 +195,7 @@ PYTHON
 # --- what the scan compares with ------------------------------------------------------------------------------------
 # With a part of Apple's files missing it would find none of those.
 check=$T/check
-mkdir -p "$check"/{harness/tools,media/20G1443/{dyld,daemons,ui,opencl,core,finder-icons,apps}}
+mkdir -p "$check"/{harness/tools,media/20G1443/{dyld,daemons,ui,opencl,core,finder-icons,wallpaper,apps}}
 cp -R scripts "$check/"
 cp harness/tools/media.sh "$check/harness/tools/"
 checks() { bash "$check/scripts/check-package.sh" "$T/a.deb" > "$T/out" 2>&1; }

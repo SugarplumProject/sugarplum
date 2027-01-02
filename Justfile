@@ -46,6 +46,7 @@ check-harness: check-commit (_checked-out "rust" "skylight-protocol")
         'bash harness/tests/test-readiness.sh' \
         'bash harness/tests/test-media.sh' \
         'bash harness/tests/test-icons.sh' \
+        'bash harness/tests/test-wallpaper.sh' \
         'bash harness/tests/test-log-since.sh' \
         'bash harness/tests/test-os-log.sh' \
         'bash harness/tests/test-vm-forward.sh' \

@@ -71,6 +71,8 @@ if [[ $mode == icons ]]; then
     icon_services_debug=1
 fi
 harness_prefix "$prefix_name"
+# Dock has to make its database of desktop pictures again, for check_picture_database.
+if [[ $mode == dock-launch ]]; then rm -f "$DPREFIX/Users/$(id -un)/Library/Application Support/Dock/desktoppicture.db"*; fi
 app_pids=()
 # For the verdict (sugarplum-vm-apple-skylight.sh).
 apps=(dock) # each mode adds the ones it starts

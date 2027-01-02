@@ -36,6 +36,9 @@ tree apple:opencl /
 tree apple:core /System/Library/CoreServices
 # CoreTypes, IconServices, IconFoundation and CoreGlyphs.
 tree apple:finder-icons /
+# The default desktop picture, where Dock looks for it. A stopgap: this is a JPEG in spite of its name, because no app can decode HEIC
+# pictures yet (SugarplumProject/sugarplum#305). On Big Sur it is a link to "Desktop Pictures/Big Sur Graphic.heic".
+file apple:wallpaper/DefaultBackground.jpg /System/Library/CoreServices/DefaultDesktop.heic 0644
 frameworks
 tree apple:apps/Calculator.app /System/Applications/Calculator.app
 tree apple:apps/TextEdit.app /System/Applications/TextEdit.app
@@ -154,3 +157,5 @@ require /System/Library/CoreServices/CoreTypes.bundle/Contents/Info.plist
 require /System/Library/CoreServices/CoreTypes.bundle/Contents/Resources/GenericFolderIcon.icns
 require /System/Library/CoreServices/CoreGlyphs.bundle/Contents/Resources/Assets.car
 require /System/Library/CoreServices/CoreGlyphsPrivate.bundle/Contents/Resources/Assets.car
+# Without it the desktop is plain blue.
+require /System/Library/CoreServices/DefaultDesktop.heic
