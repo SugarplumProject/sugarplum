@@ -84,12 +84,12 @@ make_payload() {
     printf "%s\n" /usr/lib/system/libquarantine.dylib /B/Two >> "$payload/images/calculator-boundary-selection.txt"
     put /F/Finder "$payload/images/finder-images.txt"
     put /D/Dock "$payload/images/dock-images.txt"
-    for f in RunningBoard sugarplum-runningboardd libapple-{lsd,db,dock-prefs,filecoordination,icons,fonts,appleevents}-shim.dylib libapple-icons-cache.dylib; do put "our $f" "$payload/shims/$f"; done
+    for f in RunningBoard sugarplum-runningboardd libapple-{lsd,db,dock-prefs,filecoordination,icons,fonts,appleevents,cvms}-shim.dylib libapple-icons-cache.dylib; do put "our $f" "$payload/shims/$f"; done
     for f in dyld-cache-probe libdyld-cache-probe.dylib; do put "our $f" "$payload/darling/$f"; done
     for f in sugarplum-windowserver sugarplum-mach-relay sugarplum-render-server; do put "our $f" "$payload/bin/$f"; done
     chmod 755 "$payload/bin/"*
     put version "$payload/overlays/System/Library/CoreServices/SystemVersion.plist"
-    for f in libsugarplum-{preference-access,mounted-volumes,software-opencl,system-gaps} libdarling_crash_trace libaqua-app-metadata-test system/libsystem_eligibility; do
+    for f in libsugarplum-{preference-access,mounted-volumes,system-gaps} libdarling_crash_trace libaqua-app-metadata-test system/libsystem_eligibility; do
         put "our $f" "$payload/overlays/usr/lib/$f.dylib"
         chmod 755 "$payload/overlays/usr/lib/$f.dylib"
     done
@@ -113,10 +113,13 @@ make_apple() {
         macho "$apple/daemons/$f" "$f" "$kind"
         if [[ $kind == fat32 ]]; then kind=fat64; else kind=fat32; fi
     done
+    macho "$apple/daemons/CVMServer" CVMServer fat32
+    macho "$apple/daemons/CVMCompiler" CVMCompiler thin
     for f in system com.apple.iconservices{agent,d}; do put "(version 1) ; $f" "$apple/daemons/$f.sb"; done
     python3 -I - "$apple/daemons" <<'PY'
 import os, plistlib, sys
 core = "/System/Library/CoreServices/"
+opengl = "/System/Library/Frameworks/OpenGL.framework/Versions/A/Libraries/"
 for label, more in {
     "com.apple.FileCoordination": {"Program": "/usr/sbin/filecoordinationd", "EnablePressuredExit": True,
         "MachServices": {"com.apple.FileCoordination": True, "com.apple.ProgressReporting": True}},
@@ -125,6 +128,9 @@ for label, more in {
     "com.apple.iconservices.iconservicesd": {"ProgramArguments": [core + "iconservicesd"], "UserName": "_iconservices"},
     "com.apple.iconservices.iconservicesagent": {"ProgramArguments": [core + "iconservicesagent"]},
     "com.apple.FontWorker": {"Program": "/System/Library/Frameworks/ApplicationServices.framework/Versions/A/Frameworks/ATS.framework/Versions/A/Support/fontworker"},
+    "com.apple.cvmsServ": {"ProgramArguments": [opengl + "CVMServer"]},
+    "com.apple.cvmsCompAgent_x86_64": {"ProgramArguments": [opengl + "CVMCompiler", "2"], "LimitLoadToSessionType": "Background"},
+    "com.apple.cvmsCompAgent_x86_64_1": {"ProgramArguments": [opengl + "CVMCompiler", "3"], "LimitLoadToSessionType": "Background"},
 }.items():
     with open(os.path.join(sys.argv[1], label + ".plist"), "wb") as f:
         plistlib.dump({"Label": label, **more}, f)
@@ -160,7 +166,7 @@ for number, line in enumerate(lines):
         content = open(f"{apple}/core/{name}.app/Contents/MacOS/{name}", "rb").read()
     lines[number] = re.sub("sha256=[0-9a-f]{64}", "sha256=" + hashlib.sha256(content).hexdigest(), line)
     pinned += 1
-assert pinned == 8, pinned
+assert pinned == 10, pinned
 open(path, "w").write("\n".join(lines) + "\n")
 PY
 }

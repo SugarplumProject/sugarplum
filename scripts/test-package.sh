@@ -43,9 +43,9 @@ touch "$T/git/new"
 
 # --- the list of files ----------------------------------------------------------------------------------------------
 f=$T/files
-mkdir -p "$f"/dist/{overlays/{System/a,usr/lib,finder},mach-o,sugarplum,windowserver,apple-lsd/{lsd,list,db,filecoordination,icons,fonts,appleevents}}
+mkdir -p "$f"/dist/{overlays/{System/a,usr/lib,finder},mach-o,sugarplum,windowserver,apple-lsd/{lsd,list,db,filecoordination,icons,fonts,appleevents,cvms}}
 cp -R runtime config "$f/"
-touch "$f"/dist/overlays/{System/a/b.plist,usr/lib/c.dylib,.DS_Store,usr/.DS_Store} "$f"/dist/apple-lsd/{lsd/{RunningBoard,libapple-lsd-shim.dylib},list/apple-lsd-list,db/libapple-db-shim.dylib,filecoordination/libapple-filecoordination-shim.dylib,icons/libapple-icons-shim.dylib,fonts/libapple-fonts-shim.dylib,appleevents/libapple-appleevents-shim.dylib}
+touch "$f"/dist/overlays/{System/a/b.plist,usr/lib/c.dylib,.DS_Store,usr/.DS_Store} "$f"/dist/apple-lsd/{lsd/{RunningBoard,libapple-lsd-shim.dylib},list/apple-lsd-list,db/libapple-db-shim.dylib,filecoordination/libapple-filecoordination-shim.dylib,icons/libapple-icons-shim.dylib,fonts/libapple-fonts-shim.dylib,appleevents/libapple-appleevents-shim.dylib,cvms/libapple-cvms-shim.dylib}
 rows=$(cd "$f" && package_table) || fail 'there is no list'
 [[ -z $(cut -d'|' -f2 <<< "$rows" | sort | uniq -d) ]] || fail 'two files have the same place'
 if grep -vE '^[^|]+\|usr/(bin|lib|share)/[^|]+\|(644|755)$' <<< "$rows"; then fail 'a line is not as it should be'; fi

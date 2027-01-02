@@ -83,15 +83,19 @@ job_value() { # LABEL KEY: a value of an installed job, or none
     python3 -I -c 'import plistlib, sys; print(plistlib.load(open(sys.argv[1], "rb")).get(sys.argv[2], "none"))' "$prefix/$jobs/$1.plist" "$2"
 }
 new_prefix desktop
-touch "$prefix/var/log"/{apple-{launchservicesd,filecoordination,appleeventsd,db,fontd,fontworker,runningboardd},iconservices{d,agent},other}.stderr
+touch "$prefix/var/log"/{apple-{launchservicesd,filecoordination,appleeventsd,db,fontd,fontworker,cvmserver,cvmcompiler,cvmcompiler-1,runningboardd},iconservices{d,agent},other}.stderr
+mkdir -p "$prefix/var/db/CVMS"
+touch "$prefix/var/db/CVMS"/{cvmsCodeSignObjAbCdEf0123456789,other}
 prepared > "$tmp/out" 2>&1 || fail "the prefix is not prepared: $(cat "$tmp/out")"
+[[ $(ls "$prefix/var/db/CVMS") == other ]] || fail "what a run that was cut short had compiled is still there: $(ls "$prefix/var/db/CVMS")"
+rm "$prefix/var/db/CVMS/other"
 # Whose the jobs are: the user's who made the prefix, which has no other.
 for label in com.apple.runningboard com.apple.iconservices.iconservicesagent; do
     [[ $(job_value "$label" UserName) == carol && $(job_value "$label" ProgramArguments) == "['/x']" && $(job_value "$label" MachServices) == "{'y': True}" &&
         $(stat -c %a "$prefix/$jobs/$label.plist") == 644 ]] || fail "the job $label"
 done
 [[ $(ls "$prefix/var/log") == other.stderr ]] || fail "the logs of an earlier run are still there: $(ls "$prefix/var/log")"
-[[ -d $prefix/var/db/aqua-lsd && -d $prefix/var/db/aqua-icon-cache && -d $prefix/var/db/sugarplum/fonts ]] || fail 'the folders of the databases'
+[[ -d $prefix/var/db/aqua-lsd && -d $prefix/var/db/aqua-icon-cache && -d $prefix/var/db/sugarplum/fonts && -d $prefix/var/db/CVMS ]] || fail 'the folders of the databases'
 # The image has /private/tmp as a folder that only root writes in, so the prefix's own is what lets the apps write there.
 [[ $(stat -c %a "$prefix/private/tmp") == 1777 ]] || fail "the mode of the apps' /tmp: $(stat -c %a "$prefix/private/tmp")"
 chmod 755 "$prefix/private/tmp"

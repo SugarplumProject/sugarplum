@@ -60,7 +60,7 @@ sed -i.bak "1a\\
 if [[ \$1 == --command ]]; then exec bash $T/build-command.sh; fi" "$r/rust/scripts/build-windowserver.sh"
 rm "$r/rust/scripts/build-windowserver.sh.bak"
 builder compat/build-overlays.sh overlays dist/overlays/System/Library/CoreServices/SystemVersion.plist \
-    dist/overlays/usr/lib/lib{sugarplum-preference-access,sugarplum-mounted-volumes,sugarplum-software-opencl,sugarplum-system-gaps}.dylib
+    dist/overlays/usr/lib/lib{sugarplum-preference-access,sugarplum-mounted-volumes,sugarplum-system-gaps}.dylib
 builder rust/scripts/build-mach-o.sh mach-o dist/mach-o/{sugarplum-mach-relay,sugarplum-render-server}
 builder harness/probes/build.sh probes dist/probes/{memory-entry-probe,xpc-shmem-probe,mach-latency-probe,freadlink-probe,finder-services-probe}
 # The overlay build first removes what an earlier one left, by the real script's own line.
@@ -78,6 +78,7 @@ builder compat/shims/build-apple-filecoordination.sh apple-filecoordination dist
 builder compat/shims/build-apple-icons.sh apple-icons dist/apple-lsd/icons/libapple-icons-shim.dylib
 builder compat/shims/build-apple-fonts.sh apple-fonts dist/apple-lsd/fonts/libapple-fonts-shim.dylib
 builder compat/shims/build-apple-appleevents.sh apple-appleevents dist/apple-lsd/appleevents/libapple-appleevents-shim.dylib
+builder compat/shims/build-apple-cvms.sh apple-cvms dist/apple-lsd/cvms/libapple-cvms-shim.dylib
 builder scripts/build-dyld-probe.sh dyld-cache-probe dist/dyld-cache-probe dist/libdyld-cache-probe.dylib
 builder harness/macos-probe/build.sh trace dist/macos-probe/libsugarplum-trace.dylib
 mkdir -p "$r/scripts/container"
@@ -197,7 +198,7 @@ ran() { ((status == 0)) && said installed && said RAN; }
 # The run stopped before the test: the runner's command never reached the VM.
 stopped() { ((status != 0)) && ! grep -q '^export SUGARPLUM_HARNESS_VM_LOCK_TOKEN=' "$T/ssh"; }
 ws=$vm/sugarplum-work/stage/payload/bin/sugarplum-windowserver
-all='apple-appleevents apple-db apple-filecoordination apple-fonts apple-icons apple-lsd apple-lsd-list dyld-cache-probe finder mach-o overlays probes windowserver'
+all='apple-appleevents apple-cvms apple-db apple-filecoordination apple-fonts apple-icons apple-lsd apple-lsd-list dyld-cache-probe finder mach-o overlays probes windowserver'
 
 # --- current --------------------------------------------------------------------------------------------------------
 vm_test
@@ -336,7 +337,7 @@ vm_test
 ran && [[ $(builds) == 'finder overlays' ]] || fail "a changed overlay source: built '$(builds)'"
 echo changed >> "$r/compat/shims/a.c"
 vm_test
-ran && [[ $(builds) == 'apple-appleevents apple-db apple-filecoordination apple-fonts apple-icons apple-lsd apple-lsd-list' ]] || fail "a changed shim source: built '$(builds)'"
+ran && [[ $(builds) == 'apple-appleevents apple-cvms apple-db apple-filecoordination apple-fonts apple-icons apple-lsd apple-lsd-list' ]] || fail "a changed shim source: built '$(builds)'"
 echo changed >> "$r/harness/probes/a.c"
 vm_test
 ran && [[ $(builds) == probes ]] || fail "a changed test program: built '$(builds)'"
@@ -398,7 +399,7 @@ for f in image.manifest image/a.sh prefix-files.py; do [[ -s $vm/sugarplum-work/
 for f in stage/payload/shims/RunningBoard media/daemons/{launchservicesd,lsd,filecoordinationd,iconservicesd} stage/apple-lsd/apple-lsd-list; do
     [[ -s $vm/sugarplum-work/$f ]] || fail "$f is not on the VM"
 done
-[[ $(cd "$vm/sugarplum-work/stage/payload/shims" && LC_ALL=C && echo *) == 'RunningBoard libapple-appleevents-shim.dylib libapple-db-shim.dylib libapple-filecoordination-shim.dylib libapple-fonts-shim.dylib libapple-icons-shim.dylib libapple-lsd-shim.dylib' ]] || fail "among our libraries: $(ls "$vm/sugarplum-work/stage/payload/shims")"
+[[ $(cd "$vm/sugarplum-work/stage/payload/shims" && LC_ALL=C && echo *) == 'RunningBoard libapple-appleevents-shim.dylib libapple-cvms-shim.dylib libapple-db-shim.dylib libapple-filecoordination-shim.dylib libapple-fonts-shim.dylib libapple-icons-shim.dylib libapple-lsd-shim.dylib' ]] || fail "among our libraries: $(ls "$vm/sugarplum-work/stage/payload/shims")"
 grep -q "  $darling.tar.zst\$" "$vm/sugarplum-work/stage/darling-archive.sha256" && [[ ! -e $vm/sugarplum-work/stage/payload/darling-archive.sha256 ]] || fail 'nothing beside the payload names the Darling archive'
 echo new > "$r/dist/apple-lsd/icons/com.apple.new.plist"
 vm_test

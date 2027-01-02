@@ -16,9 +16,9 @@ core=/System/Library/Frameworks/AppKit.framework/Versions/C/AppKit:/System/Libra
 selection=$core:/usr/lib/libFosl_dynamic.dylib:$(paste -sd: "$SUGARPLUM_RUNTIME_PAYLOAD/images/calculator-boundary-selection.txt")
 calc=/System/Library/PrivateFrameworks/Calculate.framework/Versions/A/Calculate:/System/Library/PrivateFrameworks/OAuth.framework/Versions/A/OAuth:$selection
 # The libraries that an app needs beside $apple_skylight in its images: the one that lets HIToolbox read the keyboard layout, the one
-# that adds the volumes outside the prefix to the mounted ones, the one that has OpenCL compile inside the app, for CoreImage, and the
-# one that answers for what Darling lacks when an app saves over a file.
-app_inserts=:/usr/lib/libsugarplum-preference-access.dylib:/usr/lib/libsugarplum-mounted-volumes.dylib:/usr/lib/libsugarplum-software-opencl.dylib:/usr/lib/libsugarplum-system-gaps.dylib
+# that adds the volumes outside the prefix to the mounted ones, and the one that answers for what Darling lacks when an app saves over a
+# file.
+app_inserts=:/usr/lib/libsugarplum-preference-access.dylib:/usr/lib/libsugarplum-mounted-volumes.dylib:/usr/lib/libsugarplum-system-gaps.dylib
 # The library that lets an app read what the LaunchServices database knows of the system's bundles.
 db_inserts=:/usr/local/libexec/libapple-db-shim.dylib
 launch() {

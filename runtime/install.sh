@@ -103,6 +103,7 @@ apple_daemons=(daemons/{launchservicesd,lsd,com.apple.lsd.plist,filecoordination
     daemons/{appleeventsd,com.apple.coreservices.appleevents.plist}
     daemons/{iconservicesagent,iconservicesd,com.apple.iconservices.iconservices{agent,d}.plist}
     daemons/com.apple.{fontd.useragent,FontWorker}.plist
+    daemons/{CVMServer,CVMCompiler,com.apple.{cvmsServ,cvmsCompAgent_x86_64,cvmsCompAgent_x86_64_1}.plist}
     daemons/{system,com.apple.iconservices{agent,d}}.sb)
 # The shared cache of 20G1443: its size, and the UUID in its header.
 cache=dyld/dyld_shared_cache_x86_64
