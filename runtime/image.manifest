@@ -91,6 +91,13 @@ file payload:shims/libapple-filecoordination-shim.dylib /usr/local/libexec/libap
 file payload:runtime/image/apple-filecoordination.sh /usr/local/libexec/apple-filecoordination.sh 0644
 job apple:daemons/com.apple.FileCoordination.plist /System/Library/LaunchDaemons/com.apple.FileCoordination.plist label=com.apple.FileCoordination was=/usr/sbin/filecoordinationd run=/bin/bash,/usr/local/libexec/apple-filecoordination.sh log=/var/log/apple-filecoordination.stderr remove=MachServices/com.apple.ProgressReporting
 
+# appleeventsd, which tells an app where to send an Apple event. Apps register with it as they start, and do not try again if it is not
+# there. On a Mac it runs as _appleevents, whom launchd does not know here, so it runs as root, like lsd.
+file apple:daemons/appleeventsd /System/Library/CoreServices/appleeventsd 0755 thin sha256=5fad4b0ee0052c17433df4d8de08c9fa4f6955aca68d404a20d4537040e13818
+file payload:shims/libapple-appleevents-shim.dylib /usr/local/libexec/libapple-appleevents-shim.dylib 0755
+file payload:runtime/image/apple-appleeventsd.sh /usr/local/libexec/apple-appleeventsd.sh 0644
+job apple:daemons/com.apple.coreservices.appleevents.plist /System/Library/LaunchDaemons/com.apple.coreservices.appleevents.plist label=com.apple.coreservices.appleevents was=/System/Library/CoreServices/appleeventsd,--server run=/bin/bash,/usr/local/libexec/apple-appleeventsd.sh log=/var/log/apple-appleeventsd.stderr remove=UserName=_appleevents
+
 # lsd, which keeps the LaunchServices database. The apps have its library too.
 file apple:daemons/lsd /usr/libexec/lsd 0755 thin sha256=7edf911d454f62118915abd889929affb2b4d4516b26022fadfdaf5ecaac97c9
 file payload:shims/libapple-db-shim.dylib /usr/local/libexec/libapple-db-shim.dylib 0755

@@ -31,6 +31,7 @@ All of this has been checked on virtual machines running Debian 13.
 - **Finder** opens a folder, shows what's in it, and lets you select and move around.
 - **Dock** shows up, launches Calculator, and brings it back after you switch to Finder.
 - **Hiding an app** with Command-H works: the next app comes forward, and a click on the hidden one in the Dock brings it back. We checked it with Calculator. “Hide Others” and “Show All” do nothing yet.
+- **Minimizing a window** works with Command-M and the yellow button. A click on the app in the Dock, or on the window's own place there, brings it back. We checked it with Calculator. There is no animation, and the window's place in the Dock has no picture yet.
 - **Menu bar** follows the app you're using, and menu commands work in Finder, TextEdit and Calculator. With a menu open, moving along the bar opens the others. Clicking through menus quickly in Finder still falls more than a second behind.
 - **Scrolling** works with a mouse wheel and with two fingers on a touchpad. It scrolls what is under the pointer, even in a window behind the one you're using. Turning the wheel faster scrolls further, as on a Mac. We checked it in TextEdit.
 - **High-resolution screens** can show the desktop at 2×. Windows and the menu bar keep their size while text looks sharper. In a window on a Linux desktop set to 1.5×, it also has the right size and sharp text.
@@ -39,7 +40,7 @@ All of this has been checked on virtual machines running Debian 13.
 
 ## What doesn't work yet
 
-- **Moving and arranging windows.** You can't drag a window, minimize it or make it full screen yet.
+- **Moving and arranging windows.** You can't drag a window, put two side by side or make one full screen yet. If you try to put a window on one half of the screen, that half stays highlighted.
 - **Desktop polish.** Finder shows an iCloud warning at login, and so does the first save or open panel in each app. The open panel can’t preview files.
 - **Older versions of a document.** They are kept only while the document is open. TextEdit warns you when you close it.
 - **Getting it.** The package isn't published, so for now you have to build it yourself, on a Mac.

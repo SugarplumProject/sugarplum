@@ -85,6 +85,7 @@ expect_job "$jobs/com.apple.coreservices.launchservicesd.plist" "$(wrapper apple
 expect_job "$jobs/com.apple.FileCoordination.plist" "$(wrapper apple-filecoordination)" /var/log/apple-filecoordination.stderr
 [[ $(job "$jobs/com.apple.FileCoordination.plist" MachServices) == "{'com.apple.FileCoordination': True}" && $(job "$jobs/com.apple.FileCoordination.plist" EnablePressuredExit) == True ]] ||
     fail "filecoordinationd's services"
+expect_job "$jobs/com.apple.coreservices.appleevents.plist" "$(wrapper apple-appleeventsd)" /var/log/apple-appleeventsd.stderr
 expect_job "$jobs/com.apple.lsd.plist" "$(wrapper apple-db)" /var/log/apple-db.stderr
 expect_job "$jobs/com.apple.iconservices.iconservicesd.plist" "$(wrapper iconservicesd /System/Library/CoreServices/iconservicesd)" /var/log/iconservicesd.stderr
 user_jobs=$a/usr/share/sugarplum/user-jobs
@@ -384,6 +385,7 @@ wrappers() { # MORE-IMAGES OS-LOG [OS-LOG-OF-THE-ICON-SERVICES]
     local all=$base:/A/One:$quarantine:/B/Two$1
     expect apple-launchservicesd '' "$services/launchservicesd" "$trace:$in/libapple-lsd-shim.dylib" "$all" "$2 "
     expect apple-filecoordination '' /usr/sbin/filecoordinationd "$trace:$in/libapple-filecoordination-shim.dylib" "$all" "$2 "
+    expect apple-appleeventsd '' "$services/appleeventsd --server --nosandbox" "$trace:$in/libapple-appleevents-shim.dylib" "$all" "$2 "
     expect apple-db '' '/usr/libexec/lsd runAsRoot' "$trace:$in/libapple-lsd-shim.dylib:$in/libapple-db-shim.dylib" "$all" "$2 /var/db/aqua-lsd"
     expect apple-fonts "$ats/fontd" "$ats/fontd" "$trace:$in/libapple-fonts-shim.dylib" "$all" "$2 "
     expect iconservicesd "$services/iconservicesd" "$services/iconservicesd" "$trace:$in/libapple-icons-shim.dylib" "$all" "${3:-$2} "

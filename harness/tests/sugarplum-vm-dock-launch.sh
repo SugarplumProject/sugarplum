@@ -167,7 +167,12 @@ poll_windows() {
     done
 }
 calc_window_on_screen() { wstate present --wid "$calc_wid"; }
-calc_window_gone() { ! wstate present --wid "$calc_wid"; }
+# Not for a list that can't be read, which is status 2.
+calc_window_gone() {
+    local status=0
+    wstate present --wid "$calc_wid" || status=$?
+    ((status == 1))
+}
 
 # Calculator (calc_pid) must have a window on screen that no app window in front of it hides, whichever app is in front.
 check_calc_visible() {
@@ -187,40 +192,139 @@ check_calc_visible() {
     esac
 }
 
-# Cmd+M with Calculator active takes its window off screen (AppKit asks the Dock, CoreDockMinimizeItems), and a click on
-# Calculator's Dock tile brings it back. Prints PASS or FAIL per step; both are reported if only the restore fails.
+# Calculator's window goes into the Dock (AppKit asks it to, CoreDockMinimizeItems, and Dock orders the window out), and a click
+# in the Dock brings it back. HOW is `key` (Cmd+M, with Calculator active, and then a click on Calculator's tile) or `button` (the
+# yellow one, and then a click on the minimized window's own place). Prints PASS or FAIL per step; both are reported if only the
+# restore fails.
 check_minimize() {
-    local tile_x=$1 tile_y=$2 minimized=0 restored=0 line
+    local how=$1 minimized=0 restored=0 line x y tile tile_x tile_y target="Calculator's Dock tile"
     fetch_windows || { echo 'FAIL Calculator window list is unavailable'; return 1; }
     line=$(wstate windows | head -n 1) || true
     if [[ -z $line ]]; then
-        echo 'FAIL Calculator has no window on screen before Cmd+M'
+        echo "FAIL Calculator has no window on screen before minimizing ($how)"
         return 1
     fi
-    read -r calc_wid _ <<< "$line"
-    aqua_input 10 keys 125 50 -50 -125
+    read -r calc_wid x y _ <<< "$line"
+    case $how in
+        key) aqua_input 10 keys 125 50 -50 -125 ;;
+        button) aqua_input 18 mouse --hover "$logs/wayland.log" "$((x + 34)),$((y + 14))" ;;
+    esac
     if poll_windows 20 calc_window_gone; then
-        echo "PASS Cmd+M takes Calculator's window $calc_wid off screen"
+        echo "PASS minimizing ($how) takes Calculator's window $calc_wid off screen"
         minimized=1
     else
-        echo "FAIL Cmd+M left Calculator's window $calc_wid on screen"
+        echo "FAIL minimizing ($how) left Calculator's window $calc_wid on screen"
     fi
-    aqua_snap "$sock" minimized 10 || true
-    kill -0 "$app" 2>/dev/null || { echo 'FAIL Dock died after Cmd+M'; return 1; }
-    if [[ -n $calc_host_pid ]] && ! kill -0 "$calc_host_pid" 2>/dev/null; then
-        echo 'FAIL Calculator exited after Cmd+M'
+    kill -0 "$app" 2>/dev/null || { echo "FAIL Dock died after minimizing ($how)"; return 1; }
+    if ! kill -0 "$calc_host_pid" 2>/dev/null; then
+        echo "FAIL Calculator exited after minimizing ($how)"
         return 1
     fi
-    echo 'PASS Calculator is still running after Cmd+M'
+    echo "PASS Calculator is still running after minimizing ($how)"
+    # The Dock is wider now, so the tile is not where it was.
+    sleep 1
+    aqua_snap "$sock" "minimized-$how" 10 || true
+    if ! tile=$(find_calc_tile "$logs/minimized-$how.png"); then
+        echo "FAIL Calculator's Dock tile is not in minimized-$how.png"
+        return 1
+    fi
+    read -r _ tile_x tile_y <<< "$tile"
+    if [[ $how == button ]]; then
+        # The window's place is the first one right of the separator.
+        tile_x=$((tile_x + 89))
+        target="the minimized window in the Dock"
+    fi
     aqua_input 18 mouse "$logs/wayland.log" "$tile_x,$tile_y"
     if poll_windows 25 calc_window_on_screen; then
-        echo "PASS a click on Calculator's Dock tile brings window $calc_wid back"
+        echo "PASS a click on $target brings window $calc_wid back"
         restored=1
     else
-        echo "FAIL a click on Calculator's Dock tile did not bring window $calc_wid back"
+        echo "FAIL a click on $target at $tile_x,$tile_y did not bring window $calc_wid back"
     fi
-    aqua_snap "$sock" restored 10 || true
+    aqua_snap "$sock" "restored-$how" 10 || true
     ((minimized && restored))
+}
+
+# dock_made_a_screen LINE: whether Dock made a window of the size of the screen from that line of the log on. It does that when
+# it starts to tile a window.
+dock_made_a_screen() {
+    tail -n "+$1" "$logs/wayland.log" | grep -Eq "window created pid=$dock_pid .* size=1280x800"
+}
+
+# dock_highlight: prints yes if a window of Dock at level 0 is on screen in the latest list, else no. Dock's other windows are at
+# other levels. It fails if the list can't be read.
+dock_highlight() {
+    python3 -I -c 'import json, sys
+found = [w for w in json.load(open(sys.argv[1]))["windows"] if w["owner_pid"] == int(sys.argv[2]) and w["ordered_in"] and w["level"] == 0]
+print("yes" if found else "no")' "$wl_file" "$dock_pid"
+}
+
+# open_finder_window: closes Finder's iCloud alert, which is modal, and opens a window with Cmd+N. Sets folder_x and folder_y to a
+# point in its title bar.
+open_finder_window() {
+    local calc_pid=$finder_pid known line x y w alert_y
+    aqua_input 18 mouse "$logs/wayland.log" "$1,$2"
+    sleep 1
+    alert_y=$(sed -nE "s/.*window flushed pid=$finder_pid .*pos=\(510,([0-9]+)\) size=260x284 .*/\1/p" "$logs/wayland.log" | tail -1)
+    if [[ -n $alert_y ]]; then
+        aqua_input 18 mouse "$logs/wayland.log" "640,$((alert_y + 250))"
+        sleep 1
+        # Our server makes the next app active when the alert goes, so click the desktop.
+        aqua_input 18 mouse "$logs/wayland.log" 900,550
+        sleep 1
+    fi
+    fetch_windows || return 1
+    known=$(wstate windows | cut -d' ' -f1 | paste -sd' ' -)
+    aqua_input 10 keys 125 49 -49 -125
+    if ! line=$(poll_windows 15 wstate new --known "$known" --min-width 400); then
+        echo 'FAIL Finder opened no window after Cmd+N'
+        aqua_snap "$sock" tile-no-window 10 || true
+        return 1
+    fi
+    sleep 2
+    read -r _ x y w _ <<< "$line"
+    folder_x=$((x + w / 2))
+    folder_y=$((y + 8))
+}
+
+# Dock has to survive that a window is tiled to SIDE (left or right), from Finder's Window menu, with a click at FX,FY to
+# bring Finder to the front (#288). Tiling itself does not work yet (#287), so this comes last.
+check_tile() {
+    local side=$1 fx=$2 fy=$3 item_y first_line end highlight
+    case $side in left) item_y=85 ;; right) item_y=107 ;; esac
+    aqua_input 18 mouse "$logs/wayland.log" "$fx,$fy"
+    sleep 1
+    aqua_input 18 mouse "$logs/wayland.log" 290,12
+    sleep 1
+    aqua_snap "$sock" "tile-$side-menu" 10 || true
+    first_line=$(($(wc -l < "$logs/wayland.log") + 1))
+    aqua_input 18 mouse "$logs/wayland.log" "330,$item_y"
+    end=$((SECONDS + 10))
+    until dock_made_a_screen "$first_line"; do
+        if ((SECONDS >= end)); then
+            echo "FAIL Dock did not start to tile Finder's window to the $side, see tile-$side-menu.png"
+            return 1
+        fi
+        sleep .5
+    done
+    # The crash came 0.2 s after that window.
+    sleep 5
+    aqua_snap "$sock" "tile-$side" 10 || true
+    if ! kill -0 "$app" 2>/dev/null; then
+        echo "FAIL Dock died after Finder's window was tiled to the $side"
+        return 1
+    fi
+    echo "PASS Dock is still running after Finder's window was tiled to the $side"
+    # Known gap: Dock gets no answer to WindowQuery, gives up and leaves its highlight of half the screen (#287).
+    if ! fetch_windows || ! highlight=$(dock_highlight); then
+        echo "FAIL there is no list of the windows after tiling to the $side"
+        return 1
+    fi
+    if [[ $highlight == yes ]]; then
+        echo "KNOWN GAP (#287) Dock's highlight is still on the screen after tiling to the $side"
+    else
+        echo "NOTE Dock's highlight is gone: make this a check, and tile to both sides"
+    fi
 }
 
 run_dock_launch() {
@@ -328,7 +432,10 @@ run_dock_launch() {
         echo "Expected compositor active_pid=$calc_pid after Dock launch, got '$(ws_active_pid)'" >&2
         return 1
     fi
-    echo "CALC_RUNNING pid=$calc_pid asn=$calc_asn"
+    # RunningBoard started it, so its pid on Linux comes from the list of processes.
+    calc_host_pid=$(pgrep -o -f 'Calculator\.app/Contents/MacOS/Calculator') ||
+        { echo 'Calculator is not among the processes of the VM' >&2; return 1; }
+    echo "CALC_RUNNING pid=$calc_pid asn=$calc_asn host_pid=$calc_host_pid"
 
     # Phase B: Launch and focus Finder, then reactivate Calculator from its Dock tile and type 2 + 3 =.
     harness_finder_test "$DPREFIX"
@@ -450,9 +557,7 @@ run_dock_launch() {
     aqua_snap "$sock" reactivated-5 10
 
     kill -0 "$app" 2>/dev/null || { echo 'Dock died during reactivation test' >&2; return 1; }
-    if [[ -n $calc_host_pid ]]; then
-        kill -0 "$calc_host_pid" 2>/dev/null || { echo 'Calculator host exited during reactivation test' >&2; return 1; }
-    fi
+    kill -0 "$calc_host_pid" 2>/dev/null || { echo 'Calculator host exited during reactivation test' >&2; return 1; }
     list_front "$logs/after-keys.list"
     if [[ $(lsd_app_count com.apple.calculator "$logs/after-keys.list") != 1 ]] \
         || [[ $(lsd_front_asn "$logs/after-keys.list") != "$calc_asn" ]]; then
@@ -461,10 +566,17 @@ run_dock_launch() {
         return 1
     fi
     echo 'Completed Dock launch probe and reactivation/focus sequence'
-    if [[ ${SUGARPLUM_HARNESS_DOCK_MINIMIZE:-0} == 1 ]]; then
-        check_minimize "$react_x" "$react_y" || return 1
-        echo 'Completed Dock minimize and restore check'
+    # Each of these is run even if one before it failed.
+    local folder_x folder_y failed=0
+    check_minimize key || failed=1
+    check_minimize button || failed=1
+    echo 'Completed Dock minimize and restore check'
+    if open_finder_window "$cx" "$cy"; then
+        # One side only: with the highlight left (#287), Dock does not tile again in the same session.
+        check_tile left "$folder_x" "$folder_y" || failed=1
     else
-        echo 'SKIP Cmd+M minimize check: minimizing does not work under Darling yet (SUGARPLUM_HARNESS_DOCK_MINIMIZE=1 runs it)'
+        failed=1
     fi
+    echo 'Completed Dock tiling check'
+    return "$failed"
 }

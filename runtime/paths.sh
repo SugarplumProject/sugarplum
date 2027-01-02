@@ -14,7 +14,7 @@
 #                              payload.previous beside it is the one before, with the same in it. Only install.sh uses it
 #   SUGARPLUM_RUNTIME_APPLE    Apple's files, from Big Sur 20G1443:
 #       dyld/            the shared cache
-#       daemons/         launchservicesd, lsd, filecoordinationd and the icon services as Apple ships them, with their jobs and
+#       daemons/         launchservicesd, lsd, filecoordinationd, appleeventsd and the icon services as Apple ships them, with their jobs and
 #                        profiles, and the jobs of the font daemons
 #       ui/, opencl/, core/, finder-icons/   what an image gets, each with its signature in a .sig file next to it
 #       apps/            Calculator.app, TextEdit.app
